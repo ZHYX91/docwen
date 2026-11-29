@@ -99,9 +99,9 @@ Mac 包保留 ad-hoc 签名，未使用 Developer ID 签名或 Apple 公证。�
    - 启动程序
    - 将 .md 文件拖入窗口
    - 选择模板
-   - 点击"生成 DOCX"
+   - 将输出格式设为 DOCX，再点击“生成”。
 3. **获取结果**：
-   - 只生成一个 Word 文档时，直接保存在配置的输出位置；点击“打开输出”即可找到。输出位置可在“设置 → 文件保存”中更改。
+   - 原 Markdown 文件会保留。新生成的 Word 文档保存在设置的输出位置。
 
 **提示**：新手可以使用 `samples/` 目录中的示例文件快速体验软件功能。
 
@@ -127,8 +127,8 @@ Mac 包保留 ad-hoc 签名，未使用 Developer ID 签名或 Apple 公证。�
    - 方式二：点击拖拽区域的"添加"按钮选择文件
 3. **选择模板**（如需转换）：右侧模板面板自动展开，选择合适的模板
 4. **配置选项**：在操作面板中勾选需要的转换/导出选项
-5. **执行操作**：点击对应的功能按钮（如“导出 Markdown”、"生成 DOCX"等）
-6. **查看结果**：状态栏显示处理进度和结果，可点击右侧的“打开输出”操作打开输出位置
+5. **执行操作**：点击对应的功能按钮（如“导出 Markdown”、"生成"等）
+6. **查看结果**：点击结果文件名旁的文件夹图标（“定位输出文件”），即可打开所在位置。
 
 ### 单文件模式与批量模式
 
@@ -186,7 +186,6 @@ Mac 包保留 ad-hoc 签名，未使用 Developer ID 签名或 Apple 公证。�
 ### 快捷操作
 
 - **拖拽外部文件**：直接拖入窗口即可导入
-- **打开输出**：点击状态栏右侧的“打开输出”操作打开输出位置
 - **右键模板项**：打开模板文件位置
 
 ***
@@ -421,7 +420,7 @@ Word/WPS 多级列表生成的标题序号在导出时会保留。勾选“清�
 
 1. 准备 .md 文件；如需填写标题或自定义字段，可在开头添加 YAML 信息
 2. 拖入程序窗口并选择对应的 Word 模板
-3. 将目标格式设为 DOCX，点击“生成 DOCX”，填充模板并保存文档
+3. 将目标格式设为 DOCX，点击“生成”，填充模板并保存文档
 
 **转换选项说明**：
 
@@ -625,6 +624,10 @@ DocWen Assistant 支持 Windows 和 Linux 桌面端；Windows Microsoft Store �
 
 [docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) 可以让 OpenClaw 调用本机 DocWen 转换及校对文件。需另外安装 DocWen，并从[已发布的插件版本](https://github.com/ZHYX91/docwen-openclaw/releases)核对兼容要求。开发集成请参阅 [Machine Protocol v2 与 Artifact Bundle v3](../specs/machine-protocol-v2.md)。
 
+## DeepSeek Harness Web
+
+[DocWen for DeepSeek Harness](https://github.com/ZHYX91/docwen-dsh) 可以把 Harness Web 中已完成的回复导出为 Word，也可以把文档中选定的段落加入草稿。安装指南列出了所需的宿主版本和本机 DocWen 配置。
+
 ## ❓ 常见问题
 
 ### 转换失败怎么办？
@@ -642,6 +645,7 @@ DocWen Assistant 支持 Windows 和 Linux 桌面端；Windows Microsoft Store �
 ### 校对功能不工作？
 
 - CLI `validate` 可以直接校对 `.md` 和 `.docx`；也接受 `.doc`、`.wps`、`.rtf`、`.odt`，但会先通过本机可用的 Office 转换程序转成 DOCX。若不能处理旧格式，请检查转换依赖是否可用。
+- 默认只显示校对结果。加上 `--report` 后，Markdown 会生成 JSON 报告，Word 会另存为带批注的文档。
 - 检查文档是否包含可编辑文本
 - 在设置中确认校对规则已启用
 
@@ -672,11 +676,11 @@ DocWen 在本机处理文件，不提供文件上传、遥测、在线下载或�
 
 ## 📜 许可证
 
-本项目采用 **GNU Affero General Public License v3.0 (AGPL-3.0)** 许可证。
+本项目采用 **GNU Affero General Public License (AGPL-3.0-or-later)** 许可证。
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-- 本项目使用了 PyMuPDF（采用AGPL-3.0许可证），因此整个项目也采用AGPL-3.0许可证
+- 发行包使用 PyMuPDF、PyMuPDF4LLM 和 PyMuPDF Layout 的 AGPL 版本。各版本的[对应源代码](../../SOURCE_CODE.txt)可在此查阅。
 - 当前 GUI 在支持的宿主路径中可使用 `PySide6-Fluent-Widgets`（QFluentWidgets）；其采用 `GPLv3 / 商业授权` 双轨模式，当前仓库继续按 AGPL 开源分发
 - 您可以自由地使用、修改和分发本软件
 - 如果您修改本软件并通过网络提供服务，必须向用户提供修改后的源代码

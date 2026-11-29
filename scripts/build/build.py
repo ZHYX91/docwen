@@ -787,12 +787,15 @@ def prepare_staging_package_root(
     return staging_root
 
 
-def copy_readme_files(deploy_dir: Path) -> int:
+def copy_readme_files(deploy_dir: Path, *, source_commit: str | None = None) -> int:
     """Copy the single canonical README into the deployment root."""
+    from scripts.build.package_licenses import source_revision
+    from scripts.build.package_readme import copy_package_readme
+
     source = PROJECT_ROOT / "README.md"
     if not source.is_file():
         raise FileNotFoundError(f"canonical README is missing: {source}")
-    shutil.copy2(source, deploy_dir / source.name)
+    copy_package_readme(source, PROJECT_ROOT, deploy_dir, source_revision(PROJECT_ROOT, source_commit) or "main")
     logger.info("README 文件已复制 (1 个)")
     return 1
 
@@ -1240,14 +1243,14 @@ def build_app(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(prepared_path, target)
 
-        # 复制 README 文件（所有语言版本，同级目录）
-        copy_readme_files(deploy_dir)
+        # 复制软件包入口说明
+        copy_readme_files(deploy_dir, source_commit=source_commit)
 
         from scripts.build.package_licenses import stage_package_licenses
 
         stage_package_licenses(PROJECT_ROOT, deploy_dir, version, with_gui=with_gui, source_commit=source_commit)
         if with_cli and cli_output_dir.exists():
-            copy_readme_files(cli_output_dir)
+            copy_readme_files(cli_output_dir, source_commit=source_commit)
             if cli_output_dir != deploy_dir:
                 stage_package_licenses(
                     PROJECT_ROOT, cli_output_dir, version, with_gui=False, source_commit=source_commit

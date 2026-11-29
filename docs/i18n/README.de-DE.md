@@ -102,10 +102,10 @@ Voraussetzungen erweitern die Zusage nicht auf andere Distributionen oder Archit
     - Starten Sie das Programm.
     - Ziehen Sie die `.md`-Datei in das Fenster.
     - Wählen Sie eine Vorlage.
-    - Klicken Sie auf "Generieren DOCX".
+    - Wählen Sie DOCX als Ausgabeformat und klicken Sie auf **Generieren**.
 
 3.  **Ergebnis erhalten**:
-    - Ein einzelnes Word-Dokument wird direkt am eingestellten Ausgabeort gespeichert. Öffnen Sie den Ausgabeort über die Statusleiste.
+    - Ihre Markdown-Datei bleibt unverändert. Das neue Word-Dokument liegt am eingestellten Ausgabeort.
 
 **Tipp**: Sie können die Beispieldateien im Verzeichnis `samples/` verwenden, um die Funktionen der Software schnell auszuprobieren.
 
@@ -131,8 +131,8 @@ Das Programm verwendet ein **adaptives dreispaltiges Layout**:
     -   Methode 2: Klicken Sie auf die Schaltfläche "Hinzufügen" im Drag-and-Drop-Bereich, um Dateien auszuwählen.
 3.  **Vorlage auswählen** (falls Konvertierung erforderlich): Das rechte Vorlagenpanel erweitert sich automatisch; wählen Sie eine geeignete Vorlage.
 4.  **Optionen konfigurieren**: Wählen Sie im Bedienfeld die erforderlichen Konvertierungs-/Exportoptionen aus.
-5.  **Operation ausführen**: Klicken Sie auf die entsprechende Funktionstaste (z.B. "Markdown Export", "Generieren DOCX" usw.).
-6.  **Ergebnis anzeigen**: Die Statusleiste zeigt Fortschritt und Ergebnisse an; klicken Sie rechts auf die Aktion „Ausgabe öffnen“, um den Ausgabeort zu öffnen.
+5.  **Operation ausführen**: Klicken Sie auf die entsprechende Funktionstaste (z.B. "Markdown Export", "Generieren" usw.).
+6.  **Ergebnis anzeigen**: Klicken Sie neben dem Namen der Ausgabedatei auf das Ordnersymbol (**Ausgabedatei anzeigen**), um den Speicherort zu öffnen.
 
 ### Einzeldateimodus vs. Stapelmodus
 
@@ -180,7 +180,6 @@ Davon unabhängig steuert `template_fill.gongwen_fields_enabled` (standardmäßi
 ### Verknüpfungen
 
 -   **Externe Datei ziehen**: Ziehen Sie direkt in das Fenster zum Importieren.
--   **Ausgabe öffnen**: Klicken Sie rechts in der Statusleiste auf die Aktion „Ausgabe öffnen“, um den Ausgabeort zu öffnen.
 -   **Rechtsklick auf Vorlagenelement**: Öffnen Sie den Vorlagendateispeicherort.
 
 ---
@@ -409,7 +408,7 @@ Unterstützt klickbare Links bei Markdown -> DOCX:
 
 1.  Bereiten Sie eine `.md`-Datei mit einem YAML-Header vor.
 2.  Ziehen Sie sie in das Programmfenster und wählen Sie die entsprechende Word-Vorlage.
-3. Wählen Sie DOCX als Zielformat und klicken Sie auf **Generieren DOCX**, um die Vorlage auszufüllen und das Dokument zu speichern.
+3. Wählen Sie DOCX als Zielformat und klicken Sie auf **Generieren**, um die Vorlage auszufüllen und das Dokument zu speichern.
 
 **Konvertierungsoptionen**:
 
@@ -613,6 +612,10 @@ Installieren Sie DocWen separat und wählen Sie eine [veröffentlichte DocWen-As
 
 [docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) verwendet ein separat installiertes DocWen zum Konvertieren und Prüfen lokaler Dateien. Prüfen Sie die [veröffentlichten Plugin-Versionen](https://github.com/ZHYX91/docwen-openclaw/releases) auf Kompatibilität. Der Vertrag für Entwickler steht unter [Machine Protocol v2 und Artifact Bundle v3](../specs/machine-protocol-v2.md).
 
+## DeepSeek Harness Web
+
+[DocWen für DeepSeek Harness](https://github.com/ZHYX91/docwen-dsh) exportiert fertige Antworten aus Harness Web nach Word und fügt ausgewählte Dokumentabschnitte in einen Entwurf ein. Die Installationsanleitung nennt die Anforderungen an Harness und die lokale DocWen-Installation.
+
 ## ❓ Häufig gestellte Fragen (FAQ)
 
 ### Was tun, wenn die Konvertierung fehlschlägt?
@@ -630,6 +633,7 @@ Installieren Sie DocWen separat und wählen Sie eine [veröffentlichte DocWen-As
 ### Korrekturfunktion funktioniert nicht?
 
 - CLI `validate` prüft `.md` und `.docx` direkt. Auch `.doc`, `.wps`, `.rtf` und `.odt` werden akzeptiert, aber zunächst mit einer verfügbaren lokalen Office-Anwendung in DOCX umgewandelt. Prüfen Sie diese Abhängigkeit bei Fehlern.
+- Standardmäßig werden nur die Prüfergebnisse angezeigt. Mit `--report` erhalten Sie für Markdown einen JSON-Bericht und für Word ein separates Dokument mit Kommentaren.
 -   Prüfen Sie, ob das Dokument bearbeitbaren Text enthält.
 -   Bestätigen Sie, dass Korrekturregeln in den Einstellungen aktiviert sind.
 
@@ -645,7 +649,7 @@ Dies ist ein erwartetes Verhalten. Das Programm liest die **zwischengespeicherte
 
 **Technischer Grund**:
 -   In Excel-Dateien speichern Formelzellen sowohl die Formel als auch das zuletzt berechnete Ergebnis (zwischengespeicherter Wert).
--   Das Programm verwendet den Modus `data_only=True`, der nur zwischengespeicherte Werte abruft.
+- DocWen liest das zuletzt in der Arbeitsmappe gespeicherte Formelergebnis.
 -   Wenn die Datei nie in Excel geöffnet wurde (z.B. von einem Programm generiert) oder bearbeitet, aber nicht erneut gespeichert wurde, ist der zwischengespeicherte Wert leer.
 
 **Lösung**:
@@ -664,11 +668,11 @@ Die [Architekturbeschreibung](../architecture.md) erklärt die Umsetzung und Gre
 
 ## 📜 Lizenz
 
-Dieses Projekt ist unter der **GNU Affero General Public License v3.0 (AGPL-3.0)** lizenziert.
+Dieses Projekt ist unter der **GNU Affero General Public License (AGPL-3.0-or-later)** lizenziert.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
--   Dieses Projekt verwendet PyMuPDF (lizenziert unter AGPL-3.0), daher ist das gesamte Projekt ebenfalls unter AGPL-3.0 lizenziert.
+- Die Pakete enthalten die AGPL-Versionen von PyMuPDF, PyMuPDF4LLM und PyMuPDF Layout. Hier finden Sie den [zugehörigen Quellcode](../../SOURCE_CODE.txt).
 - Die aktuelle GUI kann auf unterstützten Host-Pfaden `PySide6-Fluent-Widgets` (QFluentWidgets) verwenden; diese Abhängigkeit folgt einem `GPLv3 / kommerziell`-Doppellizenzmodell, während dieses Repository weiter unter AGPL verteilt wird.
 -   Sie dürfen diese Software frei verwenden, ändern und verbreiten.
 -   Wenn Sie diese Software ändern und Dienste über ein Netzwerk anbieten, müssen Sie den Benutzern den geänderten Quellcode zur Verfügung stellen.

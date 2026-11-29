@@ -102,10 +102,10 @@ Os pacotes usam o próprio backend de imagens. Verifique a versão instalada com
     - Inicie o programa.
     - Arraste o arquivo `.md` para a janela.
     - Selecione um modelo.
-    - Clique em "Gerar DOCX".
+    - Escolha DOCX como formato de saída e clique em **Gerar**.
 
 3.  **Obter Resultados**:
-    - Um único documento Word é salvo diretamente no local de saída configurado. Abra esse local pela barra de status.
+    - O arquivo Markdown original é preservado. O novo documento do Word é salvo no local de saída configurado.
 
 **Dica**: Você pode usar os arquivos de exemplo no diretório `samples/` para experimentar rapidamente as funcionalidades do software.
 
@@ -131,8 +131,8 @@ O programa usa um **layout adaptável de três colunas**:
     -   Método 2: Clique no botão "Adicionar" na área de arrastar e soltar para selecionar arquivos.
 3.  **Selecionar Modelo** (se a conversão for necessária): O painel de modelo direito expande automaticamente; selecione um modelo adequado.
 4.  **Configurar Opções**: Marque as opções de conversão/exportação necessárias no painel de operação.
-5.  **Executar Operação**: Clique no botão de função correspondente (por exemplo, "Exportar MD", "Gerar DOCX", etc.).
-6.  **Ver resultado**: A barra de status mostra o progresso e o resultado; clique na ação "Abrir saída" à direita para abrir o local de saída.
+5.  **Executar Operação**: Clique no botão de função correspondente (por exemplo, "Exportar Markdown", "Gerar", etc.).
+6.  **Ver resultado**: Clique no ícone de pasta ao lado do nome do arquivo gerado (**Localizar arquivo de saída**) para abrir a pasta.
 
 ### Modo de Arquivo Único vs. Modo de Lote
 
@@ -180,7 +180,6 @@ Separadamente, `template_fill.gongwen_fields_enabled` (ativado por padrão) cont
 ### Atalhos
 
 -   **Arrastar Arquivo Externo**: Arraste diretamente para a janela para importar.
--   **Abrir saída**: Clique na ação "Abrir saída" no lado direito da barra de status para abrir o local de saída.
 -   **Clique com o botão direito no Item de Modelo**: Abre a localização do arquivo de modelo.
 
 ---
@@ -407,7 +406,7 @@ Os números de títulos de listas multinível do Word/WPS são preservados na ex
 
 1.  Prepare um arquivo `.md` com um cabeçalho YAML.
 2.  Arraste-o para a janela do programa e selecione o modelo Word correspondente.
-3. Selecione DOCX como formato de destino e clique em **Gerar DOCX** para preencher o modelo e salvar o documento.
+3. Selecione DOCX como formato de destino e clique em **Gerar** para preencher o modelo e salvar o documento.
 
 **Opções de Conversão**:
 
@@ -613,6 +612,10 @@ Instale o DocWen separadamente e escolha uma [versão publicada do DocWen Assist
 
 [docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) permite converter e revisar arquivos locais usando o DocWen instalado separadamente. Confira as [versões publicadas do plugin](https://github.com/ZHYX91/docwen-openclaw/releases) e o contrato [Machine Protocol v2 e Artifact Bundle v3](../specs/machine-protocol-v2.md).
 
+## DeepSeek Harness Web
+
+[DocWen para DeepSeek Harness](https://github.com/ZHYX91/docwen-dsh) permite exportar respostas concluídas do Harness Web para o Word e adicionar trechos de um documento a um rascunho. Consulte os requisitos do Harness e da instalação local do DocWen no guia do plugin.
+
 ## ❓ Perguntas Frequentes
 
 ### E se a conversão falhar?
@@ -630,6 +633,7 @@ Instale o DocWen separadamente e escolha uma [versão publicada do DocWen Assist
 ### Função de revisão não funciona?
 
 - CLI `validate` verifica diretamente `.md` e `.docx`. Também aceita `.doc`, `.wps`, `.rtf` e `.odt`, após conversão para DOCX por um programa Office local compatível. Em caso de falha, confira essa dependência.
+- Por padrão, só os resultados são exibidos. Com `--report`, o Markdown gera um relatório JSON e o Word gera outro documento com comentários.
 -   Verifique se o documento contém texto editável.
 -   Confirme se as regras de revisão estão habilitadas nas configurações.
 
@@ -645,7 +649,7 @@ Este é o comportamento esperado. O programa lê os **valores em cache** das cé
 
 **Razão técnica**:
 -   Em arquivos Excel, as células de fórmula armazenam tanto a fórmula quanto o último resultado calculado (valor em cache).
--   O programa usa o modo `data_only=True`, que recupera apenas valores em cache.
+- O DocWen lê o último resultado da fórmula salvo na pasta de trabalho.
 -   Se o arquivo nunca foi aberto no Excel (por exemplo, gerado por um programa), ou foi editado mas não salvo novamente, o valor em cache estará vazio.
 
 **Solução**:
@@ -664,11 +668,11 @@ A [documentação de arquitetura](../architecture.md) explica a implementação 
 
 ## 📜 Licença
 
-Este projeto é licenciado sob a **GNU Affero General Public License v3.0 (AGPL-3.0)**.
+Este projeto é licenciado sob a **GNU Affero General Public License (AGPL-3.0-or-later)**.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
--   Este projeto usa PyMuPDF (licenciado sob AGPL-3.0), portanto, todo o projeto também é licenciado sob AGPL-3.0.
+- Os pacotes usam as versões AGPL de PyMuPDF, PyMuPDF4LLM e PyMuPDF Layout. Consulte o [código-fonte correspondente](../../SOURCE_CODE.txt).
 - A GUI atual pode usar `PySide6-Fluent-Widgets` (QFluentWidgets) nos caminhos de host suportados; essa dependência segue o modelo de dupla licença `GPLv3 / comercial`, enquanto este repositório continua sendo distribuído sob AGPL.
 -   Você é livre para usar, modificar e distribuir este software.
 -   Se você modificar este software e fornecer serviços através de uma rede, você deve fornecer o código-fonte modificado aos usuários.

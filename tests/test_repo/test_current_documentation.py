@@ -414,6 +414,8 @@ def test_public_guides_explain_supported_proofreading_and_release_selection() ->
             else "../assets/screenshots/document-extraction-en.png"
         )
         assert screenshot in guide, path.name
+        assert "AGPL-3.0-or-later" in guide and "SOURCE_CODE.txt)" in guide, path.name
+        assert "https://github.com/ZHYX91/docwen-dsh)" in guide, path.name
         assert "--optimization gongwen" in guide, path.name
 
     # Arabic is intentionally a compact starting point, not a partial copy
@@ -480,7 +482,7 @@ def test_current_documentation_local_links_resolve() -> None:
         ("README.ar.md", "ar_SA"),
     ),
 )
-def test_heading_guide_uses_current_controls_and_plain_marker_help(readme_name: str, locale: str) -> None:
+def test_localized_guides_use_current_conversion_and_heading_controls(readme_name: str, locale: str) -> None:
     import tomllib
 
     readme = ROOT / "README.md" if readme_name == "README.md" else DOCS / "i18n" / readme_name
@@ -489,7 +491,12 @@ def test_heading_guide_uses_current_controls_and_plain_marker_help(readme_name: 
     # Both renderer choices and the independent comment control belong in one
     # explanation, rather than describing the retired text-override checkbox.
     labels = (text["render_mode_text"], text["render_mode_word_native"], text["numbering_comments_label"])
-    paragraphs = readme.read_text(encoding="utf-8").split("\n\n")
+    guide = readme.read_text(encoding="utf-8")
+    assert catalog["file_locations"]["output"] in guide
+    generate = catalog["action_area"]["generate"]
+    assert any(generate in line and "DOCX" in line for line in guide.splitlines())
+    assert f'"{generate} DOCX"' not in guide
+    paragraphs = guide.split("\n\n")
     assert any(all(f"**{label}**" in paragraph for label in labels) for paragraph in paragraphs), readme_name
 
     marker_help = catalog["settings"]["document"]["numbering"]["markers_tooltip"]

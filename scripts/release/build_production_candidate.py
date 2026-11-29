@@ -28,6 +28,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from scripts.build.package_readme import copy_package_readme
 from scripts.build.payload_normalization import normalize_packaged_record_files
 from scripts.release.publication_contract import CHECKSUM_NAME, PublicationError, checked_lock_sha256, package_names
 from tools.run_lease import lease_payload, transition
@@ -572,7 +573,7 @@ def _build(args: argparse.Namespace) -> dict[str, Any]:
         "production_source_notice_mismatch",
     )
     for readme in sorted(clone.glob(manifest["payload"]["readmeSourceGlob"])):
-        shutil.copy2(readme, payload / readme.name)
+        copy_package_readme(readme, clone, payload, commit)
     msvc_runtime_normalization = normalize_packaged_msvc_runtime(
         payload,
         clone / ".venv" / "Lib" / "site-packages" / "pikepdf",

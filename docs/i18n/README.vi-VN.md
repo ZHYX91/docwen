@@ -102,10 +102,10 @@ không mở rộng cam kết sang bản phân phối hoặc kiến trúc khác.
     - Khởi chạy chương trình.
     - Kéo file `.md` vào cửa sổ.
     - Chọn template.
-    - Nhấn "Tạo DOCX".
+    - Chọn DOCX làm định dạng đầu ra rồi nhấn **Tạo**.
 
 3.  **Nhận kết quả**:
-    - Nếu chỉ có một tài liệu Word, tệp được lưu trực tiếp tại vị trí đầu ra đã chọn. Có thể mở vị trí này từ thanh trạng thái.
+    - Tệp Markdown gốc được giữ nguyên. Tài liệu Word mới được lưu tại vị trí đầu ra đã chọn.
 
 **Mẹo**: Có thể dùng các file mẫu trong thư mục `samples/` để trải nghiệm nhanh.
 
@@ -131,8 +131,8 @@ Chương trình dùng **bố cục 3 cột thích ứng**:
     -   Cách 2: Nhấn nút "Thêm" trong vùng kéo thả để chọn file.
 3.  **Chọn template** (nếu cần): Panel template bên phải tự mở, chọn template phù hợp.
 4.  **Chọn tuỳ chọn**: Tick các tuỳ chọn xuất/chuyển đổi trong panel thao tác.
-5.  **Thực thi**: Nhấn nút chức năng tương ứng (ví dụ: "Xuất Markdown", "Tạo DOCX", ...).
-6.  **Xem kết quả**: Thanh trạng thái hiển thị tiến độ và kết quả; nhấn thao tác "Mở đầu ra" ở bên phải để mở vị trí đầu ra.
+5.  **Thực thi**: Nhấn nút chức năng tương ứng (ví dụ: "Xuất Markdown", "Tạo", ...).
+6.  **Xem kết quả**: Nhấn biểu tượng thư mục bên cạnh tên tệp kết quả (**Định vị tệp đầu ra**) để mở thư mục chứa tệp.
 
 ### Chế độ 1 file vs chế độ theo lô
 
@@ -180,7 +180,6 @@ Riêng việc định dạng trường công văn tiếng Trung trong **Markdown
 ### Phím tắt
 
 -   **Kéo file ngoài**: Kéo trực tiếp vào cửa sổ để nhập
--   **Mở đầu ra**: Nhấn thao tác "Mở đầu ra" ở bên phải thanh trạng thái để mở vị trí đầu ra.
 -   **Chuột phải vào template**: Mở vị trí file template
 
 ---
@@ -409,7 +408,7 @@ Số tiêu đề từ danh sách đa cấp của Word/WPS được giữ lại k
 
 1.  Chuẩn bị file `.md` có YAML header.
 2.  Kéo vào cửa sổ và chọn template Word tương ứng.
-3. Chọn DOCX làm định dạng đích rồi nhấn **Tạo DOCX** để điền mẫu và lưu tài liệu.
+3. Chọn DOCX làm định dạng đích rồi nhấn **Tạo** để điền mẫu và lưu tài liệu.
 
 **Tuỳ chọn chuyển đổi**:
 
@@ -615,6 +614,10 @@ Hãy cài DocWen riêng, rồi chọn [bản phát hành DocWen Assistant](https
 
 [docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) dùng DocWen được cài riêng để chuyển đổi và soát lỗi tệp cục bộ. Xem [các bản phát hành plugin](https://github.com/ZHYX91/docwen-openclaw/releases) để kiểm tra tương thích và [Machine Protocol v2 cùng Artifact Bundle v3](../specs/machine-protocol-v2.md) để phát triển tích hợp.
 
+## DeepSeek Harness Web
+
+[DocWen cho DeepSeek Harness](https://github.com/ZHYX91/docwen-dsh) cho phép xuất câu trả lời đã hoàn tất từ Harness Web sang Word và thêm các phần đã chọn của tài liệu vào bản nháp. Xem yêu cầu về Harness và bản DocWen cài trên máy trong hướng dẫn của tiện ích.
+
 ## ❓ Câu hỏi thường gặp (FAQ)
 
 ### Nếu chuyển đổi thất bại thì sao?
@@ -632,6 +635,7 @@ Hãy cài DocWen riêng, rồi chọn [bản phát hành DocWen Assistant](https
 ### Chức năng kiểm tra lỗi không hoạt động?
 
 - CLI `validate` kiểm tra trực tiếp `.md` và `.docx`. Các định dạng `.doc`, `.wps`, `.rtf`, `.odt` cũng được chấp nhận nhưng cần chuyển sang DOCX trước bằng phần mềm Office cục bộ tương thích. Nếu gặp lỗi, hãy kiểm tra công cụ đó.
+- Theo mặc định, lệnh chỉ hiển thị kết quả soát lỗi. Thêm `--report` để lưu báo cáo JSON cho Markdown hoặc một tài liệu riêng có chú thích cho Word.
 -   Kiểm tra tài liệu có chứa text có thể chỉnh sửa không.
 -   Xác nhận các quy tắc kiểm tra đã bật trong cài đặt.
 
@@ -647,7 +651,7 @@ Hãy cài DocWen riêng, rồi chọn [bản phát hành DocWen Assistant](https
 
 **Lý do kỹ thuật**:
 -   Ô công thức trong Excel lưu cả công thức và kết quả tính gần nhất (cache).
--   Chương trình dùng `data_only=True` nên chỉ đọc cache.
+- DocWen đọc kết quả tính toán gần nhất của công thức đã được lưu trong bảng tính.
 -   Nếu file chưa từng mở trong Excel hoặc chưa lưu lại sau khi tính, cache có thể trống.
 
 **Giải pháp**:
@@ -666,11 +670,11 @@ Xem [tài liệu kiến trúc](../architecture.md) để biết cách bảo vệ
 
 ## 📜 Giấy phép
 
-Dự án dùng giấy phép **GNU Affero General Public License v3.0 (AGPL-3.0)**.
+Dự án dùng giấy phép **GNU Affero General Public License (AGPL-3.0-or-later)**.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
--   Dự án sử dụng PyMuPDF (AGPL-3.0), nên toàn bộ dự án cũng theo AGPL-3.0.
+- Các gói phát hành sử dụng phiên bản AGPL của PyMuPDF, PyMuPDF4LLM và PyMuPDF Layout. Xem [mã nguồn tương ứng](../../SOURCE_CODE.txt).
 - GUI hiện tại có thể sử dụng `PySide6-Fluent-Widgets` (QFluentWidgets) trên các đường host được hỗ trợ; phụ thuộc này dùng mô hình cấp phép kép `GPLv3 / thương mại`, còn kho này vẫn tiếp tục được phân phối theo AGPL.
 -   Bạn có thể tự do sử dụng, sửa đổi và phân phối phần mềm.
 -   Nếu bạn sửa phần mềm và cung cấp dịch vụ qua mạng, bạn phải cung cấp mã nguồn đã sửa cho người dùng.
