@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from pathlib import Path
+from io import BufferedReader, FileIO
 from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
@@ -15,6 +15,18 @@ if TYPE_CHECKING:
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 
+class _CancellableWorkbookReader(BufferedReader):
+    """Observe cancellation as openpyxl reads compressed workbook parts."""
+
+    def __init__(self, path: str, cancel_check: Callable[[], None]) -> None:
+        super().__init__(FileIO(path, "r"))
+        self._cancel_check = cancel_check
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        self._cancel_check()
+        return super().read(size)
+
+
 def load_cached_workbook(path: str, *, cancel_check: Callable[[], None], limit: int) -> Workbook:
     """Check allocation budgets before opening the cached values of admitted XLSX content."""
     import openpyxl
@@ -22,7 +34,7 @@ def load_cached_workbook(path: str, *, cancel_check: Callable[[], None], limit: 
     preflight_worksheet_allocations(path, cancel_check=cancel_check, limit=limit)
     # File admission is content-based. Passing the stream preserves that decision
     # even when the source name has a misleading extension.
-    with Path(path).open("rb") as stream:
+    with _CancellableWorkbookReader(path, cancel_check) as stream:
         return openpyxl.load_workbook(stream, data_only=True)
 
 
