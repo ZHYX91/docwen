@@ -415,7 +415,10 @@ def test_public_guides_explain_supported_proofreading_and_release_selection() ->
         )
         assert screenshot in guide, path.name
         assert "AGPL-3.0-or-later" in guide and "SOURCE_CODE.txt)" in guide, path.name
-        assert "https://github.com/ZHYX91/docwen-dsh)" in guide, path.name
+        harness_path = "/blob/main/README.zh-CN.md" if path.name in {"README.zh-CN.md", "README.zh-TW.md"} else ""
+        assert f"https://github.com/ZHYX91/docwen-dsh{harness_path})" in guide, path.name
+        if path.parent != ROOT:
+            assert f"https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/{path.name})" in guide
         assert "--optimization gongwen" in guide, path.name
 
     # Arabic is intentionally a compact starting point, not a partial copy
@@ -494,7 +497,8 @@ def test_localized_guides_use_current_conversion_and_heading_controls(readme_nam
     guide = readme.read_text(encoding="utf-8")
     assert catalog["file_locations"]["output"] in guide
     generate = catalog["action_area"]["generate"]
-    assert any(generate in line and "DOCX" in line for line in guide.splitlines())
+    before_source_install = guide.split("uv sync --frozen --all-extras", 1)[0]
+    assert any(generate in line and "DOCX" in line for line in before_source_install.splitlines())
     assert f'"{generate} DOCX"' not in guide
     paragraphs = guide.split("\n\n")
     assert any(all(f"**{label}**" in paragraph for label in labels) for paragraph in paragraphs), readme_name

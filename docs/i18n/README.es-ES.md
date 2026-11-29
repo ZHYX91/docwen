@@ -15,7 +15,7 @@ El idioma de la interfaz controla los textos y la disposición de la aplicación
 Convierte Word y Markdown en tu equipo, prepara hojas de cálculo o PDF y revisa textos con tus reglas. Usa la interfaz gráfica para lo habitual y la CLI para repetir operaciones. Las rutas dependen de los formatos y del software instalado: consulta las [capacidades](../capabilities.md).
 ## ✨ Funciones principales
 
-- **📄 Conversión de documentos** - Word ↔ Markdown, con conversión de fórmulas, mapeo de separadores (---/***/___) a saltos de página/sección/líneas horizontales y restauración de marcadores explícitos `<` / `^` de tablas Markdown como combinaciones rectangulares en Word. DOCX/DOC/WPS/RTF/ODT.
+- **📄 Conversión de documentos** - Word ↔ Markdown, con conversión de fórmulas, mapeo de separadores (`---` / `***` / `___`) a saltos de página/sección/líneas horizontales y restauración de marcadores explícitos `<` / `^` de tablas Markdown como combinaciones rectangulares en Word. DOCX/DOC/WPS/RTF/ODT.
 - **📊 Conversión de hojas de cálculo** – Excel ↔ Markdown para XLSX/XLS/ET/ODS/CSV/TSV. Al exportar celdas combinadas puedes repetir su contenido, dejar huecos o conservar las combinaciones con marcadores. Las plantillas XLSX admiten campos YAML, filas y columnas de tablas, imágenes y celdas combinadas. También puedes combinar varias tablas.
 - **📑 PDF y archivos de maquetación** - PDF/XPS/OFD → Markdown o DOCX. Soporta unir/dividir PDF.
 - **🖼️ Imágenes** - Conversión y compresión JPEG/PNG/GIF/BMP/TIFF/WebP/HEIC.
@@ -47,6 +47,31 @@ Registro de cambios: ver [CHANGELOG.md](../../CHANGELOG.md)
 Descargue el archivo correspondiente desde [Releases](https://github.com/ZHYX91/docwen/releases). Los paquetes admiten **Windows x64**, **Ubuntu 24.04 x64** y **Apple Silicon con macOS 14+**, sin instalar Python. Extraiga el archivo completo: abra `DocWen.exe` en Windows, ejecute `./DocWen` en Ubuntu; en macOS mueva `DocWen.app` a Aplicaciones y siga la [guía de primer inicio](../guides/macos.md). Ubuntu y macOS también ofrecen paquetes solo CLI. Otras distribuciones Linux y los Mac Intel no son destinos de los paquetes.
 
 Los archivos disponibles varían según la versión. Elija un archivo que aparezca para su sistema; las versiones antiguas pueden no incluir paquetes para macOS.
+
+### Guía de inicio rápido
+
+1.  **Prepara un archivo Markdown**:
+
+    ```markdown
+    ---
+    title: Documento de prueba
+    ---
+
+    ## Título de prueba
+
+    Este es el contenido de prueba.
+    ```
+
+2.  **Conversión con arrastrar y soltar**:
+    - Inicia el programa.
+    - Arrastra el archivo `.md` a la ventana.
+    - Selecciona una plantilla.
+    - Selecciona DOCX como formato de salida y pulsa **Generar**.
+
+3.  **Obtén el resultado**:
+    - El archivo Markdown original se conserva. Encontrarás el documento de Word en la ubicación de salida configurada.
+
+**Consejo**: Puedes usar los archivos de ejemplo del directorio `samples/` para probar rápidamente las funciones.
 
 ### Ejecutar desde el código fuente
 
@@ -83,31 +108,6 @@ x64. Estos requisitos no amplían ese compromiso a otras distribuciones o arquit
 - Entorno de escritorio instalado (GNOME, KDE, XFCE, etc.)
 - La GUI usa PySide6 (Qt6). Si el arranque falla por bibliotecas del sistema ausentes, instala las dependencias de Qt indicadas por el error (normalmente relacionadas con OpenGL/X11).
 - Sin entorno de escritorio, ejecute `./DocWenCLI` desde el paquete CLI extraído, o `uv run --frozen docwen` desde el código fuente.
-
-### Guía de inicio rápido
-
-1.  **Prepara un archivo Markdown**:
-
-    ```markdown
-    ---
-    title: Documento de prueba
-    ---
-    
-    ## Título de prueba
-    
-    Este es el contenido de prueba.
-    ```
-
-2.  **Conversión con arrastrar y soltar**:
-    - Inicia el programa.
-    - Arrastra el archivo `.md` a la ventana.
-    - Selecciona una plantilla.
-    - Selecciona DOCX como formato de salida y pulsa **Generar**.
-
-3.  **Obtén el resultado**:
-    - El archivo Markdown original se conserva. Encontrarás el documento de Word en la ubicación de salida configurada.
-
-**Consejo**: Puedes usar los archivos de ejemplo del directorio `samples/` para probar rápidamente las funciones.
 
 ## 🖥️ Uso de la interfaz gráfica
 
@@ -611,7 +611,7 @@ Instala DocWen por separado y después una [versión publicada de DocWen Assista
 
 ## 🔌 OpenClaw (Plugin + Skill)
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) usa una instalación aparte de DocWen para convertir y revisar archivos locales. Consulta las [versiones publicadas](https://github.com/ZHYX91/docwen-openclaw/releases) para confirmar compatibilidad y [Machine Protocol v2 y Artifact Bundle v3](../specs/machine-protocol-v2.md) para desarrollar integraciones.
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.es-ES.md) usa una instalación aparte de DocWen para convertir y revisar archivos locales. Consulta las [versiones publicadas](https://github.com/ZHYX91/docwen-openclaw/releases) para confirmar compatibilidad y [Machine Protocol v2 y Artifact Bundle v3](../specs/machine-protocol-v2.md) para desarrollar integraciones.
 
 ## DeepSeek Harness Web
 

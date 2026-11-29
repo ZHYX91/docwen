@@ -48,6 +48,31 @@ Download the matching archive from [Releases](https://github.com/ZHYX91/docwen/r
 
 Release assets vary by version; choose an archive actually listed for your system. Older releases may not include macOS packages.
 
+### Quick Start Guide
+
+1.  **Prepare a Markdown File**:
+
+    ```markdown
+    ---
+    title: Test Document
+    ---
+
+    ## Test Title
+
+    This is the test body content.
+    ```
+
+2.  **Drag and Drop Conversion**:
+    - Launch the program.
+    - Drag the `.md` file into the window.
+    - Select a template.
+    - Choose DOCX as the output format, then click **Generate**.
+
+3.  **Get Results**:
+    - Your Markdown stays unchanged. The new Word file is saved at the configured output location.
+
+**Tip**: You can use the sample files in the `samples/` directory to quickly try out the software's features.
+
 ### Run from source
 
 For development or a source installation, install **Python 3.12** and **uv 0.12.0**, then run these commands from the repository:
@@ -88,31 +113,6 @@ These prerequisites do not extend that support claim to another Linux distributi
 - Desktop environment installed (GNOME, KDE, XFCE, etc.)
 - GUI uses PySide6 (Qt6). If startup fails due to missing system libraries, install the Qt runtime dependencies indicated by the error (commonly OpenGL/X11 related).
 - For headless Ubuntu 24.04 systems, run `./DocWenCLI` from the CLI-only archive, or `uv run --frozen docwen` from a source checkout.
-
-### Quick Start Guide
-
-1.  **Prepare a Markdown File**:
-
-    ```markdown
-    ---
-    title: Test Document
-    ---
-    
-    ## Test Title
-    
-    This is the test body content.
-    ```
-
-2.  **Drag and Drop Conversion**:
-    - Launch the program.
-    - Drag the `.md` file into the window.
-    - Select a template.
-    - Choose DOCX as the output format, then click **Generate**.
-
-3.  **Get Results**:
-    - Your Markdown stays unchanged. The new Word file is saved at the configured output location.
-
-**Tip**: You can use the sample files in the `samples/` directory to quickly try out the software's features.
 
 ## 🖥️ Graphical Interface Usage
 

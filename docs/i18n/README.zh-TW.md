@@ -48,6 +48,31 @@ DocWen 支援 DOCX、XLSX、PDF 和一些舊版辦公、圖片格式，但**並�
 
 各版本提供的附件可能不同，請以所選發行版實際列出的系統包為準；舊版可能沒有 macOS 包。
 
+### 快速入門指南
+
+1. **準備一個 Markdown 文件**：
+
+   ```markdown
+   ---
+   標題: 測試文檔
+   ---
+
+   ## 測試標題
+
+   這是測試正文內容。
+   ```
+
+2. **拖拽轉換**：
+   - 啟動程式
+   - 將 .md 文件拖入窗口
+   - 選擇範本
+   - 將輸出格式設為 DOCX，再按「生成」。
+
+3. **獲取結果**：
+   - 原始 Markdown 檔案會保留。新產生的 Word 文件會存到設定的輸出位置。
+
+**提示**：新手可以使用 `samples/` 目錄中的範例文件快速體驗軟體功能。
+
 ### 從原始碼執行
 
 需要開發或從原始碼安裝時，先安裝 **Python 3.12** 與 **uv 0.12.0**，再於儲存庫中執行：
@@ -83,31 +108,6 @@ Mac 套件保留 ad-hoc 簽章，未使用 Developer ID 簽章或 Apple 公證�
 - 已安裝桌面環境（GNOME、KDE、XFCE 等均可）
 - GUI 基於 PySide6（Qt6）；如啟動時提示缺少系統函式庫，請依錯誤訊息安裝對應的 Qt 執行期依賴（常見為 OpenGL/X11 相關函式庫）。
 - 沒有桌面環境時，在命令列包目錄執行 `./DocWenCLI`；原始碼環境使用 `uv run --frozen docwen`。
-
-### 快速入門指南
-
-1. **準備一個 Markdown 文件**：
-
-   ```markdown
-   ---
-   標題: 測試文檔
-   ---
-   
-   ## 測試標題
-   
-   這是測試正文內容。
-   ```
-
-2. **拖拽轉換**：
-   - 啟動程式
-   - 將 .md 文件拖入窗口
-   - 選擇範本
-   - 將輸出格式設為 DOCX，再按「生成」。
-
-3. **獲取結果**：
-   - 原始 Markdown 檔案會保留。新產生的 Word 文件會存到設定的輸出位置。
-
-**提示**：新手可以使用 `samples/` 目錄中的範例文件快速體驗軟體功能。
 
 ## 🖥️ 圖形介面使用
 
@@ -169,7 +169,7 @@ Mac 套件保留 ad-hoc 簽章，未使用 Developer ID 簽章或 Apple 公證�
 
 只有可用的最佳化同時適用於目前介面語言和實際偵測到的輸入格式，且所需轉換工具齊備時，傳入檔案後才顯示對應選項；設定中也只顯示適用最佳化的頁面。目前內建的公文、中文發票最佳化僅適用於簡體中文介面（`zh_CN`）。其他語言下不顯示這兩項及其設定頁，也不套用已儲存的預設最佳化；原偏好會保留，切回適用語言後可繼續使用。這項規則控制 GUI 的選項和預設選擇，不改變 CLI 或 Machine 明確指定的任務。
 
-所有介面語言都可在**傳入文字 → 小標題序號設定（Markdown轉為文件）**中選擇一種輸出方式：**文字**將新增序號寫入標題文字，**DOCX 原生**使用 Word 多層次清單編號。**為新增標題序號新增註解**是獨立開關，兩種方式均可使用；文字方式的註解標記新增序號，原生方式的註解標記標題的第一個可見字元。仍需另外啟用新增標題序號。
+所有介面語言都可在「傳入文字 → 小標題序號設定（Markdown轉為文件）」中選擇一種輸出方式：**文字**將新增序號寫入標題文字，**DOCX 原生**使用 Word 多層次清單編號。**為新增標題序號新增註解**是獨立開關，兩種方式均可使用；文字方式的註解標記新增序號，原生方式的註解標記標題的第一個可見字元。仍需另外啟用新增標題序號。
 
 有適用最佳化時，**公文**與**發票**才會顯示對應的獨立設定頁。公文分為**文件 → Markdown**辨識預設和**Markdown → 文件**範本欄位格式化，資訊按鈕說明附件說明、抄送機關、日期及附註等規則。發票分別設定**PDF / OFD → Markdown**及**圖片 → Markdown**的預設。這些預設只決定相容檔案的初始選擇，不會自動判定公文或發票；按**套用／確定**儲存，**取消**捨棄未套用的變更。
 
@@ -608,11 +608,11 @@ DocWen Assistant 支援 Windows 與 Linux 桌面端；Windows Microsoft Store �
 
 ## 🔌 OpenClaw（插件 + Skill）
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) 可讓 OpenClaw 使用本機 DocWen 轉換與校對檔案。需另外安裝 DocWen，並從[已發行的外掛版本](https://github.com/ZHYX91/docwen-openclaw/releases)查明相容要求。開發整合請參閱 [Machine Protocol v2 與 Artifact Bundle v3](../specs/machine-protocol-v2.md)。
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.zh-TW.md) 可讓 OpenClaw 使用本機 DocWen 轉換與校對檔案。需另外安裝 DocWen，並從[已發行的外掛版本](https://github.com/ZHYX91/docwen-openclaw/releases)查明相容要求。開發整合請參閱 [Machine Protocol v2 與 Artifact Bundle v3](../specs/machine-protocol-v2.md)。
 
 ## DeepSeek Harness Web
 
-[DocWen for DeepSeek Harness](https://github.com/ZHYX91/docwen-dsh) 可將 Harness Web 中已完成的回覆匯出為 Word，也能將文件中選取的段落加入草稿。安裝指南列出了所需的宿主版本與本機 DocWen 設定。
+[DeepSeek Harness 的 DocWen 外掛（簡體中文指南）](https://github.com/ZHYX91/docwen-dsh/blob/main/README.zh-CN.md) 可將 Harness Web 中已完成的回覆匯出為 Word，也能將文件中選取的段落加入草稿。安裝指南列出了所需的宿主版本與本機 DocWen 設定。
 
 ## ❓ 常見問題
 

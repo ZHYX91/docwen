@@ -34,6 +34,8 @@
 
 تختلف الملفات المتاحة حسب الإصدار. اختر أرشيفًا مدرجًا بالفعل لنظامك؛ قد لا تتضمن الإصدارات القديمة حزمة macOS.
 
+### تحويل ملف Markdown إلى Word
+
 افتح ملف Markdown، واختر DOCX صيغةً للإخراج، ثم اضغط «إنشاء». يبقى ملف Markdown الأصلي كما هو، ويُحفظ مستند Word الجديد في مجلد الإخراج الذي اخترته. اضغط أيقونة المجلد بجانب اسم الملف الناتج («تحديد موقع الملف الناتج») لفتح مكان حفظه.
 
 ### التشغيل من المصدر
@@ -137,7 +139,7 @@ docwen validate input.md --check typo --report report.json
 
 يدعم ملحق DocWen Assistant سطح المكتب على Windows وLinux، لكنه لا يعمل على نسخة Obsidian للأجهزة المحمولة. كما لا يدعم DocWen Assistant نظام macOS حاليًا.
 
-يمكنك تثبيت [DocWen Assistant](https://github.com/ZHYX91/obsidian-docwen-assistant) لتحويل الملفات أو تدقيقها من داخل Obsidian. اختر إصدارًا من [صفحة الإصدارات المنشورة](https://github.com/ZHYX91/obsidian-docwen-assistant/releases) وتحقق من توافقه مع DocWen المثبت على جهازك، بدلًا من الاعتماد على رقم إصدار ثابت هنا. ويمكن استخدام [docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) لتشغيل أدوات DocWen من OpenClaw؛ تحقق من [الإصدارات المنشورة له](https://github.com/ZHYX91/docwen-openclaw/releases) أيضًا. **كلتا الإضافتين تحتاجان إلى تثبيت DocWen متوافق على الجهاز**؛ الإضافة وحدها لا تثبّت البرنامج.
+يمكنك تثبيت [DocWen Assistant](https://github.com/ZHYX91/obsidian-docwen-assistant/blob/main/docs/i18n/README.ar.md) لتحويل الملفات أو تدقيقها من داخل Obsidian. اختر إصدارًا من [صفحة الإصدارات المنشورة](https://github.com/ZHYX91/obsidian-docwen-assistant/releases) وتحقق من توافقه مع DocWen المثبت على جهازك، بدلًا من الاعتماد على رقم إصدار ثابت هنا. ويمكن استخدام [docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.ar.md) لتشغيل أدوات DocWen من OpenClaw؛ تحقق من [الإصدارات المنشورة له](https://github.com/ZHYX91/docwen-openclaw/releases) أيضًا. **كلتا الإضافتين تحتاجان إلى تثبيت DocWen متوافق على الجهاز**؛ الإضافة وحدها لا تثبّت البرنامج.
 
 باستخدام [DocWen لـ DeepSeek Harness](https://github.com/ZHYX91/docwen-dsh) يمكنك تصدير الردود المكتملة من Harness Web إلى Word وإضافة أجزاء تختارها من مستند إلى مسودة. يوضح دليل تثبيت الإضافة متطلبات Harness ونسخة DocWen المحلية.
 

@@ -48,6 +48,31 @@ Téléchargez l’archive adaptée depuis [Releases](https://github.com/ZHYX91/d
 
 Les fichiers disponibles varient selon la version. Choisissez une archive réellement proposée pour votre système ; les anciennes versions peuvent ne pas contenir de paquet macOS.
 
+### Guide de démarrage rapide
+
+1.  **Préparer un fichier Markdown** :
+
+    ```markdown
+    ---
+    Titre: Document de test
+    ---
+
+    ## Titre de test
+
+    Ceci est le contenu du corps du test.
+    ```
+
+2.  **Conversion par glisser-déposer** :
+    - Lancez le programme.
+    - Faites glisser le fichier `.md` dans la fenêtre.
+    - Sélectionnez un modèle.
+    - Choisissez DOCX comme format de sortie, puis cliquez sur **Générer**.
+
+3.  **Obtenir les résultats** :
+    - Votre fichier Markdown reste intact. Le nouveau document Word est enregistré à l’emplacement de sortie choisi.
+
+**Conseil** : Vous pouvez utiliser les fichiers exemples dans le répertoire `samples/` pour essayer rapidement les fonctionnalités du logiciel.
+
 ### Exécuter depuis les sources
 
 Pour développer ou installer depuis les sources, installez **Python 3.12** et **uv 0.12.0**, puis exécutez ces commandes dans le dépôt :
@@ -83,31 +108,6 @@ Les paquets utilisent leur propre moteur d’images. Vérifiez la version instal
 - Environnement de bureau installé (GNOME, KDE, XFCE, etc.)
 - L’interface graphique utilise PySide6 (Qt6). Si le démarrage échoue à cause de bibliothèques système manquantes, installez les dépendances Qt indiquées par l’erreur (souvent liées à OpenGL/X11).
 - Sans environnement de bureau, lancez `./DocWenCLI` depuis le paquet CLI extrait, ou `uv run --frozen docwen` depuis les sources.
-
-### Guide de démarrage rapide
-
-1.  **Préparer un fichier Markdown** :
-
-    ```markdown
-    ---
-    Titre: Document de test
-    ---
-    
-    ## Titre de test
-    
-    Ceci est le contenu du corps du test.
-    ```
-
-2.  **Conversion par glisser-déposer** :
-    - Lancez le programme.
-    - Faites glisser le fichier `.md` dans la fenêtre.
-    - Sélectionnez un modèle.
-    - Choisissez DOCX comme format de sortie, puis cliquez sur **Générer**.
-
-3.  **Obtenir les résultats** :
-    - Votre fichier Markdown reste intact. Le nouveau document Word est enregistré à l’emplacement de sortie choisi.
-
-**Conseil** : Vous pouvez utiliser les fichiers exemples dans le répertoire `samples/` pour essayer rapidement les fonctionnalités du logiciel.
 
 ## 🖥️ Utilisation de l'interface graphique
 
@@ -320,7 +320,7 @@ Les deux lignes ci-dessus seront fusionnées dans le même paragraphe, où "I. E
 **Remarque** :
 - Il ne peut pas y avoir de ligne vide entre le sous-titre et le corps du texte ; sinon, ils seront reconnus comme des paragraphes séparés.
 - Par défaut (mode « Ponctuation requise »), si le sous-titre ne se termine pas par une ponctuation de fin, il ne fusionne pas avec la ligne suivante même sans ligne vide.
-- Modifiez le mode et les caractères déclencheurs dans **Paramètres → Texte entrant → Markdown vers Document — Traitement du format → Mode de fusion titre + corps **.
+- Modifiez le mode et les caractères déclencheurs dans **Paramètres → Texte entrant → Markdown vers Document — Traitement du format → Mode de fusion titre + corps**.
 
 ### Conversion bidirectionnelle des séparateurs
 
@@ -612,7 +612,7 @@ Installez DocWen séparément, puis choisissez une [version publiée de DocWen A
 
 ## 🔌 OpenClaw (Plugin + Skill)
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) utilise DocWen installé séparément pour convertir et vérifier des fichiers locaux. Consultez les [versions publiées du plugin](https://github.com/ZHYX91/docwen-openclaw/releases) pour la compatibilité et [Machine Protocol v2 et Artifact Bundle v3](../specs/machine-protocol-v2.md) pour le développement.
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.fr-FR.md) utilise DocWen installé séparément pour convertir et vérifier des fichiers locaux. Consultez les [versions publiées du plugin](https://github.com/ZHYX91/docwen-openclaw/releases) pour la compatibilité et [Machine Protocol v2 et Artifact Bundle v3](../specs/machine-protocol-v2.md) pour le développement.
 
 ## DeepSeek Harness Web
 

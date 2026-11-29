@@ -48,6 +48,31 @@ Das passende Archiv steht unter [Releases](https://github.com/ZHYX91/docwen/rele
 
 Die verfügbaren Dateien unterscheiden sich je nach Version. Wählen Sie ein tatsächlich für Ihr System aufgeführtes Archiv; ältere Versionen enthalten möglicherweise kein macOS-Paket.
 
+### Schnellstartanleitung
+
+1.  **Bereiten Sie eine Markdown-Datei vor**:
+
+    ```markdown
+    ---
+    Titel: Testdokument
+    ---
+
+    ## Testtitel
+
+    Dies ist der Testinhalt.
+    ```
+
+2.  **Drag & Drop Konvertierung**:
+    - Starten Sie das Programm.
+    - Ziehen Sie die `.md`-Datei in das Fenster.
+    - Wählen Sie eine Vorlage.
+    - Wählen Sie DOCX als Ausgabeformat und klicken Sie auf **Generieren**.
+
+3.  **Ergebnis erhalten**:
+    - Ihre Markdown-Datei bleibt unverändert. Das neue Word-Dokument liegt am eingestellten Ausgabeort.
+
+**Tipp**: Sie können die Beispieldateien im Verzeichnis `samples/` verwenden, um die Funktionen der Software schnell auszuprobieren.
+
 ### Aus dem Quellcode starten
 
 Für Entwicklung oder eine Quellinstallation werden **Python 3.12** und **uv 0.12.0** benötigt. Im Repository ausführen:
@@ -83,31 +108,6 @@ Voraussetzungen erweitern die Zusage nicht auf andere Distributionen oder Archit
 - Eine Desktop-Umgebung ist installiert (GNOME, KDE, XFCE usw.)
 - Die GUI basiert auf PySide6 (Qt6). Falls beim Start Systembibliotheken fehlen, installieren Sie die im Fehler genannten Qt-Laufzeitabhängigkeiten (häufig OpenGL/X11-bezogen).
 - Ohne Desktop-Umgebung `./DocWenCLI` im entpackten CLI-Paket oder `uv run --frozen docwen` im Quellverzeichnis verwenden.
-
-### Schnellstartanleitung
-
-1.  **Bereiten Sie eine Markdown-Datei vor**:
-
-    ```markdown
-    ---
-    Titel: Testdokument
-    ---
-    
-    ## Testtitel
-    
-    Dies ist der Testinhalt.
-    ```
-
-2.  **Drag & Drop Konvertierung**:
-    - Starten Sie das Programm.
-    - Ziehen Sie die `.md`-Datei in das Fenster.
-    - Wählen Sie eine Vorlage.
-    - Wählen Sie DOCX als Ausgabeformat und klicken Sie auf **Generieren**.
-
-3.  **Ergebnis erhalten**:
-    - Ihre Markdown-Datei bleibt unverändert. Das neue Word-Dokument liegt am eingestellten Ausgabeort.
-
-**Tipp**: Sie können die Beispieldateien im Verzeichnis `samples/` verwenden, um die Funktionen der Software schnell auszuprobieren.
 
 ## 🖥️ Verwendung der grafischen Oberfläche
 
@@ -610,7 +610,7 @@ Installieren Sie DocWen separat und wählen Sie eine [veröffentlichte DocWen-As
 
 ## 🔌 OpenClaw (Plugin + Skill)
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) verwendet ein separat installiertes DocWen zum Konvertieren und Prüfen lokaler Dateien. Prüfen Sie die [veröffentlichten Plugin-Versionen](https://github.com/ZHYX91/docwen-openclaw/releases) auf Kompatibilität. Der Vertrag für Entwickler steht unter [Machine Protocol v2 und Artifact Bundle v3](../specs/machine-protocol-v2.md).
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.de-DE.md) verwendet ein separat installiertes DocWen zum Konvertieren und Prüfen lokaler Dateien. Prüfen Sie die [veröffentlichten Plugin-Versionen](https://github.com/ZHYX91/docwen-openclaw/releases) auf Kompatibilität. Der Vertrag für Entwickler steht unter [Machine Protocol v2 und Artifact Bundle v3](../specs/machine-protocol-v2.md).
 
 ## DeepSeek Harness Web
 

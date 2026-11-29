@@ -15,7 +15,7 @@ Ngôn ngữ giao diện chỉ điều khiển văn bản và bố cục ứng d�
 Chuyển đổi Word và Markdown trên máy tính, xử lý bảng tính hoặc PDF, và soát lỗi tài liệu theo quy tắc của bạn. Dùng GUI cho việc thường ngày và CLI cho việc lặp lại. Khả năng chuyển đổi phụ thuộc định dạng cùng phần mềm đã cài; xem [bảng khả năng](../capabilities.md).
 ## ✨ Tính năng chính
 
-- **📄 Chuyển đổi tài liệu** - Word ↔ Markdown, hỗ trợ công thức, ánh xạ dấu phân cách (---/***/___) với ngắt trang/ngắt mục/dòng kẻ và khôi phục dấu gộp `<` / `^` trong bảng Markdown thành gộp ô hình chữ nhật trong Word. DOCX/DOC/WPS/RTF/ODT.
+- **📄 Chuyển đổi tài liệu** - Word ↔ Markdown, hỗ trợ công thức, ánh xạ dấu phân cách (`---` / `***` / `___`) với ngắt trang/ngắt mục/dòng kẻ và khôi phục dấu gộp `<` / `^` trong bảng Markdown thành gộp ô hình chữ nhật trong Word. DOCX/DOC/WPS/RTF/ODT.
 - **📊 Chuyển đổi bảng tính** – Excel ↔ Markdown với XLSX/XLS/ET/ODS/CSV/TSV. Khi xuất ô gộp, có thể lặp lại nội dung, để trống các ô bị gộp hoặc giữ cấu trúc bằng ký hiệu. Mẫu XLSX hỗ trợ trường YAML, hàng và cột của bảng, hình ảnh và ô gộp. Có thể tổng hợp nhiều bảng với nhau.
 - **📑 PDF & file bố cục** - PDF/XPS/OFD → Markdown hoặc DOCX. Hỗ trợ gộp/tách PDF.
 - **🖼️ Ảnh** - Chuyển đổi và nén JPEG/PNG/GIF/BMP/TIFF/WebP/HEIC.
@@ -47,6 +47,31 @@ Nhật ký thay đổi: xem [CHANGELOG.md](../../CHANGELOG.md)
 Tải gói phù hợp từ [Releases](https://github.com/ZHYX91/docwen/releases). Có gói cho **Windows x64**, **Ubuntu 24.04 x64** và **Apple Silicon macOS 14+**, không cần cài Python. Giải nén toàn bộ: mở `DocWen.exe` trên Windows, chạy `./DocWen` trên Ubuntu; trên Mac, chuyển `DocWen.app` vào Applications rồi làm theo [hướng dẫn mở lần đầu](../guides/macos.md). Ubuntu và macOS còn có gói chỉ chứa CLI. Các bản Linux khác và Mac Intel không thuộc nền tảng đóng gói.
 
 Các tệp phát hành khác nhau tùy phiên bản. Hãy chọn tệp thực sự được liệt kê cho hệ điều hành của bạn; phiên bản cũ có thể chưa có gói macOS.
+
+### Hướng dẫn nhanh
+
+1.  **Chuẩn bị file Markdown**:
+
+    ```markdown
+    ---
+    title: Tài liệu thử nghiệm
+    ---
+
+    ## Tiêu đề thử nghiệm
+
+    Đây là nội dung dùng để thử nghiệm.
+    ```
+
+2.  **Chuyển đổi bằng kéo thả**:
+    - Khởi chạy chương trình.
+    - Kéo file `.md` vào cửa sổ.
+    - Chọn template.
+    - Chọn DOCX làm định dạng đầu ra rồi nhấn **Tạo**.
+
+3.  **Nhận kết quả**:
+    - Tệp Markdown gốc được giữ nguyên. Tài liệu Word mới được lưu tại vị trí đầu ra đã chọn.
+
+**Mẹo**: Có thể dùng các file mẫu trong thư mục `samples/` để trải nghiệm nhanh.
 
 ### Chạy từ mã nguồn
 
@@ -83,31 +108,6 @@ không mở rộng cam kết sang bản phân phối hoặc kiến trúc khác.
 - Có môi trường desktop (GNOME, KDE, XFCE, ...)
 - GUI dùng PySide6 (Qt6). Nếu khởi động lỗi vì thiếu thư viện hệ thống, hãy cài các thư viện cần thiết để chạy Qt theo thông báo lỗi (thường liên quan OpenGL/X11).
 - Nếu không có môi trường desktop, chạy `./DocWenCLI` trong thư mục gói CLI đã giải nén, hoặc `uv run --frozen docwen` trong thư mục mã nguồn.
-
-### Hướng dẫn nhanh
-
-1.  **Chuẩn bị file Markdown**:
-
-    ```markdown
-    ---
-    title: Tài liệu thử nghiệm
-    ---
-    
-    ## Tiêu đề thử nghiệm
-    
-    Đây là nội dung dùng để thử nghiệm.
-    ```
-
-2.  **Chuyển đổi bằng kéo thả**:
-    - Khởi chạy chương trình.
-    - Kéo file `.md` vào cửa sổ.
-    - Chọn template.
-    - Chọn DOCX làm định dạng đầu ra rồi nhấn **Tạo**.
-
-3.  **Nhận kết quả**:
-    - Tệp Markdown gốc được giữ nguyên. Tài liệu Word mới được lưu tại vị trí đầu ra đã chọn.
-
-**Mẹo**: Có thể dùng các file mẫu trong thư mục `samples/` để trải nghiệm nhanh.
 
 ## 🖥️ Sử dụng giao diện đồ hoạ
 
@@ -612,7 +612,7 @@ Hãy cài DocWen riêng, rồi chọn [bản phát hành DocWen Assistant](https
 
 ## 🔌 OpenClaw (Plugin + Skill)
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) dùng DocWen được cài riêng để chuyển đổi và soát lỗi tệp cục bộ. Xem [các bản phát hành plugin](https://github.com/ZHYX91/docwen-openclaw/releases) để kiểm tra tương thích và [Machine Protocol v2 cùng Artifact Bundle v3](../specs/machine-protocol-v2.md) để phát triển tích hợp.
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.vi-VN.md) dùng DocWen được cài riêng để chuyển đổi và soát lỗi tệp cục bộ. Xem [các bản phát hành plugin](https://github.com/ZHYX91/docwen-openclaw/releases) để kiểm tra tương thích và [Machine Protocol v2 cùng Artifact Bundle v3](../specs/machine-protocol-v2.md) để phát triển tích hợp.
 
 ## DeepSeek Harness Web
 
