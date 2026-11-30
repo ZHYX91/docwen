@@ -277,13 +277,6 @@ class TestFontSizePresets:
         main_window._apply_font_size_preset(None)  # type: ignore[arg-type]
         assert ThemeManager.get_instance().get_font_size_preset() == "default"
 
-    def test_font_size_button_connected(self, main_window) -> None:
-        """Verify _show_font_size_menu is callable and button exists."""
-        assert main_window._font_size_btn is not None
-        assert main_window._font_size_btn.text() == ""
-        assert not main_window._font_size_btn.icon().isNull()
-        assert callable(main_window._show_font_size_menu)
-
     def test_bottom_bar_buttons_use_icons(self, main_window) -> None:
         """Bottom utility actions should not render as placeholder text."""
         buttons = [

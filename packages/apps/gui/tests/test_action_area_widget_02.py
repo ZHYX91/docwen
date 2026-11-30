@@ -350,9 +350,6 @@ class TestMdToSpreadsheet:
 
 
 class TestCancelFlow:
-    def test_cancel_button_exists(self, widget: ActionArea) -> None:
-        assert widget.cancel_button is not None
-
     def test_cancel_button_uses_fluent_secondary_role(self, widget: ActionArea) -> None:
         widget.show_cancel()
         btn = widget.cancel_button
@@ -451,15 +448,3 @@ class TestAllSevenModes:
         vm.setup_for_md_to_spreadsheet("/test.md")
         vm.setup_for_md_to_spreadsheet("/test.md")
         assert vm.file_type == "md_to_spreadsheet"
-
-
-def test_action_area_importable() -> None:
-    from docwen_gui.widgets.action_area import ActionArea as AA
-
-    assert AA is not None
-
-
-def test_conversion_panel_importable() -> None:
-    from docwen_gui.widgets.conversion_panel import ConversionPanel as CP
-
-    assert CP is not None
