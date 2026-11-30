@@ -790,12 +790,12 @@ def prepare_staging_package_root(
 def copy_readme_files(deploy_dir: Path, *, source_commit: str | None = None) -> int:
     """Copy the single canonical README into the deployment root."""
     from scripts.build.package_licenses import source_revision
-    from scripts.build.package_readme import copy_package_readme
+    from scripts.build.package_readme import copy_package_readmes
 
     source = PROJECT_ROOT / "README.md"
     if not source.is_file():
         raise FileNotFoundError(f"canonical README is missing: {source}")
-    copy_package_readme(source, PROJECT_ROOT, deploy_dir, source_revision(PROJECT_ROOT, source_commit) or "main")
+    copy_package_readmes([source], PROJECT_ROOT, deploy_dir, source_revision(PROJECT_ROOT, source_commit) or "main")
     logger.info("README 文件已复制 (1 个)")
     return 1
 

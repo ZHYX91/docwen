@@ -28,7 +28,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.build.package_readme import copy_package_readme
+from scripts.build.package_readme import copy_package_readmes
 from scripts.build.payload_normalization import normalize_packaged_record_files
 from scripts.release.publication_contract import CHECKSUM_NAME, PublicationError, checked_lock_sha256, package_names
 from tools.run_lease import lease_payload, transition
@@ -572,8 +572,8 @@ def _build(args: argparse.Namespace) -> dict[str, Any]:
         source_notice.is_file() and f"/archive/{commit}.tar.gz" in source_notice.read_text(encoding="utf-8"),
         "production_source_notice_mismatch",
     )
-    for readme in sorted(clone.glob(manifest["payload"]["readmeSourceGlob"])):
-        copy_package_readme(readme, clone, payload, commit)
+    readmes = [clone / "README.md", *sorted(clone.glob(manifest["payload"]["readmeSourceGlob"]))]
+    copy_package_readmes(readmes, clone, payload, commit)
     msvc_runtime_normalization = normalize_packaged_msvc_runtime(
         payload,
         clone / ".venv" / "Lib" / "site-packages" / "pikepdf",

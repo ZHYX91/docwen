@@ -334,6 +334,18 @@ def test_archive_rejects_unexpected_top_level_and_wrong_names(tmp_path: Path) ->
         )
 
 
+@pytest.mark.parametrize("artifact_id", ["gui-cli", "cli-only"])
+def test_new_archives_reject_obsolete_translated_readmes(tmp_path: Path, artifact_id: str) -> None:
+    _contract, artifact, payload = _write_payload(tmp_path, artifact_id)
+    (payload / "README_zh_CN.md").write_text("stale guide", encoding="utf-8")
+    output = tmp_path / str(artifact["archiveName"])
+    with pytest.raises(linux_archive.LinuxArchiveError, match=r"payload_top_level_files_unexpected:README_zh_CN\.md"):
+        linux_archive.build_archive(
+            contract_path=CONTRACT, artifact_id=artifact_id, payload_root=payload, destination=output
+        )
+    assert not output.exists()
+
+
 def test_archive_publish_never_clobbers_a_racing_destination(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _contract, artifact, payload = _write_payload(tmp_path)
     output_parent = tmp_path / "output"

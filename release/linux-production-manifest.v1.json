@@ -82,16 +82,6 @@
         "LICENSE_THIRD_PARTY.txt",
         "NOTICE.txt",
         "README.md",
-        "README_de_DE.md",
-        "README_es_ES.md",
-        "README_fr_FR.md",
-        "README_ja_JP.md",
-        "README_ko_KR.md",
-        "README_pt_BR.md",
-        "README_ru_RU.md",
-        "README_vi_VN.md",
-        "README_zh_CN.md",
-        "README_zh_TW.md",
         "SOURCE_CODE.txt"
       ],
       "allowedTopLevelDirectories": [
@@ -134,16 +124,6 @@
         "LICENSE_THIRD_PARTY.txt",
         "NOTICE.txt",
         "README.md",
-        "README_de_DE.md",
-        "README_es_ES.md",
-        "README_fr_FR.md",
-        "README_ja_JP.md",
-        "README_ko_KR.md",
-        "README_pt_BR.md",
-        "README_ru_RU.md",
-        "README_vi_VN.md",
-        "README_zh_CN.md",
-        "README_zh_TW.md",
         "SOURCE_CODE.txt"
       ],
       "allowedTopLevelDirectories": [
