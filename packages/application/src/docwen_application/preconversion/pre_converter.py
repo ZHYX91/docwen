@@ -194,15 +194,17 @@ def _copy_snapshot_stream(
     source_stream: BinaryIO,
     destination_stream: BinaryIO,
     cancel: CancellationTokenView | None,
-) -> None:
-    """Copy one source handle with cancellation checks between bounded chunks."""
+) -> str:
+    """Copy and hash the source in one pass, with bounded cancellation checks."""
+    digest = hashlib.sha256()
     while True:
         if _is_cancel_requested(cancel):
             raise _SnapshotCancelled
         chunk = source_stream.read(_SNAPSHOT_CHUNK_SIZE)
         if not chunk:
-            break
+            return digest.hexdigest()
         destination_stream.write(chunk)
+        digest.update(chunk)
         if _is_cancel_requested(cancel):
             raise _SnapshotCancelled
 
@@ -336,8 +338,8 @@ def _prepare_protective_snapshot(
     source_path: Path,
     protected_input: Path,
     cancel: CancellationTokenView | None,
-) -> None:
-    """Prepare privately and atomically publish a stable protective snapshot."""
+) -> str:
+    """Publish the complete private snapshot and return its source SHA-256."""
     stage_path = protected_input.parent
     _validate_snapshot_paths(source_path, stage_path, protected_input)
     descriptor, temporary_name = tempfile.mkstemp(
@@ -352,17 +354,21 @@ def _prepare_protective_snapshot(
             if not stat.S_ISREG(source_stat.st_mode):
                 raise _SnapshotUnsafePath(f"Source is not a regular file: {source_path}")
             initial_identity = _snapshot_identity(source_stat)
-            with os.fdopen(descriptor, "wb", buffering=0) as destination_stream:
+            with os.fdopen(descriptor, "wb") as destination_stream:
                 descriptor = -1
-                _copy_snapshot_stream(source_stream, destination_stream, cancel)
+                source_sha256 = _copy_snapshot_stream(source_stream, destination_stream, cancel)
                 destination_stream.flush()
+                copied_size = os.fstat(destination_stream.fileno()).st_size
                 os.fsync(destination_stream.fileno())
             if _snapshot_identity(os.fstat(source_stream.fileno())) != initial_identity:
                 raise _SnapshotSourceChanged(f"Source changed while preparing snapshot: {source_path}")
+            if copied_size != source_stat.st_size:
+                raise OSError("The protective copy does not match the source size")
             _apply_snapshot_metadata(temporary_path, source_stat)
             if _is_cancel_requested(cancel):
                 raise _SnapshotCancelled
             os.replace(temporary_path, protected_input)
+            return source_sha256
     finally:
         if descriptor >= 0:
             os.close(descriptor)
@@ -427,13 +433,7 @@ def pre_convert(
     protected_input = stage_path / f"input{source_suffix}"
     created_at = datetime.now().astimezone().isoformat()
     try:
-        _prepare_protective_snapshot(source_path, protected_input, cancel)
-        digest = hashlib.sha256()
-        with protected_input.open("rb") as stream:
-            while block := stream.read(_SNAPSHOT_CHUNK_SIZE):
-                if _is_cancel_requested(cancel):
-                    raise _SnapshotCancelled()
-                digest.update(block)
+        source_sha256 = _prepare_protective_snapshot(source_path, protected_input, cancel)
     except _SnapshotCancelled:
         return PreConversionFailure(message="cancelled", cancelled=True, error_type="cancelled")
     except _SnapshotSourceChanged as exc:
@@ -493,6 +493,6 @@ def pre_convert(
         pre_converted_path=result.output_path,
         original_source_format=source_format,
         backend=result.backend or "unknown",
-        source_sha256=digest.hexdigest(),
+        source_sha256=source_sha256,
         created_at=created_at,
     )
