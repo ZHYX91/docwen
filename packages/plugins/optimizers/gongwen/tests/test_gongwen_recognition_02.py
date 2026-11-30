@@ -333,8 +333,8 @@ class TestReevaluation:
         # Missing title should be in missing_required
         assert "title" in new_result.missing_required
 
-    def test_reevaluation_switch_mode_signal(self):
-        """When re-evaluation is triggered, review_signals should contain marker."""
+    @pytest.mark.parametrize("other_signature", [False, True], ids=["only-signature", "another-signature"])
+    def test_title_reassignment_must_reduce_missing_required_elements(self, other_signature):
         from docwen_plugin_optimizer_gongwen.models import (
             ParagraphFeature,
             RecognitionCandidate,
@@ -343,8 +343,6 @@ class TestReevaluation:
         from docwen_plugin_optimizer_gongwen.recognition.reevaluation import maybe_reevaluate
         from docwen_plugin_optimizer_gongwen.recognition.scorer import ElementScorer
 
-        # One paragraph could be either issuing_authority_signature (low conf) or title,
-        # and title is missing
         features = [
             ParagraphFeature(index=0, text="关于xxx的通知", font_name="小标宋", font_size_pt=22.0),
             ParagraphFeature(index=1, text="国务院办公厅", font_name="仿宋"),
@@ -352,7 +350,7 @@ class TestReevaluation:
         ]
         candidates = {
             0: RecognitionCandidate(
-                element_type="issuing_authority_signature",
+                element_type="issuing_authority_mark" if other_signature else "issuing_authority_signature",
                 score=60,
                 para_index=0,
                 confidence="low",
@@ -370,6 +368,8 @@ class TestReevaluation:
                 confidence="medium",
             ),
         }
+        if not other_signature:
+            del candidates[1]
         result = RecognitionResult(
             candidates=candidates,
             yaml_info={},
@@ -381,11 +381,15 @@ class TestReevaluation:
         scorer = ElementScorer()
         scorer.reset_context(features)
         new_result = maybe_reevaluate(scorer, features, result)
-        # Re-evaluation was attempted — signal should be present
-        assert len(new_result.review_signals) >= 0
-        # The drop mode should have successfully reassigned para_0 to title,
-        # so missing_required may be empty or reduced
-        assert len(new_result.missing_required) <= 2  # at most 2 missing (was 2: title + date before re-eval)
+        if other_signature:
+            assert new_result.candidates[0].element_type == "title"
+            assert new_result.candidates[1].element_type == "issuing_authority_signature"
+            assert new_result.missing_required == []
+            assert new_result.review_signals
+        else:
+            assert new_result.candidates[0].element_type == "issuing_authority_signature"
+            assert new_result.missing_required == ["title"]
+            assert new_result.review_signals == []
 
 
 class TestYamlFieldCleaning:
