@@ -219,7 +219,8 @@ def test_release_workflow_builds_each_supported_package_once_and_runs_packaged_g
     assert "fetch_with_retry archives 12m --download-only install" in dependencies
     assert "--kill-after=15s 15m" in dependencies
     assert "gpgv --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg" in dependencies
-    assert "--download-only --no-download install" in dependencies
+    assert "Dir::Cache::archives=$work/plan-archives" in dependencies
+    assert "'Acquire::ForceHash=SHA256' --print-uris --download-only install" in dependencies
     assert 'apt-get "${apt_options[@]}" --no-download install' in dependencies
     cache_restore = next(step for step in linux["steps"] if step.get("id") == "apt-cache")
     cache_save = next(step for step in linux["steps"] if step.get("name") == "Save signed Ubuntu dependency cache")

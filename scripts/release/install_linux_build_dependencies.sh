@@ -18,10 +18,12 @@ work=$(mktemp -d /tmp/docwen-release-apt.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 chmod 0755 "$work"
 sources="$work/frozen.sources"
+snapshot=20260909T000000Z
+archive_uri=https://snapshot.ubuntu.com/ubuntu/$snapshot/
 # The release dependency plan uses only main and universe.
-cat > "$sources" <<'SOURCES'
+cat > "$sources" <<SOURCES
 Types: deb
-URIs: https://snapshot.ubuntu.com/ubuntu/20260909T000000Z/
+URIs: $archive_uri
 Suites: noble noble-updates noble-security
 Components: main universe
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
@@ -30,7 +32,7 @@ SOURCES
 packages=(binutils xvfb xauth libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0
   libglib2.0-0t64 libfontconfig1 libnss3 libdbus-1-3 libgcrypt20 fonts-dejavu-core)
 cache_root=${DOCWEN_RELEASE_APT_CACHE_DIR:-}
-index_prefix=snapshot.ubuntu.com_ubuntu_20260909T000000Z_dists_
+index_prefix=snapshot.ubuntu.com_ubuntu_${snapshot}_dists_
 # Bind restored metadata to this exact snapshot as well as Ubuntu's signature.
 suites=(noble noble-updates noble-security)
 release_hashes=(
@@ -53,14 +55,25 @@ configure_state() {
 }
 
 verify_metadata() {
-  local i suite inrelease component expected actual
+  local i suite inrelease component expected actual issued expires now
   local -a indexes
+  now=$(date -u +%s) || return 1
   for i in "${!suites[@]}"; do
     suite=${suites[i]}
     inrelease="$state/lists/$index_prefix${suite}_InRelease"
     [[ -f "$inrelease" && ! -L "$inrelease" ]] || return 1
     printf '%s  %s\n' "${release_hashes[i]}" "$inrelease" | sha256sum --check --quiet || return 1
     gpgv --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg "$inrelease" || return 1
+    # Apply APT's default date checks when restored metadata skips apt-get update.
+    issued=$(sed -n 's/^Date: //p' "$inrelease") || return 1
+    [[ -n "$issued" ]] || return 1
+    issued=$(date -u -d "$issued" +%s) || return 1
+    ((issued <= now + 10)) || return 1
+    expires=$(sed -n 's/^Valid-Until: //p' "$inrelease") || return 1
+    if [[ -n "$expires" ]]; then
+      expires=$(date -u -d "$expires" +%s) || return 1
+      ((now <= expires)) || return 1
+    fi
     for component in main universe; do
       indexes=("$state/lists/$index_prefix${suite}_${component}_binary-amd64_Packages"*)
       [[ ${#indexes[@]} == 1 && -f "${indexes[0]}" && ! -L "${indexes[0]}" ]] || return 1
@@ -74,23 +87,30 @@ verify_metadata() {
 }
 
 verify_archives() {
-  local archive name version architecture digest signed
+  local archive uri name size checksum extra count=0
   local -a archives=("$state/archives/"*.deb)
-  for archive in "${archives[@]}"; do
+  local -A planned=()
+  mkdir -p "$work/plan-archives" || return 1
+  # Ask the same APT solver for every required archive, including files already
+  # present in our real archive directory. The indexes were authenticated above.
+  timeout --signal=TERM --kill-after=10s 1m apt-get "${apt_options[@]}" -o "Dir::Cache::archives=$work/plan-archives" \
+    -o 'Acquire::ForceHash=SHA256' --print-uris --download-only install -y --no-install-recommends \
+    "${packages[@]}" >"$work/archive-plan" || return 1
+  while read -r uri name size checksum extra; do
+    [[ "$uri" == \'* ]] || continue
+    [[ "$uri" == \'"$archive_uri"*\' &&
+      "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9.+%_~:-]+\.deb$ &&
+      "$size" =~ ^[1-9][0-9]*$ && "$checksum" =~ ^SHA256:[a-fA-F0-9]{64}$ &&
+      -z "$extra" && -z ${planned[$name]:-} ]] || return 1
+    planned[$name]=1
+    archive="$state/archives/$name"
     [[ -f "$archive" && ! -L "$archive" ]] || return 1
-    name=$(dpkg-deb -f "$archive" Package) || return 1
-    version=$(dpkg-deb -f "$archive" Version) || return 1
-    architecture=$(dpkg-deb -f "$archive" Architecture) || return 1
-    [[ "$architecture" == amd64 || "$architecture" == all ]] || return 1
-    digest=$(sha256sum "$archive" | cut -d ' ' -f 1) || return 1
-    signed=$(apt-cache "${apt_options[@]}" show "$name=$version") || return 1
-    grep -Fqx "SHA256: $digest" <<<"$signed" || return 1
-  done
-  # Resolve the package request without downloading or installing. Missing
-  # archives invalidate the cache even when every restored file is authentic.
-  timeout --signal=TERM --kill-after=10s 1m apt-get "${apt_options[@]}" \
-    --download-only --no-download install -y --no-install-recommends "${packages[@]}" >/dev/null || return 1
-  printf 'Verified %s dependency archives against the signed Ubuntu indexes\n' "${#archives[@]}"
+    [[ "$(stat -c %s -- "$archive")" == "$size" ]] || return 1
+    printf '%s  %s\n' "${checksum#SHA256:}" "$archive" | sha256sum --check --quiet || return 1
+    count=$((count + 1))
+  done <"$work/archive-plan"
+  ((count > 0 && count == ${#archives[@]})) || return 1
+  printf 'Verified %s dependency archives against the signed APT plan\n' "$count"
 }
 
 fetch_with_retry() {
