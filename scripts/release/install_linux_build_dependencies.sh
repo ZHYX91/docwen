@@ -15,11 +15,12 @@ fi
 
 sources=$(mktemp /tmp/docwen-ubuntu-sources-XXXXXX.sources)
 trap 'rm -f -- "$sources"' EXIT
+# The release dependency plan uses only main and universe.
 cat > "$sources" <<'SOURCES'
 Types: deb
 URIs: https://snapshot.ubuntu.com/ubuntu/20260909T000000Z/
 Suites: noble noble-updates noble-security
-Components: main universe restricted multiverse
+Components: main universe
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 SOURCES
 
