@@ -89,14 +89,3 @@ def test_settings_models_do_not_export_dead_convert_config() -> None:
 
     assert not hasattr(settings_config, "ConvertConfig")
     assert not hasattr(models, "ConvertConfig")
-
-
-def test_app_module_has_no_stale_i18n_phase_placeholder() -> None:
-    """GUI app metadata must not claim i18n is still a future placeholder."""
-    import inspect
-
-    from docwen_gui import app
-
-    source = inspect.getsource(app)
-    assert "will be replaced by proper i18n" not in source
-    assert "phase 5.2" not in source

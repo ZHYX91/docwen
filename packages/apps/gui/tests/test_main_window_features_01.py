@@ -331,17 +331,24 @@ class TestFontSizePresets:
         assert "QToolButton#fontSizeButton:hover" in stylesheet
         assert "QToolButton#fontSizeButton:focus" in stylesheet
 
-    def test_show_font_size_menu_structure(self, main_window) -> None:
-        """Verify _show_font_size_menu is callable and references
-        the expected Qt types (structural check; exec is not called
-        because QMenu.exec() blocks the test runner)."""
-        import inspect
+    def test_font_menu_marks_current_preset_and_applies_the_user_choice(self, main_window, monkeypatch) -> None:
+        from PySide6.QtWidgets import QMenu
 
-        assert callable(main_window._show_font_size_menu)
-        source = inspect.getsource(main_window._show_font_size_menu)
-        assert "QMenu" in source
-        assert "QActionGroup" in source
-        assert "_FONT_PRESET_LABELS" in source
+        selected: list[str] = []
+        monkeypatch.setattr(ThemeManager.get_instance(), "get_font_size_preset", lambda: "default")
+        monkeypatch.setattr(main_window, "_apply_font_size_preset", selected.append)
+
+        class ChoosingMenu(QMenu):
+            def exec(self, *_args):
+                actions = self.actions()
+                assert [action.data() for action in actions] == ["small", "default", "large"]
+                assert [action.data() for action in actions if action.isChecked()] == ["default"]
+                actions[2].trigger()
+                assert [action.data() for action in actions if action.isChecked()] == ["large"]
+
+        monkeypatch.setattr("docwen_gui.main_window.QMenu", ChoosingMenu)
+        main_window._font_size_btn.click()
+        assert selected == ["large"]
 
     def test_initial_font_preset_reads_config_port(self, qapp) -> None:
         from docwen_gui.main_window import MainWindow

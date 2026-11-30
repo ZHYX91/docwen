@@ -419,6 +419,28 @@ def test_gongwen_attachment_renders_each_table_cell_once() -> None:
     assert attachment.markdown.count("说明资料提交方式") == 1
 
 
+def test_unsigned_notice_reports_only_the_missing_issuer() -> None:
+    from docx import Document
+
+    from docwen_plugin_optimizer_gongwen.pipeline import convert_docx_to_md_gongwen
+
+    title = "关于设备检修的通知"
+    body = "有关安排如下。"
+    issue_date = "2036年2月29日"
+    document = Document()
+    for line in (title, body, issue_date):
+        document.add_paragraph(line)
+
+    result = convert_docx_to_md_gongwen(document, "notice.docx")
+
+    assert result["yaml_info"]["标题"] == title
+    assert result["yaml_info"]["成文日期"] == issue_date
+    assert result["yaml_info"]["发文机关署名"] == ""
+    assert result["metadata"]["missing_required"] == ["issuing_authority_signature"]
+    assert result["metadata"]["confidence"]["finding_count"] == 1
+    assert body in result["markdown"].split("---", 2)[2]
+
+
 @pytest.mark.parametrize("number_before_title", [False, True])
 def test_meeting_header_signature_and_date_are_projected_together(number_before_title: bool) -> None:
     from docx import Document
