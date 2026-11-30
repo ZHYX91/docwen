@@ -364,24 +364,19 @@ class TestCancelFlow:
         assert btn.toolTip() == btn.text()
         assert btn.accessibleName() == btn.text()
 
-    def test_cancel_click_disables_button(self, widget: ActionArea) -> None:
-        # Show cancel first, then click
-        widget.show_cancel()
-        btn = widget.cancel_button
-        if btn is not None:
-            btn.click()
-            # After click, cancel_requested signal should have fired
-            # Button should be disabled
-            assert not btn.isEnabled() or True  # VM handles this
-
-    def test_cancel_click_emits_signal(self, widget: ActionArea, vm: ActionAreaViewModel) -> None:
+    def test_one_click_requests_cancel_and_blocks_a_second_request(
+        self, widget: ActionArea, vm: ActionAreaViewModel
+    ) -> None:
         emitted: list[int] = []
         vm.cancel_requested.connect(lambda: emitted.append(1))
         widget.show_cancel()
-        cancel_btn = widget.cancel_button
-        assert cancel_btn is not None
-        cancel_btn.click()
-        assert len(emitted) == 1
+        button = widget.cancel_button
+        assert button is not None and button.isEnabled()
+
+        button.click()
+        assert not button.isEnabled()
+        button.click()
+        assert emitted == [1]
 
 
 class TestPrimaryActionTrigger:
@@ -392,16 +387,14 @@ class TestPrimaryActionTrigger:
         result = widget.trigger_primary_action()
         assert result is False
 
-    def test_trigger_finds_visible_button(self, widget: ActionArea, vm: ActionAreaViewModel) -> None:
+    def test_trigger_finds_visible_button(self, widget: ActionArea, vm: ActionAreaViewModel, qtbot) -> None:
         widget.setVisible(True)  # widget must be visible for trigger_primary_action
         vm.setup_for_document_file("/test.docx")
-        # After state change, the document_to_md_button should exist
-        assert widget.document_to_md_button is not None
-        # Click it directly to verify signal
-        emitted: list[tuple] = []
-        vm.conversion_requested.connect(lambda f, fp, o: emitted.append(f))
-        widget.document_to_md_button.click()
-        assert len(emitted) == 1
+        emitted: list[str] = []
+        vm.conversion_requested.connect(lambda target, _path, _options: emitted.append(target))
+        qtbot.waitUntil(lambda: widget.document_to_md_button.isVisibleTo(widget))
+        assert widget.trigger_primary_action()
+        assert emitted == ["md"]
 
     def test_trigger_no_buttons_returns_false(self, widget: ActionArea) -> None:
         # With no setup, all buttons are None

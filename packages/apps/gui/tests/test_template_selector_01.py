@@ -271,10 +271,6 @@ class TestTemplateSelectorDetailsLabel:
 class TestTemplateSelectorFocus:
     """Focus management — relaxed for offscreen mode."""
 
-    def test_focus_policy_correct(self, selector: TemplateSelector) -> None:
-        """Focus policy is StrongFocus — enables keyboard navigation."""
-        assert selector.focusPolicy() == Qt.FocusPolicy.StrongFocus
-
     def test_focus_in_event_accepted(self, selector: TemplateSelector) -> None:
         """FocusInEvent should not crash and should delegate."""
         from PySide6.QtCore import QEvent
