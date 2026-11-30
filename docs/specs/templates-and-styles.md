@@ -42,10 +42,10 @@ catalog refresh do not repeat the import. Mutation and prepare failures still fa
 重试清理不会重复导入。变更或准备阶段失败仍将操作报告为失败。
 
 The main selector shows enabled templates in saved order and uses canonical IDs for selection and dispatch.
-Both lists show a leading source badge with a locale-consistent width. The main selector offers only management
-navigation; it has no package-location action. Removing or disabling the current template clears selection,
-shows guidance, and disables template-dependent conversion until the user selects another template. Refresh
-preserves the current format tab. A missing or disabled default is cleared without selecting an alternative.
+Both lists show a leading source badge with a locale-consistent width. The main selector opens template
+management. When a template has a source path, its context menu can also open the file location. Removing or
+disabling the current template clears selection, shows guidance, and disables template-dependent conversion
+until the user selects another template. Refresh preserves the current format tab. A missing or disabled default is cleared without selecting an alternative.
 
 ## Managed identity / 受管身份
 

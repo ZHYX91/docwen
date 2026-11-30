@@ -373,6 +373,11 @@ def test_readmes_do_not_reintroduce_stale_localization_guidance() -> None:
         assert not any(phrase in content for phrase in obsolete), path.name
 
     arabic = (DOCS / "i18n" / "README.ar.md").read_text(encoding="utf-8")
+    arabic_locale = tomllib.loads((ROOT / "i18n" / "locales" / "ar_SA.toml").read_text(encoding="utf-8"))
+    template_name = arabic_locale["meta"]["template_name"]
+    template_guidance = next(line for line in arabic.splitlines() if line.startswith("**قوالب Word:**"))
+    assert template_name in template_guidance
+    assert (ROOT / "templates" / f"{template_name}.docx").is_file()
     ocr = next(line for line in arabic.splitlines() if line.startswith("**التعرف على النص (OCR):**"))
     assert "لغة إخراج المهمة" in ocr
     assert "اتباع لغة الواجهة" not in ocr
