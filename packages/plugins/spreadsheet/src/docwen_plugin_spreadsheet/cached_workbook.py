@@ -3,28 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from io import BufferedReader, FileIO
+from io import FileIO
 from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
-from docwen_core.spreadsheet_package import ordinary_worksheet_parts, preflight_worksheet_allocations
+from docwen_core.spreadsheet_package import (
+    CancellableWorkbookReader,
+    ordinary_worksheet_parts,
+    preflight_worksheet_allocations,
+)
 
 if TYPE_CHECKING:
     from openpyxl import Workbook
 
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-
-
-class _CancellableWorkbookReader(BufferedReader):
-    """Observe cancellation as openpyxl reads compressed workbook parts."""
-
-    def __init__(self, path: str, cancel_check: Callable[[], None]) -> None:
-        super().__init__(FileIO(path, "r"))
-        self._cancel_check = cancel_check
-
-    def read(self, size: int | None = -1, /) -> bytes:
-        self._cancel_check()
-        return super().read(size)
 
 
 def load_cached_workbook(path: str, *, cancel_check: Callable[[], None], limit: int) -> Workbook:
@@ -34,7 +26,7 @@ def load_cached_workbook(path: str, *, cancel_check: Callable[[], None], limit: 
     preflight_worksheet_allocations(path, cancel_check=cancel_check, limit=limit)
     # File admission is content-based. Passing the stream preserves that decision
     # even when the source name has a misleading extension.
-    with _CancellableWorkbookReader(path, cancel_check) as stream:
+    with CancellableWorkbookReader(FileIO(path, "r"), cancel_check) as stream:
         return openpyxl.load_workbook(stream, data_only=True)
 
 

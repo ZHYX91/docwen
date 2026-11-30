@@ -213,6 +213,7 @@ class MdToXlsxConverter:
                     content,
                     template_path,
                     source_stem=_source_stem(context),
+                    cancel_check=cancellable.check,
                     image_scope=image_scope,
                     list_separator=template_list_separator(context.config),
                     yaml_value_projector=links.project,
@@ -340,6 +341,8 @@ class MdToXlsxConverter:
                 ],
             )
 
+        except CancellationRequested:
+            raise
         except XlsxCellTextTooLongError as exc:
             message = str(exc)
             logger.warning(message)
@@ -474,6 +477,7 @@ class MdToCsvConverter:
                     content,
                     template_path,
                     source_stem=_source_stem(context),
+                    cancel_check=cancellable.check,
                     image_scope=image_scope,
                     list_separator=template_list_separator(context.config),
                     yaml_value_projector=links.project,

@@ -63,8 +63,8 @@ def test_real_template_csv_publication_and_failure_cleanup(
                     round_trip_runtime.cancel(request_id)
                 return super().get(key, default)
 
-        def capture(path):
-            view = load(path)
+        def capture(path, *, cancel_check):
+            view = load(path, cancel_check=cancel_check)
             view["Second"]._cells = Values(view["Second"]._cells)
             return view
 
@@ -104,3 +104,69 @@ def test_real_template_csv_publication_and_failure_cleanup(
             assert result.error.error_type == "cancelled"
             assert 17 <= visits <= 1000
         assert list(output.rglob("*")) == [sentinel]
+
+
+@pytest.mark.parametrize(("target", "phase"), [("csv", "parse"), ("xlsx", "parse"), ("xlsx", "snapshot")])
+def test_cancellation_stops_template_loading(tmp_path, round_trip_runtime, monkeypatch, target, phase):
+    from hashlib import sha256
+
+    from openpyxl.worksheet._reader import WorkSheetParser
+
+    directory = user_templates_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    template = directory / "cancel-template-load.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    rows = 2_000
+    for index in range(rows):
+        sheet.append([index, sha256(str(index).encode()).hexdigest()])
+    workbook.save(template)
+    workbook.close()
+    original_template = template.read_bytes()
+    template_id = next(item.id for item in TemplateRegistry.default().list_templates("xlsx") if item.path == template)
+    source = tmp_path / "input.md"
+    source.write_text("| A |\n|---|\n| 1 |\n", encoding="utf-8")
+    output = tmp_path / "output"
+    output.mkdir()
+    request_id = f"cancel-template-load-{target}"
+    observed = 0
+
+    def record_visit():
+        nonlocal observed
+        observed += 1
+        if observed == 1:
+            round_trip_runtime.cancel(request_id)
+
+    if phase == "parse":
+        parse_row = WorkSheetParser.parse_row
+
+        def parse(parser, row):
+            record_visit()
+            return parse_row(parser, row)
+
+        monkeypatch.setattr(WorkSheetParser, "parse_row", parse)
+    else:
+        from docwen_plugin_markdown.xlsx_template.state import CellState
+
+        capture = CellState.capture
+
+        def capture_cell(cls, cell):
+            record_visit()
+            return capture(cell)
+
+        monkeypatch.setattr(CellState, "capture", classmethod(capture_cell))
+
+    result = round_trip_runtime.execute(
+        ConversionRequest(
+            request_id=request_id,
+            input_refs=[FileRef(str(source), "markdown", "markdown", source.stat().st_size)],
+            target_format=target,
+            options={"template_name": template_id},
+            output_policy=OutputPolicy(output_dir=str(output)),
+        )
+    )
+    assert 0 < observed < (rows if phase == "parse" else rows * 2)
+    assert not result.success and result.error is not None and result.error.error_type == "cancelled"
+    assert not result.artifacts and not list(output.iterdir())
+    assert template.read_bytes() == original_template

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import copy
 from dataclasses import dataclass, field
 from typing import Any
@@ -34,11 +35,13 @@ def unique_sheet_name(workbook: Any, requested: str) -> str:
     return name
 
 
-def prepare_projection_workbook(template_path: str | None) -> StructuredProjectionWorkbook:
+def prepare_projection_workbook(
+    template_path: str | None, *, cancel_check: Callable[[], None] | None = None
+) -> StructuredProjectionWorkbook:
     """Load a user-selected prototype without deleting its workbook structure."""
 
     template_backed = bool(template_path)
-    workbook = load_template_workbook(template_path) if template_path else Workbook()
+    workbook = load_template_workbook(template_path, cancel_check=cancel_check) if template_path else Workbook()
     prototype = workbook.worksheets[0]
     if not template_backed:
         prototype.title = "Table Prototype"
