@@ -239,7 +239,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    timeout-minutes: 90
+    timeout-minutes: 100
     env:
       RELEASE_VERSION: ${{ needs.identity.outputs.version }}
       DOCWEN_GUI_DISABLE_STATE_SAVE: "1"
@@ -256,9 +256,31 @@ jobs:
           version: "0.12.0"
           python-version: "3.12.13"
           enable-cache: true
+      - name: Restore signed Ubuntu dependency cache
+        id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/docwen-release-apt/lists/*InRelease
+            ${{ runner.temp }}/docwen-release-apt/lists/*Packages*
+            ${{ runner.temp }}/docwen-release-apt/archives/*.deb
+          key: docwen-release-apt-${{ runner.arch }}-24ea8d1abd543fb56208fa8f9468c9a684e65aa8c42d54f76e312127f1ed5cd9-${{ hashFiles('scripts/release/install_linux_build_dependencies.sh') }}
       - name: Install Linux GUI dependencies
         shell: bash
+        env:
+          DOCWEN_RELEASE_APT_CACHE_DIR: ${{ runner.temp }}/docwen-release-apt
         run: bash scripts/release/install_linux_build_dependencies.sh
+      - name: Save signed Ubuntu dependency cache
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/docwen-release-apt/lists/*InRelease
+            ${{ runner.temp }}/docwen-release-apt/lists/*Packages*
+            ${{ runner.temp }}/docwen-release-apt/archives/*.deb
+          key: ${{ steps.apt-cache.outputs.cache-primary-key }}
       - name: Install exact lockfile
         run: uv sync --frozen --extra dev
       - name: Build GUI and CLI payloads
