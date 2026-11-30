@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import os
 import stat
 import threading
@@ -27,8 +29,9 @@ def _successful_bridge(source: Path, calls: list[Path]):
     return convert
 
 
+@pytest.mark.parametrize("raised", [True, False], ids=["write-error", "short-write"])
 def test_copy_fault_never_publishes_partial_snapshot_or_overwrites_prior_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raised: bool
 ) -> None:
     from docwen_application.preconversion import pre_converter
 
@@ -40,9 +43,11 @@ def test_copy_fault_never_publishes_partial_snapshot_or_overwrites_prior_file(
     protected.write_bytes(b"PRIOR-SNAPSHOT")
     bridge_calls: list[Path] = []
 
-    def fail_after_write(_source, destination, _cancel) -> None:
+    def fail_after_write(_source, destination, _cancel) -> str:
         destination.write(b"torn")
-        raise OSError("injected mid-copy failure")
+        if raised:
+            raise OSError("injected mid-copy failure")
+        return hashlib.sha256(b"torn").hexdigest()
 
     monkeypatch.setattr(pre_converter, "_copy_snapshot_stream", fail_after_write)
     monkeypatch.setattr(pre_converter, "convert_with_backend_priority", _successful_bridge(source, bridge_calls))
@@ -56,6 +61,51 @@ def test_copy_fault_never_publishes_partial_snapshot_or_overwrites_prior_file(
     assert list(staging.glob(".input.rtf.docwen-snapshot-*.tmp")) == []
     assert source.read_bytes() == b"SOURCE-V1"
     assert bridge_calls == []
+
+
+@pytest.mark.parametrize("fault", ["flush", "close"])
+def test_delayed_write_error_preserves_the_previous_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    from docwen_application.preconversion import pre_converter
+
+    source = tmp_path / "source.rtf"
+    source.write_bytes(b"SOURCE-V1")
+    staging = tmp_path / "stage"
+    staging.mkdir()
+    protected = staging / "input.rtf"
+    protected.write_bytes(b"previous")
+
+    class FailingWriter(io.BufferedWriter):
+        def flush(self) -> None:
+            super().flush()
+            if fault == "flush":
+                raise OSError("storage flush failed")
+
+        def close(self) -> None:
+            super().close()
+            if fault == "close":
+                raise OSError("storage close failed")
+
+    fdopen = os.fdopen
+
+    def inject_writer(fd, mode, *args, **kwargs):
+        if mode == "wb":
+            return FailingWriter(fdopen(fd, mode, buffering=0))
+        return fdopen(fd, mode, *args, **kwargs)
+
+    monkeypatch.setattr(pre_converter.os, "fdopen", inject_writer)
+    bridge_calls: list[Path] = []
+    monkeypatch.setattr(pre_converter, "convert_with_backend_priority", _successful_bridge(source, bridge_calls))
+    outcome = pre_converter.pre_convert(str(source), "rtf", staging_dir=str(staging))
+
+    assert isinstance(outcome, pre_converter.PreConversionFailure)
+    assert outcome.diagnostic_code == "PRECONVERSION_INPUT_COPY_FAILED"
+    assert f"storage {fault} failed" in outcome.message
+    assert source.read_bytes() == b"SOURCE-V1"
+    assert list(staging.iterdir()) == [protected]
+    assert protected.read_bytes() == b"previous"
+    assert not bridge_calls
 
 
 def test_success_atomically_replaces_prior_regular_snapshot_and_cleans_temp(
@@ -77,6 +127,7 @@ def test_success_atomically_replaces_prior_regular_snapshot_and_cleans_temp(
 
     assert isinstance(outcome, pre_converter.PreConversionResult)
     assert protected.read_bytes() == b"SOURCE-V1"
+    assert outcome.source_sha256 == hashlib.sha256(protected.read_bytes()).hexdigest()
     assert protected.stat().st_mtime_ns == source.stat().st_mtime_ns
     assert stat.S_IMODE(protected.stat().st_mode) == stat.S_IMODE(source.stat().st_mode)
     assert list(staging.glob(".input.rtf.docwen-snapshot-*.tmp")) == []

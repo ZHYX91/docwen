@@ -48,6 +48,31 @@ DocWen 支援 DOCX、XLSX、PDF 和一些舊版辦公、圖片格式，但**並�
 
 各版本提供的附件可能不同，請以所選發行版實際列出的系統包為準；舊版可能沒有 macOS 包。
 
+### 快速入門指南
+
+1. **準備一個 Markdown 文件**：
+
+   ```markdown
+   ---
+   標題: 測試文檔
+   ---
+
+   ## 測試標題
+
+   這是測試正文內容。
+   ```
+
+2. **拖拽轉換**：
+   - 啟動程式
+   - 將 .md 文件拖入窗口
+   - 選擇範本
+   - 將輸出格式設為 DOCX，再按「生成」。
+
+3. **獲取結果**：
+   - 原始 Markdown 檔案會保留。新產生的 Word 文件會存到設定的輸出位置。
+
+**提示**：新手可以使用 `samples/` 目錄中的範例文件快速體驗軟體功能。
+
 ### 從原始碼執行
 
 需要開發或從原始碼安裝時，先安裝 **Python 3.12** 與 **uv 0.12.0**，再於儲存庫中執行：
@@ -84,31 +109,6 @@ Mac 套件保留 ad-hoc 簽章，未使用 Developer ID 簽章或 Apple 公證�
 - GUI 基於 PySide6（Qt6）；如啟動時提示缺少系統函式庫，請依錯誤訊息安裝對應的 Qt 執行期依賴（常見為 OpenGL/X11 相關函式庫）。
 - 沒有桌面環境時，在命令列包目錄執行 `./DocWenCLI`；原始碼環境使用 `uv run --frozen docwen`。
 
-### 快速入門指南
-
-1. **準備一個 Markdown 文件**：
-
-   ```markdown
-   ---
-   標題: 測試文檔
-   ---
-   
-   ## 測試標題
-   
-   這是測試正文內容。
-   ```
-
-2. **拖拽轉換**：
-   - 啟動程式
-   - 將 .md 文件拖入窗口
-   - 選擇範本
-   - 點擊"生成 DOCX"
-
-3. **獲取結果**：
-   - 僅產生一個 Word 文件時，直接儲存在設定的輸出位置；點擊「開啟輸出」即可找到。輸出位置可在「設定 → 檔案儲存」中更改。
-
-**提示**：新手可以使用 `samples/` 目錄中的範例文件快速體驗軟體功能。
-
 ## 🖥️ 圖形介面使用
 
 工作開始時會顯示來自實際請求的選項摘要。範本可依名稱或用途搜尋；「本次工作階段最近使用」列出已啟動工作所用的範本，不變更預設範本。表格彙整範圍、模式及結果核對方式請見[彙整指南](../guides/table-merge.md)。
@@ -131,8 +131,8 @@ Mac 套件保留 ad-hoc 簽章，未使用 Developer ID 簽章或 Apple 公證�
    - 方式二：點擊拖拽區域的"添加"按鈕選擇文件
 3. **選擇範本**（如需轉換）：右側範本面板自動展開，選擇合適的範本
 4. **配置選項**：在操作面板中勾選需要的轉換/導出選項
-5. **執行操作**：點擊對應的功能按鈕（如「導出 Markdown」、"生成 DOCX"等）
-6. **查看結果**：狀態欄顯示處理進度和結果，可點擊右側的「開啟輸出」操作打開輸出位置
+5. **執行操作**：點擊對應的功能按鈕（如「導出 Markdown」、"生成"等）
+6. **查看結果**：按一下結果檔名旁的資料夾圖示（「定位輸出檔案」），即可開啟所在位置。
 
 ### 單文件模式與批量模式
 
@@ -169,7 +169,7 @@ Mac 套件保留 ad-hoc 簽章，未使用 Developer ID 簽章或 Apple 公證�
 
 只有可用的最佳化同時適用於目前介面語言和實際偵測到的輸入格式，且所需轉換工具齊備時，傳入檔案後才顯示對應選項；設定中也只顯示適用最佳化的頁面。目前內建的公文、中文發票最佳化僅適用於簡體中文介面（`zh_CN`）。其他語言下不顯示這兩項及其設定頁，也不套用已儲存的預設最佳化；原偏好會保留，切回適用語言後可繼續使用。這項規則控制 GUI 的選項和預設選擇，不改變 CLI 或 Machine 明確指定的任務。
 
-所有介面語言都可在**傳入文字 → 小標題序號設定（Markdown轉為文件）**中選擇一種輸出方式：**文字**將新增序號寫入標題文字，**DOCX 原生**使用 Word 多層次清單編號。**為新增標題序號新增註解**是獨立開關，兩種方式均可使用；文字方式的註解標記新增序號，原生方式的註解標記標題的第一個可見字元。仍需另外啟用新增標題序號。
+所有介面語言都可在「傳入文字 → 小標題序號設定（Markdown轉為文件）」中選擇一種輸出方式：**文字**將新增序號寫入標題文字，**DOCX 原生**使用 Word 多層次清單編號。**為新增標題序號新增註解**是獨立開關，兩種方式均可使用；文字方式的註解標記新增序號，原生方式的註解標記標題的第一個可見字元。仍需另外啟用新增標題序號。
 
 有適用最佳化時，**公文**與**發票**才會顯示對應的獨立設定頁。公文分為**文件 → Markdown**辨識預設和**Markdown → 文件**範本欄位格式化，資訊按鈕說明附件說明、抄送機關、日期及附註等規則。發票分別設定**PDF / OFD → Markdown**及**圖片 → Markdown**的預設。這些預設只決定相容檔案的初始選擇，不會自動判定公文或發票；按**套用／確定**儲存，**取消**捨棄未套用的變更。
 
@@ -180,7 +180,6 @@ Mac 套件保留 ad-hoc 簽章，未使用 Developer ID 簽章或 Apple 公證�
 ### 快捷操作
 
 - **拖拽外部文件**：直接拖入窗口即可導入
-- **開啟輸出**：點擊狀態欄右側的「開啟輸出」操作打開輸出位置
 - **右鍵範本項**：打開範本文件位置
 
 ---
@@ -408,7 +407,7 @@ Word/WPS 多層次清單產生的標題編號在匯出時會保留。勾選「�
 
 1. 準備 .md 檔案；如需填寫標題或自訂欄位，可在開頭加入 YAML 資訊
 2. 拖入程式窗口並選擇對應的 Word 範本
-3. 將目標格式設為 DOCX，點擊「生成 DOCX」，填入範本並儲存文件
+3. 將目標格式設為 DOCX，點擊「生成」，填入範本並儲存文件
 
 **轉換選項說明**：
 
@@ -609,7 +608,11 @@ DocWen Assistant 支援 Windows 與 Linux 桌面端；Windows Microsoft Store �
 
 ## 🔌 OpenClaw（插件 + Skill）
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) 可讓 OpenClaw 使用本機 DocWen 轉換與校對檔案。需另外安裝 DocWen，並從[已發行的外掛版本](https://github.com/ZHYX91/docwen-openclaw/releases)查明相容要求。開發整合請參閱 [Machine Protocol v2 與 Artifact Bundle v3](../specs/machine-protocol-v2.md)。
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.zh-TW.md) 可讓 OpenClaw 使用本機 DocWen 轉換與校對檔案。需另外安裝 DocWen，並從[已發行的外掛版本](https://github.com/ZHYX91/docwen-openclaw/releases)查明相容要求。開發整合請參閱 [Machine Protocol v2 與 Artifact Bundle v3](../specs/machine-protocol-v2.md)。
+
+## DeepSeek Harness Web
+
+[DeepSeek Harness 的 DocWen 外掛（簡體中文指南）](https://github.com/ZHYX91/docwen-dsh/blob/main/README.zh-CN.md) 可將 Harness Web 中已完成的回覆匯出為 Word，也能將文件中選取的段落加入草稿。安裝指南列出了所需的宿主版本與本機 DocWen 設定。
 
 ## ❓ 常見問題
 
@@ -628,6 +631,7 @@ DocWen Assistant 支援 Windows 與 Linux 桌面端；Windows Microsoft Store �
 ### 校對功能不工作？
 
 - CLI `validate` 可直接校對 `.md` 和 `.docx`；也接受 `.doc`、`.wps`、`.rtf`、`.odt`，但會先由本機可用的 Office 轉換工具轉成 DOCX。若無法處理舊格式，請先確認轉換相依套件。
+- 預設只顯示校對結果。加上 `--report` 後，Markdown 會產生 JSON 報告，Word 則會另存為含註解的文件。
 - 檢查文檔是否包含可編輯文本
 - 在設定中確認校對規則已啟用
 
@@ -657,11 +661,11 @@ DocWen 在本機處理檔案，不提供檔案上傳、遙測、線上下載或�
 
 ## 📜 許可證
 
-本項目採用 **GNU Affero General Public License v3.0 (AGPL-3.0)** 許可證。
+本項目採用 **GNU Affero General Public License (AGPL-3.0-or-later)** 許可證。
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-- 本項目使用了 PyMuPDF（採用AGPL-3.0許可證），因此整個項目也採用AGPL-3.0許可證
+- 發行套件使用 PyMuPDF、PyMuPDF4LLM 和 PyMuPDF Layout 的 AGPL 版本。各版本的[對應原始碼](../../SOURCE_CODE.txt)可在此查閱。
 - 當前 GUI 在支援的宿主路徑中可使用 `PySide6-Fluent-Widgets`（QFluentWidgets）；其採用 `GPLv3 / 商業授權` 雙軌模式，當前倉庫繼續按 AGPL 開源分發
 - 您可以自由地使用、修改和分發本軟體
 - 如果您修改本軟體並通過網絡提供服務，必須向用戶提供修改後的源代碼

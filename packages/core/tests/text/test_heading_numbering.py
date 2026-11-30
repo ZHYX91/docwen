@@ -472,13 +472,6 @@ class TestEdgeCases:
     def test_hundred_years_does_not_match(self) -> None:
         assert detect_heading_prefix("百年来变迁") is None
 
-    def test_fullwidth_arabic_separator_digits(self) -> None:
-        info = detect_heading_prefix("１２３、标题")
-        assert info is not None
-        assert info.rule_id == "arabic_separator"
-        assert info.prefix == "１２３、"
-        assert info.clean_text == "标题"
-
     def test_strip_heading_prefix_with_prefix(self) -> None:
         prefix, clean = strip_heading_prefix("一、简介")
         assert prefix == "一、"

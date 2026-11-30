@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import tempfile
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import unquote
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -16,6 +18,7 @@ from lxml import etree
 from openpyxl import load_workbook
 from openpyxl.styles.stylesheet import write_stylesheet
 
+from docwen_core.spreadsheet_package import CancellableWorkbookReader
 from docwen_plugin_markdown.xlsx_text import check_workbook_text_capacity
 
 from .package import ImportedGraph
@@ -37,8 +40,8 @@ def _xml(root: Any) -> bytes:
     return etree.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
-def _parts(payload: bytes) -> dict[str, bytes]:
-    with ZipFile(io.BytesIO(payload)) as package:
+def _parts(stream: BinaryIO) -> dict[str, bytes]:
+    with ZipFile(stream) as package:
         names = package.namelist()
         if len(names) != len(set(names)):
             raise ValueError("XLSX contains duplicate package members")
@@ -78,17 +81,27 @@ def _source_sheet(session: TemplateSession, origin: SheetOrigin) -> Any:
     raise ValueError("Template clone has no original worksheet owner")
 
 
-def load_template_workbook(path: str | Path) -> Any:
+def load_template_workbook(path: str | Path, *, cancel_check: Callable[[], None] | None = None) -> Any:
     """Load the edit model and retain the exact source package independently."""
     source = Path(path)
-    payload = source.read_bytes()
-    parts = _parts(payload)
-    workbook = load_workbook(io.BytesIO(payload))
+    # Preserve the same immutable template bytes for both the edit model and the original package parts.
+    with io.BytesIO() as snapshot:
+        with CancellableWorkbookReader(io.FileIO(source, "r"), cancel_check) as input_file:
+            shutil.copyfileobj(input_file, snapshot, length=1024 * 1024)
+        with CancellableWorkbookReader(snapshot, cancel_check) as stream:
+            parts = _parts(stream)
+            stream.seek(0)
+            workbook = load_workbook(stream)
+    if cancel_check is not None:
+        cancel_check()
     sheets = _worksheets(parts)
     session = TemplateSession(
         parts,
         str(source.resolve()),
-        {sheet: SheetOrigin(sheets[sheet.title], SheetState.capture(sheet)) for sheet in workbook.worksheets},
+        {
+            sheet: SheetOrigin(sheets[sheet.title], SheetState.capture(sheet, cancel_check=cancel_check))
+            for sheet in workbook.worksheets
+        },
         capture_style_state(workbook),
         parts.get("xl/styles.xml") or _xml(write_stylesheet(workbook)),
         _ordered_sheets(workbook),
@@ -432,7 +445,7 @@ def save_xlsx_workbook(workbook: Any, output_path: str | Path) -> None:
     final_states = {sheet: SheetState.capture(sheet) for sheet in workbook.worksheets} if session is not None else {}
     buffer = io.BytesIO()
     workbook.save(buffer)
-    donor = _parts(buffer.getvalue())
+    donor = _parts(buffer)
     _empty_strings(donor, workbook)
     if session is None:
         editor = PackageEditor(donor)

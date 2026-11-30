@@ -40,6 +40,7 @@ def build_template_workbook(
     markdown: str,
     template_path: str | Path,
     *,
+    cancel_check: Callable[[], None] | None = None,
     source_stem: str = "",
     image_scope: str | None = None,
     list_separator: str = ", ",
@@ -69,7 +70,7 @@ def build_template_workbook(
             table["headers"] = [header_value_projector(value) for value in table.get("headers", [])]
     table_columns = _columns_from_tables(tables)
 
-    workbook = load_template_workbook(template_path)
+    workbook = load_template_workbook(template_path, cancel_check=cancel_check)
     image_plan = XlsxImageTextPlan(cell_value_writer)
     if image_scope is not None:
         image_plan.protect_template_literals(workbook, image_scope=image_scope, markdown=markdown)

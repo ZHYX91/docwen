@@ -57,7 +57,8 @@ def _copy_notice(source: Path, destination: Path) -> None:
     shutil.copy2(source, destination)
 
 
-def _source_entry(source_root: Path, release_version: str, *, source_commit: str | None = None) -> str:
+def source_revision(source_root: Path, source_commit: str | None = None) -> str | None:
+    """Resolve the source revision shared by package notices and user guides."""
     revision = source_commit
     if revision is None:
         try:
@@ -73,6 +74,11 @@ def _source_entry(source_root: Path, release_version: str, *, source_commit: str
     elif re.fullmatch(r"[0-9a-f]{40}", revision) is None:
         raise RuntimeError("The supplied DocWen build revision must be a full Git commit ID")
 
+    return revision
+
+
+def _source_entry(source_root: Path, release_version: str, *, source_commit: str | None = None) -> str:
+    revision = source_revision(source_root, source_commit)
     if revision is not None:
         source_links = (
             f"Corresponding project source: https://github.com/ZHYX91/docwen/tree/{revision}\n"

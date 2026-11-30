@@ -48,6 +48,31 @@ Téléchargez l’archive adaptée depuis [Releases](https://github.com/ZHYX91/d
 
 Les fichiers disponibles varient selon la version. Choisissez une archive réellement proposée pour votre système ; les anciennes versions peuvent ne pas contenir de paquet macOS.
 
+### Guide de démarrage rapide
+
+1.  **Préparer un fichier Markdown** :
+
+    ```markdown
+    ---
+    Titre: Document de test
+    ---
+
+    ## Titre de test
+
+    Ceci est le contenu du corps du test.
+    ```
+
+2.  **Conversion par glisser-déposer** :
+    - Lancez le programme.
+    - Faites glisser le fichier `.md` dans la fenêtre.
+    - Sélectionnez un modèle.
+    - Choisissez DOCX comme format de sortie, puis cliquez sur **Générer**.
+
+3.  **Obtenir les résultats** :
+    - Votre fichier Markdown reste intact. Le nouveau document Word est enregistré à l’emplacement de sortie choisi.
+
+**Conseil** : Vous pouvez utiliser les fichiers exemples dans le répertoire `samples/` pour essayer rapidement les fonctionnalités du logiciel.
+
 ### Exécuter depuis les sources
 
 Pour développer ou installer depuis les sources, installez **Python 3.12** et **uv 0.12.0**, puis exécutez ces commandes dans le dépôt :
@@ -84,31 +109,6 @@ Les paquets utilisent leur propre moteur d’images. Vérifiez la version instal
 - L’interface graphique utilise PySide6 (Qt6). Si le démarrage échoue à cause de bibliothèques système manquantes, installez les dépendances Qt indiquées par l’erreur (souvent liées à OpenGL/X11).
 - Sans environnement de bureau, lancez `./DocWenCLI` depuis le paquet CLI extrait, ou `uv run --frozen docwen` depuis les sources.
 
-### Guide de démarrage rapide
-
-1.  **Préparer un fichier Markdown** :
-
-    ```markdown
-    ---
-    Titre: Document de test
-    ---
-    
-    ## Titre de test
-    
-    Ceci est le contenu du corps du test.
-    ```
-
-2.  **Conversion par glisser-déposer** :
-    - Lancez le programme.
-    - Faites glisser le fichier `.md` dans la fenêtre.
-    - Sélectionnez un modèle.
-    - Cliquez sur "Générer DOCX".
-
-3.  **Obtenir les résultats** :
-    - Un document Word unique est enregistré directement à l’emplacement de sortie choisi. Ouvrez cet emplacement depuis la barre d’état.
-
-**Conseil** : Vous pouvez utiliser les fichiers exemples dans le répertoire `samples/` pour essayer rapidement les fonctionnalités du logiciel.
-
 ## 🖥️ Utilisation de l'interface graphique
 
 Au démarrage d’une tâche, ses options réelles sont affichées. Recherchez les modèles par nom ou indication d’usage ; « Utilisés dans cette session » répertorie ceux des tâches démarrées sans changer le modèle par défaut. Pour les tableaux, consultez [le périmètre, les modes et la vérification du résultat](../guides/table-merge.md).
@@ -131,8 +131,8 @@ Le programme utilise une **mise en page adaptative à trois colonnes** :
     -   Méthode 2 : Cliquez sur le bouton "Ajouter" dans la zone de glisser-déposer pour sélectionner des fichiers.
 3.  **Sélectionner le modèle** (si conversion nécessaire) : Le panneau de modèle droit s'étend automatiquement ; sélectionnez un modèle approprié.
 4.  **Configurer les options** : Cochez les options de conversion/exportation requises dans le panneau d'opération.
-5.  **Exécuter l'opération** : Cliquez sur le bouton de fonction correspondant (ex : "Exporter en Markdown", "Générer DOCX", etc.).
-6.  **Voir le résultat** : La barre d’état affiche la progression et le résultat ; cliquez sur l’action « Ouvrir la sortie » à droite pour ouvrir l’emplacement de sortie.
+5.  **Exécuter l'opération** : Cliquez sur le bouton de fonction correspondant (ex : "Exporter en Markdown", "Générer", etc.).
+6.  **Voir le résultat** : Cliquez sur l’icône de dossier à côté du nom du fichier créé (**Localiser le fichier de sortie**) pour ouvrir son emplacement.
 
 ### Mode fichier unique vs Mode par lots
 
@@ -180,7 +180,6 @@ Indépendamment, `template_fill.gongwen_fields_enabled` (activé par défaut) co
 ### Raccourcis
 
 -   **Faire glisser fichier externe** : Faites glisser directement dans la fenêtre pour importer.
--   **Ouvrir la sortie** : Cliquez sur l’action « Ouvrir la sortie » à droite dans la barre d’état pour ouvrir l’emplacement de sortie.
 -   **Clic droit élément modèle** : Ouvrir l'emplacement du fichier modèle.
 
 ---
@@ -321,7 +320,7 @@ Les deux lignes ci-dessus seront fusionnées dans le même paragraphe, où "I. E
 **Remarque** :
 - Il ne peut pas y avoir de ligne vide entre le sous-titre et le corps du texte ; sinon, ils seront reconnus comme des paragraphes séparés.
 - Par défaut (mode « Ponctuation requise »), si le sous-titre ne se termine pas par une ponctuation de fin, il ne fusionne pas avec la ligne suivante même sans ligne vide.
-- Modifiez le mode et les caractères déclencheurs dans **Paramètres → Texte entrant → Markdown vers Document — Traitement du format → Mode de fusion titre + corps **.
+- Modifiez le mode et les caractères déclencheurs dans **Paramètres → Texte entrant → Markdown vers Document — Traitement du format → Mode de fusion titre + corps**.
 
 ### Conversion bidirectionnelle des séparateurs
 
@@ -409,7 +408,7 @@ Les numéros de titres issus des listes à plusieurs niveaux de Word/WPS sont co
 
 1.  Préparez un fichier `.md` avec un en-tête YAML.
 2.  Faites-le glisser dans la fenêtre du programme et sélectionnez le modèle Word correspondant.
-3. Sélectionnez DOCX comme format de destination et cliquez sur **Générer DOCX** pour remplir le modèle et enregistrer le document.
+3. Sélectionnez DOCX comme format de destination et cliquez sur **Générer** pour remplir le modèle et enregistrer le document.
 
 **Options de conversion** :
 
@@ -613,7 +612,11 @@ Installez DocWen séparément, puis choisissez une [version publiée de DocWen A
 
 ## 🔌 OpenClaw (Plugin + Skill)
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) utilise DocWen installé séparément pour convertir et vérifier des fichiers locaux. Consultez les [versions publiées du plugin](https://github.com/ZHYX91/docwen-openclaw/releases) pour la compatibilité et [Machine Protocol v2 et Artifact Bundle v3](../specs/machine-protocol-v2.md) pour le développement.
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.fr-FR.md) utilise DocWen installé séparément pour convertir et vérifier des fichiers locaux. Consultez les [versions publiées du plugin](https://github.com/ZHYX91/docwen-openclaw/releases) pour la compatibilité et [Machine Protocol v2 et Artifact Bundle v3](../specs/machine-protocol-v2.md) pour le développement.
+
+## DeepSeek Harness Web
+
+[DocWen pour DeepSeek Harness](https://github.com/ZHYX91/docwen-dsh) permet d’exporter une réponse terminée de Harness Web vers Word et d’ajouter des sections d’un document à un brouillon. Le guide d’installation précise les versions de Harness et de DocWen requises.
 
 ## ❓ Foire aux questions (FAQ)
 
@@ -632,6 +635,7 @@ Installez DocWen séparément, puis choisissez une [version publiée de DocWen A
 ### La fonction de correction ne fonctionne pas ?
 
 - CLI `validate` vérifie directement `.md` et `.docx`. Il accepte également `.doc`, `.wps`, `.rtf` et `.odt`, après conversion préalable en DOCX par un programme Office local compatible. Vérifiez cette dépendance en cas d’échec.
+- Par défaut, seuls les résultats sont affichés. Ajoutez `--report` pour enregistrer un rapport JSON pour Markdown ou un document distinct avec des commentaires pour Word.
 -   Vérifiez si le document contient du texte modifiable.
 -   Confirmez que les règles de correction sont activées dans les paramètres.
 
@@ -647,7 +651,7 @@ C'est un comportement attendu. Le programme lit les **valeurs mises en cache** d
 
 **Raison technique** :
 -   Dans les fichiers Excel, les cellules de formule stockent à la fois la formule et le dernier résultat calculé (valeur mise en cache).
--   Le programme utilise le mode `data_only=True`, qui ne récupère que les valeurs mises en cache.
+- DocWen lit le dernier résultat de la formule enregistré dans le classeur.
 -   Si le fichier n'a jamais été ouvert dans Excel (par exemple, généré par un programme), ou a été édité mais pas ré-enregistré, la valeur mise en cache sera vide.
 
 **Solution** :
@@ -666,11 +670,11 @@ La [documentation d’architecture](../architecture.md) explique le fonctionneme
 
 ## 📜 Licence
 
-Ce projet est sous licence **GNU Affero General Public License v3.0 (AGPL-3.0)**.
+Ce projet est sous licence **GNU Affero General Public License (AGPL-3.0-or-later)**.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
--   Ce projet utilise PyMuPDF (sous licence AGPL-3.0), donc l'ensemble du projet est également sous licence AGPL-3.0.
+- Les paquets utilisent les versions AGPL de PyMuPDF, PyMuPDF4LLM et PyMuPDF Layout. Consultez le [code source correspondant](../../SOURCE_CODE.txt).
 - La GUI actuelle peut utiliser `PySide6-Fluent-Widgets` (QFluentWidgets) sur les chemins d’hôte pris en charge ; cette dépendance suit un modèle de double licence `GPLv3 / commerciale`, tandis que ce dépôt continue d’être distribué sous AGPL.
 -   Vous êtes libre d'utiliser, de modifier et de distribuer ce logiciel.
 -   Si vous modifiez ce logiciel et fournissez des services sur un réseau, vous devez fournir le code source modifié aux utilisateurs.

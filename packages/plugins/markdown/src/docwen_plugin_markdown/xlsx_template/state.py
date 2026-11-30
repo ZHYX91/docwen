@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -68,7 +69,7 @@ class SheetState:
     properties: dict[str, bytes]
 
     @classmethod
-    def capture(cls, sheet: Any) -> SheetState:
+    def capture(cls, sheet: Any, *, cancel_check: Callable[[], None] | None = None) -> SheetState:
         from lxml import etree
 
         properties: dict[str, bytes] = {}
@@ -76,8 +77,13 @@ class SheetState:
             value = getattr(sheet, name)
             if value is not None:
                 properties[name] = etree.tostring(value.to_tree())
+        cells = {}
+        for index, cell in enumerate(sheet._cells.values()):
+            if cancel_check is not None and index % 1000 == 0:
+                cancel_check()
+            cells[cell.coordinate] = CellState.capture(cell)
         return cls(
-            {cell.coordinate: CellState.capture(cell) for cell in sheet._cells.values()},
+            cells,
             {key: dimension_state(value, ROW_FIELDS) for key, value in sheet.row_dimensions.items()},
             {key: dimension_state(value, COLUMN_FIELDS) for key, value in sheet.column_dimensions.items()},
             frozenset(str(item) for item in sheet.merged_cells.ranges),

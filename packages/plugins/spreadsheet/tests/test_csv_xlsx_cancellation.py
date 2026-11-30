@@ -342,3 +342,38 @@ def test_formula_cache_scan_cancellation_closes_cached_workbook(
     assert context.workspace.registered_artifacts == []
     assert not list(staging.glob("*.csv"))
     assert source.read_bytes() == original_source
+
+
+@pytest.mark.parametrize(("converter", "target"), [(XlsxToCsvConverter, "csv"), (XlsxToTsvConverter, "tsv")])
+def test_xlsx_export_observes_cancellation_during_workbook_load(tmp_path, monkeypatch, converter, target):
+    from hashlib import sha256
+
+    from openpyxl.worksheet._reader import WorkSheetParser
+
+    source = tmp_path / "book.xlsx"
+    book = openpyxl.Workbook()
+    sheet = book.active
+    assert sheet is not None
+    row_count = 2_000
+    for i in range(row_count):
+        sheet.append([i, sha256(str(i).encode()).hexdigest()])
+    book.save(source)
+    book.close()
+    output = tmp_path / "output"
+    output.mkdir()
+    context = _build_fake_context(str(source), str(output), target_format=target)
+    original = WorkSheetParser.parse_row
+    observed_rows = 0
+
+    def cancel_after_first_row(parser, row):
+        nonlocal observed_rows
+        observed_rows += 1
+        if observed_rows == 1:
+            context.cancellation.cancel("cancel during workbook load")
+        return original(parser, row)
+
+    monkeypatch.setattr(WorkSheetParser, "parse_row", cancel_after_first_row)
+    with pytest.raises(CancellationRequested):
+        converter().convert(context)
+    assert 0 < observed_rows < row_count
+    assert not list(output.iterdir())

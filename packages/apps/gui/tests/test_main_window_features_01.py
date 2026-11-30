@@ -151,22 +151,6 @@ class TestFocusProtection:
         win.close()
         return result
 
-    def test_no_focus_returns_false(self, main_window) -> None:
-        # Clear focus first — focus a non-editable widget on main_window
-        from PySide6.QtWidgets import QApplication
-
-        main_window.move(-20000, -20000)
-        main_window.show()
-        main_window.raise_()
-        app = QApplication.instance()
-        if app is not None:
-            app.processEvents()
-        main_window._font_size_btn.setFocus()
-        if app is not None:
-            app.processEvents()
-        assert main_window._has_editable_text_focus() is False
-        main_window.hide()
-
     def test_line_edit_focus_returns_true(self, main_window) -> None:
         from PySide6.QtWidgets import QLineEdit
 
@@ -239,42 +223,6 @@ class TestFocusProtection:
         main_window.hide()
 
 
-class TestShortcutHandlers:
-    """Smoke tests that shortcut handlers exist and are callable."""
-
-    def test_add_file_handler_callable(self, main_window) -> None:
-        assert callable(main_window._on_add_file_shortcut)
-
-    def test_add_folder_handler_callable(self, main_window) -> None:
-        assert callable(main_window._on_add_folder_shortcut)
-
-    def test_locate_output_handler_callable(self, main_window) -> None:
-        assert callable(main_window._on_locate_output_shortcut)
-
-    def test_remove_handler_callable(self, main_window) -> None:
-        assert callable(main_window._on_remove_selected_shortcut)
-
-    def test_esc_handler_callable(self, main_window) -> None:
-        assert callable(main_window._on_esc_shortcut)
-
-    def test_toggle_top_handler_callable(self, main_window) -> None:
-        assert callable(main_window._on_toggle_always_on_top_shortcut)
-
-    def test_primary_handler_callable(self, main_window) -> None:
-        assert callable(main_window._on_trigger_primary_shortcut)
-
-    def test_add_file_handler_checks_focus_guard(self, main_window) -> None:
-        """Verify the handler method exists and checks _has_editable_text_focus.
-
-        We do NOT call the handler (it opens a file dialog), but we verify
-        the guard function is used in the handler source pattern.
-        """
-        import inspect
-
-        source = inspect.getsource(main_window._on_add_file_shortcut)
-        assert "_has_editable_text_focus" in source, "Handler must check _has_editable_text_focus before acting"
-
-
 class TestFontSizePresets:
     """Verify font size preset definitions and application."""
 
@@ -329,13 +277,6 @@ class TestFontSizePresets:
         main_window._apply_font_size_preset(None)  # type: ignore[arg-type]
         assert ThemeManager.get_instance().get_font_size_preset() == "default"
 
-    def test_font_size_button_connected(self, main_window) -> None:
-        """Verify _show_font_size_menu is callable and button exists."""
-        assert main_window._font_size_btn is not None
-        assert main_window._font_size_btn.text() == ""
-        assert not main_window._font_size_btn.icon().isNull()
-        assert callable(main_window._show_font_size_menu)
-
     def test_bottom_bar_buttons_use_icons(self, main_window) -> None:
         """Bottom utility actions should not render as placeholder text."""
         buttons = [
@@ -383,17 +324,24 @@ class TestFontSizePresets:
         assert "QToolButton#fontSizeButton:hover" in stylesheet
         assert "QToolButton#fontSizeButton:focus" in stylesheet
 
-    def test_show_font_size_menu_structure(self, main_window) -> None:
-        """Verify _show_font_size_menu is callable and references
-        the expected Qt types (structural check; exec is not called
-        because QMenu.exec() blocks the test runner)."""
-        import inspect
+    def test_font_menu_marks_current_preset_and_applies_the_user_choice(self, main_window, monkeypatch) -> None:
+        from PySide6.QtWidgets import QMenu
 
-        assert callable(main_window._show_font_size_menu)
-        source = inspect.getsource(main_window._show_font_size_menu)
-        assert "QMenu" in source
-        assert "QActionGroup" in source
-        assert "_FONT_PRESET_LABELS" in source
+        selected: list[str] = []
+        monkeypatch.setattr(ThemeManager.get_instance(), "get_font_size_preset", lambda: "default")
+        monkeypatch.setattr(main_window, "_apply_font_size_preset", selected.append)
+
+        class ChoosingMenu(QMenu):
+            def exec(self, *_args):
+                actions = self.actions()
+                assert [action.data() for action in actions] == ["small", "default", "large"]
+                assert [action.data() for action in actions if action.isChecked()] == ["default"]
+                actions[2].trigger()
+                assert [action.data() for action in actions if action.isChecked()] == ["large"]
+
+        monkeypatch.setattr("docwen_gui.main_window.QMenu", ChoosingMenu)
+        main_window._font_size_btn.click()
+        assert selected == ["large"]
 
     def test_initial_font_preset_reads_config_port(self, qapp) -> None:
         from docwen_gui.main_window import MainWindow
@@ -458,39 +406,17 @@ class TestFontSizePresets:
             window.close()
 
 
-class TestInputAreaPublicAPI:
-    """Verify the new public methods expose file/folder dialogs without
-    calling private _prefixed methods."""
+@pytest.mark.parametrize("editable", [False, True], ids=["outside-editor", "inside-editor"])
+def test_file_shortcuts_respect_editor_focus_and_choose_the_correct_dialog(main_window, monkeypatch, editable) -> None:
+    calls = []
+    monkeypatch.setattr(main_window, "_has_editable_text_focus", lambda: editable)
+    monkeypatch.setattr(main_window._input_area, "open_file_dialog", lambda: calls.append("file"))
+    monkeypatch.setattr(
+        main_window._input_area,
+        "open_folder_dialog",
+        lambda *, force_batch_mode=False: calls.append(("folder", force_batch_mode)),
+    )
 
-    def test_public_open_file_dialog_exists(self, main_window) -> None:
-        assert hasattr(main_window._input_area, "open_file_dialog")
-        assert callable(main_window._input_area.open_file_dialog)
-
-    def test_public_open_folder_dialog_exists(self, main_window) -> None:
-        assert hasattr(main_window._input_area, "open_folder_dialog")
-        assert callable(main_window._input_area.open_folder_dialog)
-
-    def test_shortcut_handlers_call_public_api(self, main_window) -> None:
-        import inspect
-
-        source = inspect.getsource(main_window._on_add_file_shortcut)
-        assert "open_file_dialog" in source
-        assert "_open_file_dialog" not in source
-
-        source = inspect.getsource(main_window._on_add_folder_shortcut)
-        assert "open_folder_dialog" in source
-        assert "_open_folder_dialog" not in source
-        assert "force_batch_mode=True" in source
-
-    def test_add_folder_shortcut_forces_batch_mode(self, main_window, monkeypatch) -> None:
-        calls: list[bool] = []
-        monkeypatch.setattr(main_window, "_has_editable_text_focus", lambda: False)
-        monkeypatch.setattr(
-            main_window._input_area,
-            "open_folder_dialog",
-            lambda *, force_batch_mode=False: calls.append(force_batch_mode),
-        )
-
-        main_window._on_add_folder_shortcut()
-
-        assert calls == [True]
+    main_window._on_add_file_shortcut()
+    main_window._on_add_folder_shortcut()
+    assert calls == ([] if editable else ["file", ("folder", True)])

@@ -15,7 +15,7 @@ El idioma de la interfaz controla los textos y la disposición de la aplicación
 Convierte Word y Markdown en tu equipo, prepara hojas de cálculo o PDF y revisa textos con tus reglas. Usa la interfaz gráfica para lo habitual y la CLI para repetir operaciones. Las rutas dependen de los formatos y del software instalado: consulta las [capacidades](../capabilities.md).
 ## ✨ Funciones principales
 
-- **📄 Conversión de documentos** - Word ↔ Markdown, con conversión de fórmulas, mapeo de separadores (---/***/___) a saltos de página/sección/líneas horizontales y restauración de marcadores explícitos `<` / `^` de tablas Markdown como combinaciones rectangulares en Word. DOCX/DOC/WPS/RTF/ODT.
+- **📄 Conversión de documentos** - Word ↔ Markdown, con conversión de fórmulas, mapeo de separadores (`---` / `***` / `___`) a saltos de página/sección/líneas horizontales y restauración de marcadores explícitos `<` / `^` de tablas Markdown como combinaciones rectangulares en Word. DOCX/DOC/WPS/RTF/ODT.
 - **📊 Conversión de hojas de cálculo** – Excel ↔ Markdown para XLSX/XLS/ET/ODS/CSV/TSV. Al exportar celdas combinadas puedes repetir su contenido, dejar huecos o conservar las combinaciones con marcadores. Las plantillas XLSX admiten campos YAML, filas y columnas de tablas, imágenes y celdas combinadas. También puedes combinar varias tablas.
 - **📑 PDF y archivos de maquetación** - PDF/XPS/OFD → Markdown o DOCX. Soporta unir/dividir PDF.
 - **🖼️ Imágenes** - Conversión y compresión JPEG/PNG/GIF/BMP/TIFF/WebP/HEIC.
@@ -47,6 +47,31 @@ Registro de cambios: ver [CHANGELOG.md](../../CHANGELOG.md)
 Descargue el archivo correspondiente desde [Releases](https://github.com/ZHYX91/docwen/releases). Los paquetes admiten **Windows x64**, **Ubuntu 24.04 x64** y **Apple Silicon con macOS 14+**, sin instalar Python. Extraiga el archivo completo: abra `DocWen.exe` en Windows, ejecute `./DocWen` en Ubuntu; en macOS mueva `DocWen.app` a Aplicaciones y siga la [guía de primer inicio](../guides/macos.md). Ubuntu y macOS también ofrecen paquetes solo CLI. Otras distribuciones Linux y los Mac Intel no son destinos de los paquetes.
 
 Los archivos disponibles varían según la versión. Elija un archivo que aparezca para su sistema; las versiones antiguas pueden no incluir paquetes para macOS.
+
+### Guía de inicio rápido
+
+1.  **Prepara un archivo Markdown**:
+
+    ```markdown
+    ---
+    title: Documento de prueba
+    ---
+
+    ## Título de prueba
+
+    Este es el contenido de prueba.
+    ```
+
+2.  **Conversión con arrastrar y soltar**:
+    - Inicia el programa.
+    - Arrastra el archivo `.md` a la ventana.
+    - Selecciona una plantilla.
+    - Selecciona DOCX como formato de salida y pulsa **Generar**.
+
+3.  **Obtén el resultado**:
+    - El archivo Markdown original se conserva. Encontrarás el documento de Word en la ubicación de salida configurada.
+
+**Consejo**: Puedes usar los archivos de ejemplo del directorio `samples/` para probar rápidamente las funciones.
 
 ### Ejecutar desde el código fuente
 
@@ -84,31 +109,6 @@ x64. Estos requisitos no amplían ese compromiso a otras distribuciones o arquit
 - La GUI usa PySide6 (Qt6). Si el arranque falla por bibliotecas del sistema ausentes, instala las dependencias de Qt indicadas por el error (normalmente relacionadas con OpenGL/X11).
 - Sin entorno de escritorio, ejecute `./DocWenCLI` desde el paquete CLI extraído, o `uv run --frozen docwen` desde el código fuente.
 
-### Guía de inicio rápido
-
-1.  **Prepara un archivo Markdown**:
-
-    ```markdown
-    ---
-    title: Documento de prueba
-    ---
-    
-    ## Título de prueba
-    
-    Este es el contenido de prueba.
-    ```
-
-2.  **Conversión con arrastrar y soltar**:
-    - Inicia el programa.
-    - Arrastra el archivo `.md` a la ventana.
-    - Selecciona una plantilla.
-    - Haz clic en "Generar DOCX".
-
-3.  **Obtén el resultado**:
-    - Un documento Word único se guarda directamente en la ubicación de salida configurada. Puedes abrirla desde la barra de estado.
-
-**Consejo**: Puedes usar los archivos de ejemplo del directorio `samples/` para probar rápidamente las funciones.
-
 ## 🖥️ Uso de la interfaz gráfica
 
 Al iniciar una tarea se muestran sus opciones reales. Busque plantillas por nombre o uso; « Usadas en esta sesión » muestra las de tareas iniciadas sin cambiar la predeterminada. Para tablas, consulte [el alcance, los modos y la comprobación de resultados](../guides/table-merge.md).
@@ -131,8 +131,8 @@ El programa utiliza un **diseño adaptativo de tres columnas**:
     -   Método 2: Pulsa "Añadir" en la zona de arrastre para seleccionar archivos.
 3.  **Selecciona plantilla** (si es necesario): El panel derecho se expande; selecciona una plantilla adecuada.
 4.  **Configura opciones**: Marca las opciones necesarias en el panel de operaciones.
-5.  **Ejecuta**: Pulsa el botón correspondiente (p. ej., "Exportar Markdown", "Generar DOCX", etc.).
-6.  **Ver resultado**: La barra de estado muestra el progreso y el resultado; pulsa la acción «Abrir salida» a la derecha para abrir la ubicación de salida.
+5.  **Ejecuta**: Pulsa el botón correspondiente (p. ej., "Exportar Markdown", "Generar", etc.).
+6.  **Ver resultado**: Pulsa el icono de carpeta junto al nombre del archivo de salida (**Localizar archivo de salida**) para abrir su ubicación.
 
 ### Modo de archivo único vs modo por lotes
 
@@ -180,7 +180,6 @@ Por separado, `template_fill.gongwen_fields_enabled` (activado por defecto) cont
 ### Atajos
 
 -   **Arrastrar archivo externo**: Importa arrastrándolo.
--   **Abrir salida**: Pulsa la acción «Abrir salida» en la parte derecha de la barra de estado para abrir la ubicación de salida.
 -   **Clic derecho en plantilla**: Abre la ubicación de la plantilla.
 ---
 
@@ -408,7 +407,7 @@ Los números de encabezado de listas multinivel de Word/WPS se conservan al expo
 
 1.  Prepara un archivo `.md` con cabecera YAML.
 2.  Arrástralo a la ventana y selecciona la plantilla Word correspondiente.
-3. Selecciona DOCX como formato de destino y haz clic en **Generar DOCX** para rellenar la plantilla y guardar el documento.
+3. Selecciona DOCX como formato de destino y haz clic en **Generar** para rellenar la plantilla y guardar el documento.
 
 **Opciones de conversión**:
 
@@ -612,7 +611,11 @@ Instala DocWen por separado y después una [versión publicada de DocWen Assista
 
 ## 🔌 OpenClaw (Plugin + Skill)
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) usa una instalación aparte de DocWen para convertir y revisar archivos locales. Consulta las [versiones publicadas](https://github.com/ZHYX91/docwen-openclaw/releases) para confirmar compatibilidad y [Machine Protocol v2 y Artifact Bundle v3](../specs/machine-protocol-v2.md) para desarrollar integraciones.
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.es-ES.md) usa una instalación aparte de DocWen para convertir y revisar archivos locales. Consulta las [versiones publicadas](https://github.com/ZHYX91/docwen-openclaw/releases) para confirmar compatibilidad y [Machine Protocol v2 y Artifact Bundle v3](../specs/machine-protocol-v2.md) para desarrollar integraciones.
+
+## DeepSeek Harness Web
+
+[DocWen para DeepSeek Harness](https://github.com/ZHYX91/docwen-dsh) permite exportar respuestas completas de Harness Web a Word y añadir secciones de un documento a un borrador. La guía de instalación indica qué versiones de Harness y de DocWen necesitas.
 
 ## ❓ Preguntas frecuentes
 
@@ -631,6 +634,7 @@ Instala DocWen por separado y después una [versión publicada de DocWen Assista
 ### ¿La función de revisión no funciona?
 
 - CLI `validate` revisa directamente `.md` y `.docx`. También acepta `.doc`, `.wps`, `.rtf` y `.odt`, tras convertirlos a DOCX con un programa Office local compatible. Si falla, comprueba que ese programa esté disponible.
+- Por defecto, solo se muestran los resultados. Con `--report` se guarda un informe JSON para Markdown o un documento aparte con comentarios para Word.
 -   Comprueba que el documento contenga texto editable.
 -   Confirma que las reglas de revisión estén habilitadas en la configuración.
 
@@ -646,7 +650,7 @@ Esto es un comportamiento esperado. El programa lee los **valores en caché** de
 
 **Razón técnica**:
 -   En Excel, las celdas con fórmula almacenan la fórmula y el último resultado calculado (valor en caché).
--   El programa usa `data_only=True` y solo lee valores en caché.
+- DocWen lee el último resultado de la fórmula guardado en el libro.
 -   Si el archivo nunca se abrió en Excel o no se guardó tras recalcular, el valor en caché puede estar vacío.
 
 **Solución**:
@@ -665,11 +669,11 @@ La [documentación de arquitectura](../architecture.md) explica cómo funciona e
 
 ## 📜 Licencia
 
-Este proyecto está licenciado bajo **GNU Affero General Public License v3.0 (AGPL-3.0)**.
+Este proyecto está licenciado bajo **GNU Affero General Public License (AGPL-3.0-or-later)**.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
--   Este proyecto usa PyMuPDF (AGPL-3.0), por lo que el proyecto completo también se distribuye bajo AGPL-3.0.
+- Los paquetes incluyen las versiones AGPL de PyMuPDF, PyMuPDF4LLM y PyMuPDF Layout. Consulta el [código fuente correspondiente](../../SOURCE_CODE.txt).
 - La GUI actual puede usar `PySide6-Fluent-Widgets` (QFluentWidgets) en rutas de host compatibles; esta dependencia sigue un modelo de doble licencia `GPLv3 / comercial`, mientras que este repositorio se sigue distribuyendo bajo AGPL.
 -   Puedes usar, modificar y distribuir este software.
 -   Si modificas este software y prestas servicios a través de una red, debes proporcionar el código fuente modificado a los usuarios.

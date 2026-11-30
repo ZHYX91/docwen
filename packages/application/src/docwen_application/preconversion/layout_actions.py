@@ -6,7 +6,6 @@ The controller owns the protective snapshot and the temporary output lifetime.
 
 from __future__ import annotations
 
-import hashlib
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -48,13 +47,9 @@ def pre_convert_layout(
     destination = work / f"{source.stem}.pdf"
     created_at = datetime.now().astimezone().isoformat()
     try:
-        _prepare_protective_snapshot(source, protected, cancel)
-        digest = hashlib.sha256()
-        with protected.open("rb") as stream:
-            while block := stream.read(1024 * 1024):
-                if _is_cancel_requested(cancel):
-                    return PreConversionFailure(message="cancelled", cancelled=True, error_type="cancelled")
-                digest.update(block)
+        source_sha256 = _prepare_protective_snapshot(source, protected, cancel)
+        if _is_cancel_requested(cancel):
+            return PreConversionFailure(message="cancelled", cancelled=True, error_type="cancelled")
         if fmt == "ofd":
             pdf_data = render_ofd_pdf(str(protected), check_cancel=cancel.check if cancel is not None else None)
             backend = "easyofd"
@@ -97,6 +92,6 @@ def pre_convert_layout(
         pre_converted_path=str(destination),
         original_source_format=fmt,
         backend=backend,
-        source_sha256=digest.hexdigest(),
+        source_sha256=source_sha256,
         created_at=created_at,
     )

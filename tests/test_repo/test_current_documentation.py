@@ -373,6 +373,11 @@ def test_readmes_do_not_reintroduce_stale_localization_guidance() -> None:
         assert not any(phrase in content for phrase in obsolete), path.name
 
     arabic = (DOCS / "i18n" / "README.ar.md").read_text(encoding="utf-8")
+    arabic_locale = tomllib.loads((ROOT / "i18n" / "locales" / "ar_SA.toml").read_text(encoding="utf-8"))
+    template_name = arabic_locale["meta"]["template_name"]
+    template_guidance = next(line for line in arabic.splitlines() if line.startswith("**قوالب Word:**"))
+    assert template_name in template_guidance
+    assert (ROOT / "templates" / f"{template_name}.docx").is_file()
     ocr = next(line for line in arabic.splitlines() if line.startswith("**التعرف على النص (OCR):**"))
     assert "لغة إخراج المهمة" in ocr
     assert "اتباع لغة الواجهة" not in ocr
@@ -414,6 +419,11 @@ def test_public_guides_explain_supported_proofreading_and_release_selection() ->
             else "../assets/screenshots/document-extraction-en.png"
         )
         assert screenshot in guide, path.name
+        assert "AGPL-3.0-or-later" in guide and "SOURCE_CODE.txt)" in guide, path.name
+        harness_path = "/blob/main/README.zh-CN.md" if path.name in {"README.zh-CN.md", "README.zh-TW.md"} else ""
+        assert f"https://github.com/ZHYX91/docwen-dsh{harness_path})" in guide, path.name
+        if path.parent != ROOT:
+            assert f"https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/{path.name})" in guide
         assert "--optimization gongwen" in guide, path.name
 
     # Arabic is intentionally a compact starting point, not a partial copy
@@ -480,7 +490,7 @@ def test_current_documentation_local_links_resolve() -> None:
         ("README.ar.md", "ar_SA"),
     ),
 )
-def test_heading_guide_uses_current_controls_and_plain_marker_help(readme_name: str, locale: str) -> None:
+def test_localized_guides_use_current_conversion_and_heading_controls(readme_name: str, locale: str) -> None:
     import tomllib
 
     readme = ROOT / "README.md" if readme_name == "README.md" else DOCS / "i18n" / readme_name
@@ -489,7 +499,13 @@ def test_heading_guide_uses_current_controls_and_plain_marker_help(readme_name: 
     # Both renderer choices and the independent comment control belong in one
     # explanation, rather than describing the retired text-override checkbox.
     labels = (text["render_mode_text"], text["render_mode_word_native"], text["numbering_comments_label"])
-    paragraphs = readme.read_text(encoding="utf-8").split("\n\n")
+    guide = readme.read_text(encoding="utf-8")
+    assert catalog["file_locations"]["output"] in guide
+    generate = catalog["action_area"]["generate"]
+    before_source_install = guide.split("uv sync --frozen --all-extras", 1)[0]
+    assert any(generate in line and "DOCX" in line for line in before_source_install.splitlines())
+    assert f'"{generate} DOCX"' not in guide
+    paragraphs = guide.split("\n\n")
     assert any(all(f"**{label}**" in paragraph for label in labels) for paragraph in paragraphs), readme_name
 
     marker_help = catalog["settings"]["document"]["numbering"]["markers_tooltip"]

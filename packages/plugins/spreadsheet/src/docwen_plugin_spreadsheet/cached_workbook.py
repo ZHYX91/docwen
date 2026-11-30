@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from pathlib import Path
+from io import FileIO
 from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
-from docwen_core.spreadsheet_package import ordinary_worksheet_parts, preflight_worksheet_allocations
+from docwen_core.spreadsheet_package import (
+    CancellableWorkbookReader,
+    ordinary_worksheet_parts,
+    preflight_worksheet_allocations,
+)
 
 if TYPE_CHECKING:
     from openpyxl import Workbook
@@ -22,7 +26,7 @@ def load_cached_workbook(path: str, *, cancel_check: Callable[[], None], limit: 
     preflight_worksheet_allocations(path, cancel_check=cancel_check, limit=limit)
     # File admission is content-based. Passing the stream preserves that decision
     # even when the source name has a misleading extension.
-    with Path(path).open("rb") as stream:
+    with CancellableWorkbookReader(FileIO(path, "r"), cancel_check) as stream:
         return openpyxl.load_workbook(stream, data_only=True)
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Callable, Iterator
+from io import BufferedReader, BytesIO, FileIO
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
@@ -32,6 +33,19 @@ _MAX_METADATA_BYTES = 4 * 1024 * 1024
 class _PackageTreeBuilder(ElementTree.TreeBuilder):
     def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
         raise ValueError("Spreadsheet package XML must not declare a document type.")
+
+
+class CancellableWorkbookReader(BufferedReader):
+    """Check the owning task as zipfile or openpyxl reads a file or template snapshot."""
+
+    def __init__(self, raw: FileIO | BytesIO, cancel_check: Callable[[], None] | None) -> None:
+        super().__init__(raw)
+        self._cancel_check = cancel_check
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        if self._cancel_check is not None:
+            self._cancel_check()
+        return super().read(size)
 
 
 def _parse(payload: bytes) -> ElementTree.Element:

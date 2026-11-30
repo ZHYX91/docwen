@@ -336,3 +336,43 @@ def test_build_fails_closed_when_runtime_hook_toc_is_missing_or_ambiguous(
     (target / "PKG-01.toc").write_text(toc_text, encoding="utf-8")
     with pytest.raises(RuntimeError, match="pyinstaller_runtime_hook_toc_ambiguous"):
         build._verify_pyinstaller_runtime_hook_order("DocWenCLI", entry_name="pyi_cli_entry")
+
+
+def test_packaged_readmes_keep_release_docs_and_local_licenses_reachable(tmp_path: Path) -> None:
+    from scripts.build.package_readme import copy_package_readmes
+
+    root = Path(__file__).resolve().parents[2]
+    revision = "a" * 40
+    guides = [root / "README.md", *sorted((root / "docs/i18n").glob("README.*.md"))]
+    copy_package_readmes(guides, root, tmp_path, revision)
+    for guide in guides:
+        content = (tmp_path / guide.name).read_text(encoding="utf-8")
+        for local_guide in guides:
+            assert f"]({local_guide.name})" in content
+        assert f"https://github.com/ZHYX91/docwen/blob/{revision}/docs/" in content
+        assert f"https://raw.githubusercontent.com/ZHYX91/docwen/{revision}/docs/assets/screenshots/" in content
+        assert f"https://raw.githubusercontent.com/ZHYX91/docwen/{revision}/assets/icon.svg" in content
+        assert "/docwen/blob/main/" not in content
+        assert "(SOURCE_CODE.txt)" in content
+        assert "(LICENSE)" in content
+        assert "](../" not in content and "](docs/" not in content
+
+    copy_package_readmes([guides[0]], root, tmp_path, revision)
+    single_guide = (tmp_path / "README.md").read_text(encoding="utf-8")
+    assert f"https://github.com/ZHYX91/docwen/blob/{revision}/docs/i18n/README.ja-JP.md" in single_guide
+    assert "](README.ja-JP.md)" not in single_guide
+
+    sample = tmp_path / "example.md"
+    sample.write_text(
+        "[guide](docs/cli.md#commands)\n"
+        "Inline example: `[guide](docs/cli.md)`\n"
+        "   ```markdown\n![example](docs/example.png)\n   ```\n"
+        "[external](https://example.org/doc)\n",
+        encoding="utf-8",
+    )
+    copy_package_readmes([sample], tmp_path, tmp_path, revision)
+    rendered = sample.read_text(encoding="utf-8")
+    assert f"/blob/{revision}/docs/cli.md#commands" in rendered
+    assert "`[guide](docs/cli.md)`" in rendered
+    assert "![example](docs/example.png)" in rendered
+    assert "[external](https://example.org/doc)" in rendered
