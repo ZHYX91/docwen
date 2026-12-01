@@ -230,7 +230,10 @@ def test_release_workflow_builds_each_supported_package_once_and_runs_packaged_g
     cache_key = cache_restore["with"]["key"]
     assert image.rsplit(":", 1)[1] in cache_key
     assert "runner.arch" in cache_key
-    assert "hashFiles('scripts/release/install_linux_build_dependencies.sh')" in cache_key
+    assert (
+        "hashFiles('scripts/release/install_linux_build_dependencies.sh', 'scripts/release/fetch_linux_archives.py')"
+        in cache_key
+    )
     assert "github.sha" not in cache_key
     assert linux_dependency_step["env"]["DOCWEN_RELEASE_APT_CACHE_DIR"] == "${{ runner.temp }}/docwen-release-apt"
     assert cache_save["with"]["path"] == cache_restore["with"]["path"]

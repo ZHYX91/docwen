@@ -265,7 +265,7 @@ jobs:
             ${{ runner.temp }}/docwen-release-apt/lists/*InRelease
             ${{ runner.temp }}/docwen-release-apt/lists/*Packages*
             ${{ runner.temp }}/docwen-release-apt/archives/*.deb
-          key: docwen-release-apt-${{ runner.arch }}-24ea8d1abd543fb56208fa8f9468c9a684e65aa8c42d54f76e312127f1ed5cd9-${{ hashFiles('scripts/release/install_linux_build_dependencies.sh') }}
+          key: docwen-release-apt-${{ runner.arch }}-24ea8d1abd543fb56208fa8f9468c9a684e65aa8c42d54f76e312127f1ed5cd9-${{ hashFiles('scripts/release/install_linux_build_dependencies.sh', 'scripts/release/fetch_linux_archives.py') }}
       - name: Install Linux GUI dependencies
         shell: bash
         env:

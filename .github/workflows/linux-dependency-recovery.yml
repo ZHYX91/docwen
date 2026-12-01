@@ -1,0 +1,32 @@
+name: Linux dependency recovery
+
+on:
+  pull_request:
+    paths:
+      - scripts/release/install_linux_build_dependencies.sh
+      - scripts/release/fetch_linux_archives.py
+      - tests/test_repo/test_linux_archive_recovery.py
+      - .github/workflows/linux-dependency-recovery.yml
+
+permissions:
+  contents: read
+
+jobs:
+  authenticate-and-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    container:
+      image: mcr.microsoft.com/devcontainers/base:noble@sha256:24ea8d1abd543fb56208fa8f9468c9a684e65aa8c42d54f76e312127f1ed5cd9
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.12.0"
+          python-version: "3.12.13"
+      - name: Authenticate the fixed snapshot and install the exact dependency plan
+        run: bash scripts/release/install_linux_build_dependencies.sh

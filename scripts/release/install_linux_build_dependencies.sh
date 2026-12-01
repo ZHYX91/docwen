@@ -86,16 +86,20 @@ verify_metadata() {
   done
 }
 
-verify_archives() {
-  local archive uri name size checksum extra count=0
-  local -a archives=("$state/archives/"*.deb)
-  local -A planned=()
+plan_archives() {
   mkdir -p "$work/plan-archives" || return 1
   # Ask the same APT solver for every required archive, including files already
   # present in our real archive directory. The indexes were authenticated above.
   timeout --signal=TERM --kill-after=10s 1m apt-get "${apt_options[@]}" -o "Dir::Cache::archives=$work/plan-archives" \
     -o 'Acquire::ForceHash=SHA256' --print-uris --download-only install -y --no-install-recommends \
     "${packages[@]}" >"$work/archive-plan" || return 1
+}
+
+verify_archives() {
+  local archive uri name size checksum extra count=0
+  local -a archives=("$state/archives/"*.deb)
+  local -A planned=()
+  plan_archives || return 1
   while read -r uri name size checksum extra; do
     [[ "$uri" == \'* ]] || continue
     [[ "$uri" == \'"$archive_uri"*\' &&
@@ -113,6 +117,16 @@ verify_archives() {
   printf 'Verified %s dependency archives against the signed APT plan\n' "$count"
 }
 
+recover_snapshot_archives() {
+  # A failed snapshot download may leave complete, authenticated packages. Keep
+  # them, and request only missing or corrupt bytes from Ubuntu's official pool.
+  verify_metadata && plan_archives &&
+    timeout --signal=TERM --kill-after=10s 5m uv run --no-project python \
+      scripts/release/fetch_linux_archives.py --plan "$work/archive-plan" \
+      --snapshot-uri "$archive_uri" --archives-dir "$state/archives" &&
+    verify_archives
+}
+
 fetch_with_retry() {
   local label=$1 budget=$2 attempt status
   shift 2
@@ -127,6 +141,9 @@ fetch_with_retry() {
       status=$?
     fi
     printf 'APT %s attempt %s failed with exit %s\n' "$label" "$attempt" "$status" >&2
+    if [[ "$label" == archives ]] && recover_snapshot_archives; then
+      return 0
+    fi
     if ((attempt < 4)); then sleep "$((attempt * 30))"; fi
   done
   return "$status"
