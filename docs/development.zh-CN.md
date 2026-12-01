@@ -16,16 +16,16 @@ Windows 使用 `.venv\Scripts\activate` 激活环境；macOS/Linux 使用 `sourc
 
 ## 源码运行与检查
 
-QA 和源码启动入口把生成数据放入明确归属的工程目录。维护者已有工作区直接复用；普通 clone 首次准备时，在仓库外初始化新目录：
+QA 和源码启动入口把生成数据放入明确归属的工程目录。维护者已有工作区直接复用；普通 clone 首次准备时，在仓库外初始化名为 `runtime` 的同级新目录：
 
 ```sh
-python tools/workspace_root.py --init ../docwen-workspace --repository .
-python tools/qa.py --workspace-root ../docwen-workspace
-python tools/run_source.py --workspace-root ../docwen-workspace gui
-python tools/run_source.py --workspace-root ../docwen-workspace cli -- --version
+python tools/workspace_root.py --init ../runtime --repository .
+python tools/qa.py --workspace-root ../runtime
+python tools/run_source.py --workspace-root ../runtime gui
+python tools/run_source.py --workspace-root ../runtime cli -- --version
 ```
 
-也可将 `DOCWEN_WORKSPACE_ROOT` 设为该目录的绝对路径。标准 `repos/docwen` 布局及关联 worktree 能发现已登记工作区。初始化仅创建明确选择的目录或向既有根登记仓库，不依赖维护者私有计划。
+也可将 `DOCWEN_WORKSPACE_ROOT` 设为该目录的绝对路径。标准 `repos/docwen` 布局及关联 worktree 能发现已登记工作区。新根只需初始化一次，已有登记根直接复用，无需重复初始化。根目录须名为 `runtime`，其父目录也须包含登记的源码检出；不依赖维护者私有计划。
 
 入口租用运行目录，通过 `DOCWEN_RUNTIME_ROOT` 传给产品。正常安装的程序使用应用缓存。CI 可显式指定 `--pytest-runtime-root`、`--own-pytest-runtime` 和报告目录。
 
