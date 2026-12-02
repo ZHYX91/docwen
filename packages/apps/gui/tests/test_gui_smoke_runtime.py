@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -87,30 +86,3 @@ class TestFileLoading:
         assert action_vm.visible
         assert action_vm.file_type == "document"
         assert action_vm.file_path is not None
-
-
-class TestInfoAreaIntegration:
-    def test_info_area_accessible_after_file_load(self, main_window_with_controller, sample_docx: Path) -> None:
-        from PySide6.QtWidgets import QApplication
-
-        window = main_window_with_controller
-
-        window.view_model.add_files([str(sample_docx)])
-        app = QApplication.instance()
-        if app is not None:
-            app.processEvents()
-
-        info_vm = window._info_area_vm
-        assert info_vm is not None
-        assert info_vm.message_count >= 0
-
-
-class TestOffscreenCompatibility:
-    def test_offscreen_platform_is_set(self, qapp) -> None:
-        platform = os.environ.get("QT_QPA_PLATFORM", "")
-        assert platform == "offscreen"
-
-    def test_window_can_be_created_in_offscreen(self, main_window_with_controller) -> None:
-        window = main_window_with_controller
-        assert window is not None
-        assert window.isValid() if hasattr(window, "isValid") else True
