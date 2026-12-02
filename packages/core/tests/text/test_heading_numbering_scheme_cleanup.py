@@ -114,13 +114,13 @@ def test_cross_level_scheme_matching_ignores_locale_and_excludes_disabled_scheme
                 "locales": ["zh_CN"],
                 "level_2": {"format": "（{2.chinese_lower}）"},
             },
-            "disabled": {"enabled": False, "level_1": {"format": "OFF: "}},
+            "disabled": {"enabled": False, "level_1": {"format": "OFF: {1.arabic_half} "}},
         },
         ["localized", "disabled"],
     )
 
     assert strip_heading_prefix("（一）Title", rules=rules) == ("（一）", "Title")
-    assert strip_heading_prefix("OFF: Title", rules=rules) == ("", "OFF: Title")
+    assert strip_heading_prefix("OFF: 3 Title", rules=rules) == ("", "OFF: 3 Title")
 
 
 def test_longest_overlapping_scheme_prefix_wins() -> None:

@@ -1,4 +1,4 @@
-"""Generated native source cannot lose unrepresented numeric header prefixes."""
+"""Generated native source keeps numeric header prefixes that also match a heading scheme."""
 
 from __future__ import annotations
 
