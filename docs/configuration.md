@@ -38,7 +38,7 @@ is not undone merely because journal cleanup fails; that condition succeeds with
 ## Rules / 规则
 
 1. Add new keys to the owning base TOML and typed model together.
-2. Preserve extension-owned unknown user keys verbatim; the loader never renames, migrates or backfills user keys.
+2. Preserve extension-owned unknown user keys verbatim; do not rename or backfill them. Explicit migrations of known shipped preferences are documented below and in the [heading numbering guide](guides/heading-numbering.md).
 3. Reset deletes or rewrites only registered user-owned values and retains protected files.
 4. Request-affecting values are frozen before external or concurrent work starts.
 5. Secrets and sensitive paths must not be echoed in diagnostics.

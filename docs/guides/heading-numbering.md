@@ -2,6 +2,23 @@
 
 ## Markdown to DOCX
 
+### Remove existing numbering
+
+The default cleanup rules recognize numeric labels such as `①`, `㊿`, `➓` and
+`㈩`. Ordinary kana, Bopomofo, enclosed letters and symbols are heading content:
+for example, `テストタイトル` keeps its initial `テ`. The same rules serve Markdown
+numbering operations and document export.
+
+An existing profile may contain the historical system `circled` rule whose
+Unicode range also included ordinary text. On configuration load, that exact
+unchanged system pattern is replaced by the corrected shipped pattern. Rule
+order, enabled state, levels and unrelated preferences remain intact. Edited
+patterns and explicitly custom rules are not changed. The validated migration
+is saved atomically and is idempotent; a failed write leaves the old file for
+retry. Fresh profiles use the corrected default without creating an override.
+
+### Add numbering
+
 The heading-numbering output mode is the single authority for newly generated
 numbers. **Text** inserts a literal label; **DOCX native** uses Word multilevel
 numbering. The mode description is available from the setting's information

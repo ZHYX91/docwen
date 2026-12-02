@@ -67,7 +67,7 @@ name_key = "circled_numbers"
 description_key = "circled_numbers_desc"
 enabled = true
 is_system = true
-pattern = "^[\\u2460-\\u32BF\\u2776-\\u277F\\u24EB-\\u24F4\\u24F5-\\u24FE\\u3220-\\u3229]"
+pattern = "^[\\u2460-\\u249B\\u24EA-\\u24FF\\u2776-\\u2793\\u3220-\\u3229\\u3251-\\u325F\\u3280-\\u3289\\u32B1-\\u32BF]"
 description = "匹配带圈数字，如 ① ❶"
 level = 5
 
