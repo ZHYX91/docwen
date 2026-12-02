@@ -24,7 +24,7 @@ class TestNumberingEditorsUserPath:
     ) -> None:
         from docwen_gui.models.settings_config import SettingsConfig
         from docwen_gui.view_models.settings_vm import SECTION_TEXT, SettingsViewModel
-        from docwen_gui.widgets.settings import numbering_add_editor, numbering_clean_editor
+        from docwen_gui.widgets.settings import numbering_add_editor
         from docwen_gui.widgets.settings.text_tab import TextTab
 
         vm = SettingsViewModel(config=SettingsConfig())
@@ -32,35 +32,25 @@ class TestNumberingEditorsUserPath:
         vm.set_field(SECTION_TEXT, "numbering_clean_rules", "invalid dynamic value")
         captured: dict[str, dict] = {}
 
-        class _EditorStub:
-            kind = ""
-
+        class _AddEditorStub:
             def __init__(self, _parent, *, config_data: dict, on_save) -> None:
-                captured[self.kind] = config_data
+                captured["add"] = config_data
 
             def exec(self) -> int:
                 return 0
 
-        class _AddEditorStub(_EditorStub):
-            kind = "add"
-
-        class _CleanEditorStub(_EditorStub):
-            kind = "clean"
-
         monkeypatch.setattr(numbering_add_editor, "NumberingAddDialog", _AddEditorStub)
-        monkeypatch.setattr(numbering_clean_editor, "NumberingCleanDialog", _CleanEditorStub)
-
         tab = TextTab(vm)
         tab._numbering_editors._open_numbering_scheme_editor()
-        tab._numbering_editors._open_numbering_clean_editor()
 
         assert captured["add"] == {
             "number_styles": {},
             "schemes": {},
             "settings": {"default_scheme": "hierarchical_standard", "order": []},
         }
-        assert captured["clean"] == {"settings": {"order": []}, "rules": []}
-
+        assert tab._include_handwritten_numbering.isChecked() is False
+        tab._include_handwritten_numbering.setChecked(True)
+        assert vm.config.text.numbering_clean_rules["settings"]["include_handwritten"] is True
         tab._on_scheme_changed(0)
         assert tab._scheme_combo.count() == 0
         assert vm.config.text.numbering_schemes == ["invalid dynamic value"]
@@ -402,59 +392,3 @@ class TestTextTabEditorSaveFailure:
         finally:
             QMessageBox.warning = original_warning  # type: ignore[method-assign]
 
-    def test_clean_rules_save_failure_does_not_update_memory(self, qapp: QApplication) -> None:
-        """Verify memory is NOT updated when persist_numbering_clean_rules_source fails."""
-        from docwen_gui.i18n import t
-        from docwen_gui.models.settings_config import SettingsConfig
-        from docwen_gui.view_models.settings_vm import SettingsViewModel
-        from docwen_gui.widgets.settings.text_tab import TextTab
-
-        vm = SettingsViewModel(config=SettingsConfig())
-        tab = TextTab(vm)
-
-        # Capture original state
-        original_rules = vm.config.text.numbering_clean_rules
-
-        rules_data = {
-            "settings": {"order": ["r1"]},
-            "rules": [{"id": "r1", "pattern": "^test", "enabled": True}],
-        }
-
-        persist_called_with: list[dict[str, object]] = []
-
-        def failing_persist(data: dict[str, object]) -> bool:
-            persist_called_with.append(data)
-            return False
-
-        vm.persist_numbering_clean_rules_source = failing_persist  # type: ignore[method-assign]
-
-        warning_shown = []
-
-        def fake_warning(parent, title, message):
-            warning_shown.append((title, message))
-
-        from PySide6.QtWidgets import QMessageBox
-
-        original_warning = QMessageBox.warning
-        QMessageBox.warning = fake_warning  # type: ignore[method-assign]
-
-        try:
-            tab._numbering_editors._on_numbering_clean_rules_saved(rules_data)
-
-            # Verify persist was called
-            assert len(persist_called_with) == 1
-
-            # Verify warning was shown
-            assert len(warning_shown) == 1
-            assert warning_shown[0] == (
-                t("common.save_failed", "Save Failed"),
-                t(
-                    "settings.text.save_numbering_clean_rules_failed",
-                    "Failed to save numbering clean rules to disk. Changes were not persisted.",
-                ),
-            )
-
-            # Verify memory was NOT updated
-            assert vm.config.text.numbering_clean_rules == original_rules
-        finally:
-            QMessageBox.warning = original_warning  # type: ignore[method-assign]
