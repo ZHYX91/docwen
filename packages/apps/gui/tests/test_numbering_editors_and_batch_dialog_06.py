@@ -20,7 +20,6 @@ class TestTextTabButtonLabels:
         self, qapp: QApplication, qtbot, locale: str, page_kind: str
     ) -> None:
         from PySide6.QtCore import Qt
-        from PySide6.QtGui import QFont
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QCheckBox, QStyle
 
@@ -39,9 +38,10 @@ class TestTextTabButtonLabels:
             )
             tab.resize(320, 600)
             checkbox = tab._numbering_editors.include_handwritten_checkbox
-            font = QFont(checkbox.font())
-            font.setPointSize(20)
-            checkbox.setFont(font)
+            # A prior composed-app test can leave its global font stylesheet
+            # active. Override only this stress-test font at the widget boundary
+            # so Qt polishing cannot silently reset 20 pt to the app default.
+            checkbox.setStyleSheet("font-size: 20pt;")
             tab.show()
             QTest.qWait(50)
             tab._scroll_area.ensureWidgetVisible(checkbox)
@@ -56,7 +56,12 @@ class TestTextTabButtonLabels:
 
             rendered = QCheckBox.text(checkbox)
             lines = rendered.splitlines()
-            assert len(lines) > 1, "a long translated label must wrap in the real layout"
+            assert checkbox.font().pointSizeF() == 20
+            assert len(lines) > 1, (
+                "a long translated label must wrap in the real layout; "
+                f"font={checkbox.font().toString()}, width={checkbox.width()}, "
+                f"text_width={checkbox.fontMetrics().horizontalAdvance(checkbox.text())}"
+            )
             assert "".join(rendered.split()) == "".join(checkbox.text().split())
             inset = checkbox.style().pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth, None, checkbox)
             inset += checkbox.style().pixelMetric(QStyle.PixelMetric.PM_CheckBoxLabelSpacing, None, checkbox)
