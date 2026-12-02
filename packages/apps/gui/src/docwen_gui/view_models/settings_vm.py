@@ -115,6 +115,7 @@ _RESET_GROUP_DRAFT_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("text", "add_numbering"),
         ("text", "default_scheme"),
         ("text", "numbering_schemes", "settings", "default_scheme"),
+        ("text", "numbering_clean_rules"),
         ("text", "heading_numbering_render_mode"),
         ("text", "gongwen_numbering_comments"),
         ("text", "gongwen_numbering_text"),

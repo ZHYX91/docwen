@@ -128,6 +128,7 @@ _GROUP_RESET_DOTTED_KEYS: dict[str, tuple[str, ...]] = {
         "text.heading_numbering_render_mode",
         "gui.template.md_default_template",
         "numbering.add.settings.default_scheme",
+        "numbering.cleanup.settings.include_handwritten",
     ),
     "proofread": (
         "proofread.engine.enable_symbol_pairing",
@@ -265,7 +266,6 @@ _GROUP_RESET_CONDITIONAL_DOTTED_KEYS: dict[str, tuple[tuple[str, str], ...]] = {
 # than the destructive scope of "restore this page".  User-authored editors
 # remain visible from their panel but are preserved by a current-page reset.
 _GROUP_RESET_PRESERVED_FILES: dict[str, frozenset[str]] = {
-    "text": frozenset({"numbering/cleanup.toml"}),
     "proofread": frozenset(
         {
             "proofread/pairs.toml",
