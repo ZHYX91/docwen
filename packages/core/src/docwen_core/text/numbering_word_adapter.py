@@ -17,8 +17,9 @@ utility so that GUI does not import plugin internals.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
+
+from docwen_core.text.heading_numbering import HEADING_NUMBER_PLACEHOLDER
 
 # ── Public data structures ──────────────────────────────────────────────────
 
@@ -83,10 +84,6 @@ STYLE_TO_NUMFMT: dict[str, str] = {
     "roman_lower": "lowerRoman",
 }
 
-# Regex for ``{level.style}`` placeholders
-_PLACEHOLDER_RE = re.compile(r"\{(\d+)\.(\w+)\}")
-
-
 # ── Intermediate representation ─────────────────────────────────────────────
 
 
@@ -121,7 +118,8 @@ def _parse_format_string(fmt: str) -> list[_Segment]:
     """
     segments: list[_Segment] = []
     pos = 0
-    for match in _PLACEHOLDER_RE.finditer(fmt):
+    fmt = fmt.replace("&nbsp;", "\u00a0")
+    for match in HEADING_NUMBER_PLACEHOLDER.finditer(fmt):
         start, end = match.span()
         # Text before this placeholder
         if start > pos:
@@ -153,7 +151,7 @@ def _determine_suff(lvl_text: str) -> tuple[str, str]:
     Returns ``(stripped_lvl_text, suff)``.
     """
     # Strip trailing whitespace (regular space or full-width space)
-    stripped = lvl_text.rstrip(" \u3000")
+    stripped = lvl_text.rstrip(" \u00a0\u3000")
     if len(stripped) < len(lvl_text):
         return stripped, "space"
 

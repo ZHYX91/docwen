@@ -12,6 +12,8 @@ from collections.abc import Mapping, MutableMapping
 from copy import deepcopy
 from typing import Any
 
+from docwen_core.text.heading_numbering import HEADING_NUMBER_PLACEHOLDER, HEADING_NUMBER_STYLES
+
 
 class ConfigSemanticError(ValueError):
     """Raised when a parsed configuration value violates its runtime contract."""
@@ -473,20 +475,10 @@ def _validate_numbering_add(data: dict[str, Any]) -> None:
             format_text = level_data["format"]
             if format_text.strip():
                 has_usable_level = True
-            for reference_level, style in re.findall(r"\{(\d+)\.(\w+)\}", format_text):
+            for reference_level, style in HEADING_NUMBER_PLACEHOLDER.findall(format_text):
                 if not 1 <= int(reference_level) <= 9:
                     raise ConfigSemanticError(f"{label}.{key} contains an out-of-range level reference")
-                if style not in {
-                    "arabic_circled",
-                    "arabic_full",
-                    "arabic_half",
-                    "chinese_lower",
-                    "chinese_upper",
-                    "letter_lower",
-                    "letter_upper",
-                    "roman_lower",
-                    "roman_upper",
-                }:
+                if style not in HEADING_NUMBER_STYLES:
                     raise ConfigSemanticError(f"{label}.{key} contains an unsupported numbering style")
         if record.get("enabled", True) is True and not has_usable_level:
             raise ConfigSemanticError(f"{label} must define at least one non-empty level format when enabled")

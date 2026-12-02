@@ -188,6 +188,10 @@ class DocxListNumbering:
         """Return the text column of this request's emitted native level."""
         return self._continuation_indents.get(num_id or "", {}).get(level, BASE_INDENT + INDENT_INCREMENT * level)
 
+    def owns_num_id(self, num_id: str | None) -> bool:
+        """Whether this renderer allocated an instance for a source list."""
+        return num_id is not None and num_id in self._continuation_indents
+
     @property
     def has_definitions(self) -> bool:
         """``True`` if at least one numbering definition was created."""
