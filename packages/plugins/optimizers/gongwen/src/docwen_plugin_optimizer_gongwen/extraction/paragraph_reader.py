@@ -323,8 +323,7 @@ def _detect_paragraph_structure(
         # A typed decimal marker on a prose sentence can be a decision list.
         # Keep the sentence intact unless Word marks the paragraph as a heading.
         if (
-            info.rule_id == "arabic_separator"
-            and re.fullmatch(r"[0-9]{1,9}\.", info.prefix)
+            re.fullmatch(r"[0-9０-９]{1,9}[.．]", info.prefix.strip()) is not None
             and content.endswith(("。", "；", "！", "？"))
             and not heading_level
             and (para is None or extract_outline_level(para) not in range(9))
