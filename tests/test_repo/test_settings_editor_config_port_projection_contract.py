@@ -31,7 +31,6 @@ def test_settings_editor_persistence_stays_on_the_injected_config_port() -> None
     numbering_editors = _read("packages/apps/gui/src/docwen_gui/widgets/settings/numbering_editors.py")
     proofread_tab = _read("packages/apps/gui/src/docwen_gui/widgets/settings/proofread_tab.py")
     add_editor = _read("packages/apps/gui/src/docwen_gui/widgets/settings/numbering_add_editor.py")
-    clean_editor = _read("packages/apps/gui/src/docwen_gui/widgets/settings/numbering_clean_editor.py")
 
     assert "def get_file_text(self, rel_path: str) -> str | None:" in port
     assert "def save_file_text(self, rel_path: str, content: str, *, expected_text: str | None = None) -> bool:" in port
@@ -72,10 +71,9 @@ def test_settings_editor_persistence_stays_on_the_injected_config_port() -> None
     assert "self._vm.read_config_file_text(config_name)" in open_editor
     assert "save_callback=self._vm.save_config_file_text" in open_editor
 
-    assert numbering_editors.count("config_data=") == 2
+    assert numbering_editors.count("config_data=") == 1
     assert "config_data=self._vm.config.text.numbering_schemes" in text_tab
     assert "if callable(self._on_save) and self._on_save(doc_data) is False:" in add_editor
-    assert "if callable(self._on_save) and self._on_save(doc_data) is False:" in clean_editor
 
 
 def test_editor_replacement_sections_have_one_marker_free_semantics() -> None:
