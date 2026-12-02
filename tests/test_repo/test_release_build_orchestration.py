@@ -227,7 +227,11 @@ def test_release_workflow_builds_each_supported_package_once_and_runs_packaged_g
     assert cache_restore["uses"].startswith("actions/cache/restore@")
     assert cache_save["uses"].startswith("actions/cache/save@")
     assert cache_restore["continue-on-error"] == cache_save["continue-on-error"] == "true"
+    cache_path = linux_dependency_step["env"]["DOCWEN_RELEASE_APT_CACHE_DIR"]
+    assert cache_path == "${{ runner.temp }}/docwen-release-apt"
+    assert cache_save["with"]["path"] == cache_restore["with"]["path"] == cache_path
     cache_key = cache_restore["with"]["key"]
+    assert cache_key.startswith("docwen-release-apt-v2-")
     assert image.rsplit(":", 1)[1] in cache_key
     assert "runner.arch" in cache_key
     assert (
@@ -235,8 +239,6 @@ def test_release_workflow_builds_each_supported_package_once_and_runs_packaged_g
         in cache_key
     )
     assert "github.sha" not in cache_key
-    assert linux_dependency_step["env"]["DOCWEN_RELEASE_APT_CACHE_DIR"] == "${{ runner.temp }}/docwen-release-apt"
-    assert cache_save["with"]["path"] == cache_restore["with"]["path"]
     assert cache_save["with"]["key"] == "${{ steps.apt-cache.outputs.cache-primary-key }}"
     assert "--windows-manifest builds/windows/windows-candidate.json" in _commands(jobs["verify-release"])
 
