@@ -32,6 +32,8 @@ NON_EN_UI_LOCALES = (
 # same in another language. Keeping the list explicit makes the guard stable
 # while still preventing a newly copied English block from passing unnoticed.
 LOCALIZED_PROSE_KEYS = (
+    "settings.text.include_handwritten_numbering",
+    "settings.text.include_handwritten_numbering_tooltip",
     "settings.text.add_numbering_tooltip",
     "settings.text.scheme_tooltip",
     "settings.text.render_mode_label",
@@ -251,31 +253,14 @@ def test_specialized_optimization_settings_are_localized() -> None:
             assert all(value != _get_nested_value(english, key) for key, value in zip(keys, values, strict=True))
 
 
-def test_numbering_cleanup_display_keys_resolve_in_every_locale() -> None:
-    """The shipped cleanup editor must not fall back to raw rule IDs or Chinese-only descriptions."""
+def test_numbering_cleanup_uses_scheme_source_and_handwritten_opt_in() -> None:
+    """Scheme templates are the cleanup source; handwritten cleanup is opt-in."""
     cleanup = _read_toml_file(PROJECT_ROOT / "configs" / "numbering" / "cleanup.toml")
-    rules = cleanup.get("rules", [])
-    assert isinstance(rules, list) and rules
+    add = _read_toml_file(PROJECT_ROOT / "configs" / "numbering" / "add.toml")
 
-    key_pairs: list[tuple[str, str]] = []
-    for rule in rules:
-        assert isinstance(rule, dict)
-        name_key = str(rule.get("name_key", ""))
-        description_key = str(rule.get("description_key", ""))
-        assert name_key, f"cleanup rule {rule.get('id')} has no localized name_key"
-        assert description_key, f"cleanup rule {rule.get('id')} has no localized description_key"
-        key_pairs.append((name_key, description_key))
-
-    for toml_path in sorted(LOCALES_DIR.glob("*.toml")):
-        data = _read_toml_file(toml_path)
-        numbering_clean = data["editors"]["numbering_clean"]
-        names = numbering_clean["names"]
-        descriptions = numbering_clean["descriptions"]
-        for name_key, description_key in key_pairs:
-            assert str(names.get(name_key, "")).strip(), f"{toml_path.name} lacks cleanup name {name_key}"
-            assert str(descriptions.get(description_key, "")).strip(), (
-                f"{toml_path.name} lacks cleanup description {description_key}"
-            )
+    assert cleanup["settings"]["include_handwritten"] is False
+    assert "rules" not in cleanup
+    assert add["schemes"]
 
 
 def test_about_subtitle_exists_in_all_locales() -> None:
