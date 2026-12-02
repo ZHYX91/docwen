@@ -66,7 +66,7 @@ def _schedule_test_conversion_report(app: QApplication, window: MainWindow) -> N
     screenshot_path = Path(screenshot_raw) if screenshot_raw else None
     warning_row_screenshot_path = (
         screenshot_path.with_name(f"{screenshot_path.stem}_warning_details{screenshot_path.suffix}")
-        if screenshot_path is not None
+        if screenshot_path is not None and expected_warning
         else None
     )
     try:

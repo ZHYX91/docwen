@@ -180,8 +180,8 @@ def test_conversion_release_hook_uses_requested_main_window_surface(
     }
 
 
-@pytest.mark.parametrize("warning_owner", ["current", "other", "missing"])
-def test_conversion_release_hook_captures_rendered_successful_warning(
+@pytest.mark.parametrize("warning_owner", ["current", "other", "missing", "none"])
+def test_conversion_release_hook_captures_rendered_success_with_optional_warning(
     qapp, qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warning_owner: str
 ) -> None:
     from PySide6.QtCore import QTimer
@@ -193,7 +193,7 @@ def test_conversion_release_hook_captures_rendered_successful_warning(
     from docwen_gui.view_models.task_history import TaskHistory
     from docwen_gui.widgets.info_area import InfoArea
 
-    warning = "缺少必需字段：成文日期、发文机关署名；识别提示：存在低置信度识别"
+    warning = "" if warning_owner == "none" else "缺少必需字段：成文日期、发文机关署名；识别提示：存在低置信度识别"
     source = tmp_path / "rules.docx"
     source.write_bytes(b"PK\x03\x04")
     output = tmp_path / "outputs" / "rules.md"
@@ -233,19 +233,19 @@ def test_conversion_release_hook_captures_rendered_successful_warning(
             warnings=(warning,) if warning_owner == operation else (),
             local_details=("Local extraction details",),
         )
-    if warning_owner != "missing":
+    if warning_owner not in {"missing", "none"}:
         info_vm.add_message(warning, "warning", file_path=str(output), operation_id=warning_owner)
     # The unrelated operation may have the same text; it must never satisfy
     # the current operation's smoke evidence or select its details row.
     info_vm.set_task_summary(
         operation_id="current",
         state="success",
-        tone="warning",
+        tone="success" if warning_owner == "none" else "warning",
         completed_count=1,
         total_count=1,
         output_path=str(output),
         navigate_file_path=str(output),
-        warning_count=1,
+        warning_count=0 if warning_owner == "none" else 1,
     )
     info_vm.clear_all_transients()
     model = ActivityRecordsModel(history, info_vm)
@@ -301,7 +301,14 @@ def test_conversion_release_hook_captures_rendered_successful_warning(
         _schedule_test_conversion_report(qapp, cast(Any, window))
         assert requests == ["md"]
         payload = json.loads(report.read_text(encoding="utf-8"))
-        assert payload["success"] is (warning_owner == "current")
+        assert payload["success"] is (warning_owner in {"current", "none"})
+        if warning_owner == "none":
+            assert payload["warningHistoryIndex"] == -1
+            assert payload["warningDetailsScreenshotPath"] is None
+            assert payload["warningDetailsVisible"] is False
+            assert payload["statusTone"] == "success"
+            assert screenshot.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+            return
         if warning_owner != "current":
             assert payload["error"] == "successful_warning_ui_mismatch"
             assert payload["warningHistoryIndex"] == -1
