@@ -65,7 +65,7 @@ Die verfügbaren Dateien unterscheiden sich je nach Version. Wählen Sie ein tat
 2.  **Drag & Drop Konvertierung**:
     - Starten Sie das Programm.
     - Ziehen Sie die `.md`-Datei in das Fenster.
-    - Wählen Sie eine Vorlage.
+    - Wählen Sie für dieses Beispiel **Deutsche Allgemeine Vorlage**. YAML-Feldnamen müssen genau mit den Platzhaltern der gewählten Vorlage übereinstimmen, einschließlich Groß- und Kleinschreibung.
     - Wählen Sie DOCX als Ausgabeformat und klicken Sie auf **Generieren**.
 
 3.  **Ergebnis erhalten**:
@@ -527,7 +527,7 @@ Verwalten Sie DOCX/XLSX-Vorlagen unter **Einstellungen → Vorlagen**: aktiviere
 
 | Priorität | Quelle | Beschreibung |
 | :--- | :--- | :--- |
-| 1 | YAML `Title` Feld | Höchste Priorität |
+| 1 | YAML `Titel` Feld | Höchste Priorität |
 | 2 | YAML `aliases` Feld | Nimmt das erste Element der Liste oder den Zeichenfolgenwert |
 | 3 | Dateiname | Dateiname ohne `.md` Erweiterung |
 

@@ -65,7 +65,7 @@ Os arquivos disponíveis variam conforme a versão. Escolha um arquivo realmente
 2.  **Conversão Arrastar e Soltar**:
     - Inicie o programa.
     - Arraste o arquivo `.md` para a janela.
-    - Selecione um modelo.
+    - Para este exemplo, selecione **Modelo Geral Português**. Os nomes dos campos YAML devem corresponder exatamente aos espaços reservados do modelo escolhido, incluindo maiúsculas e minúsculas.
     - Escolha DOCX como formato de saída e clique em **Gerar**.
 
 3.  **Obter Resultados**:
@@ -527,7 +527,7 @@ Gerencie modelos DOCX/XLSX em **Configurações → Modelos**: ativação, ordem
 
 | Prioridade | Fonte | Descrição |
 | :--- | :--- | :--- |
-| 1 | Campo YAML `Title` | Maior prioridade |
+| 1 | Campo YAML `Título` | Maior prioridade |
 | 2 | Campo YAML `aliases` | Pega o primeiro elemento da lista, ou valor da string |
 | 3 | Nome do arquivo | Nome do arquivo sem extensão `.md` |
 
