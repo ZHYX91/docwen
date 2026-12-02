@@ -11,7 +11,6 @@ template_name = "한국어 범용 템플릿"
 # 通用文本
 # =============================================================================
 [common]
-type_warning = "경고"
 action_file_count = "{action} (파일 {count}개)"
 app_name = "DocWen"
 default = "기본값"
@@ -1358,8 +1357,6 @@ copy = "복사"
 delete = "삭제"
 move_up = "위로 이동"
 move_down = "아래로 이동"
-save = "저장"
-cancel = "취소"
 prompt = "정보"
 select_item_first = "먼저 항목을 선택하세요"
 cannot_delete = "삭제할 수 없음"
@@ -1367,7 +1364,6 @@ system_item_hint = "시스템 항목은 삭제할 수 없고 비활성화만 가
 confirm_delete = "삭제 확인"
 confirm_delete_message = "'{name}'을(를) 삭제할까요?"
 confirm_close = "닫기 확인"
-unsaved_changes_hint = "저장되지 않은 변경 사항"
 unsaved_close_message = "저장되지 않은 변경 사항이 있습니다. 닫을까요?"
 
 # 映射编辑器

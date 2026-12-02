@@ -11,7 +11,6 @@ template_name = "Deutsche Allgemeine Vorlage"
 # 通用文本
 # =============================================================================
 [common]
-type_warning = "Warnung"
 action_file_count = "{action} ({count} Dateien)"
 app_name = "DocWen"
 default = "Standard"
@@ -1358,8 +1357,6 @@ copy = "Kopieren"
 delete = "Löschen"
 move_up = "Hoch"
 move_down = "Runter"
-save = "Speichern"
-cancel = "Abbrechen"
 prompt = "Hinweis"
 select_item_first = "Bitte Element wählen"
 cannot_delete = "Nicht löschbar"
@@ -1367,7 +1364,6 @@ system_item_hint = "Systemelement"
 confirm_delete = "Löschen bestätigen"
 confirm_delete_message = "Wirklich löschen: {name}?"
 confirm_close = "Schließen bestätigen"
-unsaved_changes_hint = "Ungespeicherte Änderungen"
 unsaved_close_message = "Wirklich schließen?"
 
 # 映射编辑器

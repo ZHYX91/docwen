@@ -11,7 +11,6 @@ template_name = "Русский Общий Шаблон"
 # 通用文本
 # =============================================================================
 [common]
-type_warning = "Предупреждение"
 action_file_count = "{action} (файлов: {count})"
 app_name = "DocWen"
 default = "По умолчанию"
@@ -1358,8 +1357,6 @@ copy = "Копировать"
 delete = "Удалить"
 move_up = "Вверх"
 move_down = "Вниз"
-save = "Сохранить"
-cancel = "Отмена"
 prompt = "Прим."
 select_item_first = "Пожалуйста, выберите элемент"
 cannot_delete = "Не удаляемый"
@@ -1367,7 +1364,6 @@ system_item_hint = "Системный элемент"
 confirm_delete = "Подтвердить удаление"
 confirm_delete_message = "Действительно удалить: {name}?"
 confirm_close = "Подтвердить закрытие"
-unsaved_changes_hint = "Несохраненные изменения"
 unsaved_close_message = "Действительно закрыть?"
 
 # 映射编辑器

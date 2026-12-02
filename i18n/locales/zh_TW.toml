@@ -11,7 +11,6 @@ template_name = "繁體中文通用模板"
 # 通用文本
 # =============================================================================
 [common]
-type_warning = "警告"
 action_file_count = "{action}（{count} 個檔案）"
 app_name = "DocWen"
 default = "默認"
@@ -1357,8 +1356,6 @@ copy = "複製"
 delete = "刪除"
 move_up = "上移"
 move_down = "下移"
-save = "保存"
-cancel = "取消"
 prompt = "提示"
 select_item_first = "請先選擇一個項目"
 cannot_delete = "無法刪除"
@@ -1366,7 +1363,6 @@ system_item_hint = "系統預設項目不能刪除，只能禁用"
 confirm_delete = "確認刪除"
 confirm_delete_message = "確定要刪除 '{name}' 嗎？"
 confirm_close = "確認關閉"
-unsaved_changes_hint = "有未保存的修改"
 unsaved_close_message = "有未保存的修改，確定要關閉嗎？"
 
 # 映射编辑器

@@ -11,7 +11,6 @@ template_name = "日本語汎用テンプレート"
 # 通用文本
 # =============================================================================
 [common]
-type_warning = "警告"
 action_file_count = "{action}（{count} ファイル）"
 app_name = "DocWen"
 default = "デフォルト"
@@ -1358,8 +1357,6 @@ copy = "コピー"
 delete = "削除"
 move_up = "上へ移動"
 move_down = "下へ移動"
-save = "保存"
-cancel = "キャンセル"
 prompt = "情報"
 select_item_first = "最初に項目を選択してください"
 cannot_delete = "削除できません"
@@ -1367,7 +1364,6 @@ system_item_hint = "システム項目は削除できません。無効にする
 confirm_delete = "削除確認"
 confirm_delete_message = "'{name}' を削除してもよろしいですか？"
 confirm_close = "閉じる確認"
-unsaved_changes_hint = "保存されていない変更"
 unsaved_close_message = "保存されていない変更があります。閉じてもよろしいですか？"
 
 # 映射编辑器
