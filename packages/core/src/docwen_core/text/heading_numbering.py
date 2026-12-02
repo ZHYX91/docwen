@@ -192,17 +192,17 @@ def compile_scheme_cleanup_rules(
 
 
 DEFAULT_HANDWRITTEN_NUMBER_RULES: tuple[dict[str, Any], ...] = (
-    {"id": "handwritten_legal_unit", "enabled": True, "pattern": r"^[\\s ]*第[\\s ]*[一二三四五六七八九十百千万\\d]+[\\s ]*[编章节条回][\\s ]+", "level": 1},
+    {"id": "handwritten_legal_unit", "enabled": True, "pattern": r"^[\s ]*第[\s ]*[一二三四五六七八九十百千万\d]+[\s ]*[编章节条回][\s ]+", "level": 1},
     {"id": "handwritten_chinese_separator", "enabled": True, "pattern": r"^[一二三四五六七八九十百千万]+、", "level": 1},
     {"id": "handwritten_chinese_bracket", "enabled": True, "pattern": r"^[（(][一二三四五六七八九十百千万]+[)）]", "level": 2},
     {"id": "handwritten_arabic_separator", "enabled": True, "pattern": r"^[0-9０-９]+[.．、，,。](?![0-9０-９])", "level": 3},
-    {"id": "handwritten_arabic_space", "enabled": True, "pattern": r"^[0-9０-９]+[\\s\\u3000]+", "level": 3},
+    {"id": "handwritten_arabic_space", "enabled": True, "pattern": r"^[0-9０-９]+[\s\u3000]+", "level": 3},
     {"id": "handwritten_arabic_bracket", "enabled": True, "pattern": r"^[（(][0-9０-９]+[)）]", "level": 4},
-    {"id": "handwritten_circled", "enabled": True, "pattern": r"^[\\u2460-\\u249B\\u24EA-\\u24FF\\u2776-\\u2793\\u3220-\\u3229\\u3251-\\u325F\\u3280-\\u3289\\u32B1-\\u32BF]", "level": 5},
-    {"id": "handwritten_hierarchical", "enabled": True, "pattern": r"^[0-9０-９]+(?:[.．][0-9０-９]+)+[.．\\s ]*", "level": 3},
-    {"id": "handwritten_chinese_unit", "enabled": True, "pattern": r"^[\\s\\u3000]*[卷篇册部集期编章节回][\\s]*[一二三四五六七八九十百千万\\d]+[\\s]+", "level": 1},
-    {"id": "handwritten_legal_english", "enabled": True, "pattern": r"^[\\s]*(?:Chapter|Part|Volume|Book|Section)\\s+[0-9IVXLCDMivxlcdm]+[\\s.:-]+", "level": 1},
-    {"id": "handwritten_letter", "enabled": True, "pattern": r"^[A-Z]+[.)]\\s*", "level": 3},
+    {"id": "handwritten_circled", "enabled": True, "pattern": r"^[\u2460-\u249B\u24EA-\u24FF\u2776-\u2793\u3220-\u3229\u3251-\u325F\u3280-\u3289\u32B1-\u32BF]", "level": 5},
+    {"id": "handwritten_hierarchical", "enabled": True, "pattern": r"^[0-9０-９]+(?:[.．][0-9０-９]+)+[.．\s ]*", "level": 3},
+    {"id": "handwritten_chinese_unit", "enabled": True, "pattern": r"^[\s\u3000]*[卷篇册部集期编章节回][\s]*[一二三四五六七八九十百千万\d]+[\s]+", "level": 1},
+    {"id": "handwritten_legal_english", "enabled": True, "pattern": r"^[\s]*(?:Chapter|Part|Volume|Book|Section)\s+[0-9IVXLCDMivxlcdm]+[\s.:-]+", "level": 1},
+    {"id": "handwritten_letter", "enabled": True, "pattern": r"^[A-Z]+[.)]\s*", "level": 3},
 )
 
 
