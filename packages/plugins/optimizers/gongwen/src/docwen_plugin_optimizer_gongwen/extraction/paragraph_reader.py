@@ -20,7 +20,7 @@ from docwen_core.docx_parsing.textbox_extraction import (
     ExtractedParagraph,
     extract_textbox_paragraphs,
 )
-from docwen_core.text.heading_numbering import detect_heading_prefix
+from docwen_core.text.heading_numbering import WORD_JOINER, detect_heading_prefix
 from docwen_plugin_optimizer_gongwen.constants import RE_MEETING_NUMBER
 from docwen_plugin_optimizer_gongwen.extraction.format_features import (
     extract_alignment,
@@ -316,20 +316,35 @@ def _detect_paragraph_structure(
     heading_level = style_map.get(style_name, 0)
 
     # Pass 1: Shared heading numbering detection
-    info = detect_heading_prefix(text, rules=cleanup_rules)
+    info = detect_heading_prefix(text, rules=cleanup_rules, preferred_scheme="gongwen_standard")
     # A prefix that consumes the whole paragraph (for example a pure numeric
     # 份号 such as ``001``) is metadata, not an empty heading.
     if info is not None and (content := info.clean_text.strip()):
+        if info.rule_id == "plugin-marker":
+            label = info.prefix.removeprefix(WORD_JOINER).replace(WORD_JOINER, "", 1)
+            visible = detect_heading_prefix(
+                label + info.clean_text, rules=cleanup_rules, preferred_scheme="gongwen_standard"
+            )
+            if visible is not None and visible.prefix.rstrip() == label.rstrip():
+                return content, visible.numbering_level, info.prefix, "", 0
+            outline = extract_outline_level(para) if para is not None else None
+            marker_level = heading_level or (outline + 1 if outline is not None and 0 <= outline < 9 else 0)
+            if marker_level:
+                return content, marker_level, info.prefix, "", 0
+            # Provenance proves where the title begins, even when it does not
+            # describe a level. Native Word numbering can still provide one.
+            text = content
         # A typed decimal marker on a prose sentence can be a decision list.
         # Keep the sentence intact unless Word marks the paragraph as a heading.
-        if (
+        elif (
             re.fullmatch(r"[0-9０-９]{1,9}[.．]", info.prefix.strip()) is not None
             and content.endswith(("。", "；", "！", "？"))
             and not heading_level
             and (para is None or extract_outline_level(para) not in range(9))
         ):
             return content, 0, "", info.prefix, 0
-        return content, info.numbering_level, info.prefix, "", 0
+        else:
+            return content, info.numbering_level, info.prefix, "", 0
 
     heading_num = ""
     list_marker = ""

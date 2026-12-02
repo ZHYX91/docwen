@@ -647,7 +647,9 @@ def _save_rendered_document(
         if native_headings:
             from docwen_plugin_markdown.to_docx.heading_numbering import capture_heading_numbering_targets
 
-            targets = capture_heading_numbering_targets(doc, renderer.generated_headings)
+            targets = capture_heading_numbering_targets(
+                doc, renderer.generated_headings, list_numbering=renderer.list_numbering
+            )
     doc.save(output_path)
     return targets
 

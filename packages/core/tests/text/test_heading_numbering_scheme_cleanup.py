@@ -11,6 +11,7 @@ from docwen_core.text.heading_numbering import (
     HeadingFormatter,
     compile_clean_rules_from_data,
     compile_scheme_cleanup_rules,
+    heading_template_has_cleanup_boundary,
     strip_heading_prefix,
 )
 
@@ -159,3 +160,51 @@ def test_handwritten_circled_rule_does_not_match_kana() -> None:
 
     assert strip_heading_prefix("❶ Manual title", rules=rules) == ("❶", " Manual title")
     assert strip_heading_prefix("テストタイトル", rules=rules) == ("", "テストタイトル")
+
+
+@pytest.mark.parametrize(
+    ("template", "unmarked_prefix"),
+    [
+        ("Notice: ", None),
+        ("{1.letter_upper}", None),
+        ("{1.letter_upper} ", None),
+        ("{1.arabic_half}{2.arabic_half} ", None),
+        ("条款{{1.arabic_half}} ", "条款{1} "),
+        ("Q{1.arabic_half}) ", "Q1) "),
+        ("{1.arabic_half}.{2.arabic_half}. ", "1.1. "),
+        ("{1.letter_upper}.&nbsp;", "A.\u00a0"),
+        ("第{1.chinese_lower}章　", "第一章　"),
+    ],
+)
+def test_custom_formats_only_remove_unmarked_labels_with_a_clear_boundary(template, unmarked_prefix) -> None:
+    scheme = {"enabled": True, "level_1": {"format": template}}
+    rules = compile_scheme_cleanup_rules({"custom": scheme})
+    title = "API 设计"
+    rendered = HeadingFormatter(scheme).format_heading(title, 1)
+
+    assert heading_template_has_cleanup_boundary(template) is (unmarked_prefix is not None)
+    if unmarked_prefix is None:
+        assert strip_heading_prefix(rendered, rules=rules) == ("", rendered)
+    else:
+        assert rendered == unmarked_prefix + title
+        assert strip_heading_prefix(rendered, rules=rules) == (unmarked_prefix, title)
+
+    marked = HeadingFormatter(scheme, mark_generated_numbers=True).format_heading(title, 1)
+    assert strip_heading_prefix(marked, rules=rules)[1] == title
+
+
+def test_fixed_text_is_excluded_without_disabling_the_rest_of_the_scheme() -> None:
+    scheme = {"enabled": True, "level_1": {"format": "注意："}, "level_2": {"format": "（{2.arabic_half}）"}}
+    rules = compile_scheme_cleanup_rules({"custom": scheme})
+
+    assert strip_heading_prefix("注意：保留原文", rules=rules) == ("", "注意：保留原文")
+    assert strip_heading_prefix("（2）保留原文", rules=rules) == ("（2）", "保留原文")
+
+
+def test_a_short_pattern_cannot_eat_the_start_of_a_decimal_or_initialism() -> None:
+    scheme = {"level_1": {"format": "{1.arabic_half}."}, "level_2": {"format": "{2.letter_upper}."}}
+    rules = compile_scheme_cleanup_rules({"custom": scheme})
+
+    for heading in ("1.2 Release Notes", "U.S. Policy", "1.", "U. "):
+        assert strip_heading_prefix(heading, rules=rules) == ("", heading)
+    assert strip_heading_prefix("U. Ordinary title", rules=rules) == ("U.", " Ordinary title")
