@@ -22,6 +22,7 @@ from docwen_bundle.config_port import ConfigPortAdapter
 from docwen_bundle.runtime_factory import create_runtime_port
 from docwen_runtime.config import ConfigLoader
 from docwen_runtime.output.artifact_bundle import ArtifactBundleCommitter
+from tests.support.docx_tables import add_tall_vertical_merge
 
 pytestmark = [pytest.mark.integration, pytest.mark.pr_gate]
 RULES = ("enable_symbol_pairing", "enable_symbol_correction", "enable_typos_rule", "enable_sensitive_word")
@@ -160,3 +161,45 @@ def test_failed_docx_save_keeps_private_workspace_out_of_machine_result(machine,
     assert "private workspace" not in outcome.error.message
     assert all("private workspace" not in item.message for item in outcome.diagnostics)
     assert not list(Path(request_docx.output.staging_root).iterdir())
+
+
+def test_tall_merged_docx_produces_one_exact_comment_without_changing_source(machine, tmp_path):
+    from docx.oxml.ns import qn
+
+    source = tmp_path / "tall-merge.docx"
+    document = Document()
+    add_tall_vertical_merge(document)
+    document.save(source)
+    original = source.read_bytes()
+    staging = tmp_path / "checked"
+    staging.mkdir()
+    request = ConversionPlanRequest(
+        "validate.docx",
+        (
+            LocalInputHandle(
+                "source",
+                str(source),
+                DOCX_MEDIA_TYPE,
+                len(original),
+                hashlib.sha256(original).hexdigest(),
+                "document",
+                "source",
+                source.name,
+            ),
+        ),
+        StagingOutputTarget(str(staging)),
+        {key: key == "enable_symbol_correction" for key in RULES},
+    )
+    service, _config = machine
+    outcome = service.execute_accepted(service.accept(service.plan(request).plan_id))
+    assert outcome.state == "completed", outcome.error
+    assert outcome.bundle is not None
+    [artifact] = outcome.bundle.artifacts
+    reopened = Document(staging / artifact.locator)
+    assert len(reopened.tables[0].rows) == 1024
+    assert "".join(node.text or "" for node in reopened.element.body.iter(qn("w:t"))) == "Merged １"
+    assert len(reopened.comments) == 1
+    starts = list(reopened.element.body.iter(qn("w:commentRangeStart")))
+    assert len(starts) == 1
+    assert starts[0].getnext().text == "１"
+    assert source.read_bytes() == original

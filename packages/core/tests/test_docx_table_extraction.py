@@ -11,11 +11,60 @@ from docx.oxml.ns import qn
 from docwen_core.docx_parsing.table_extraction import (
     DocxTableGeometryError,
     build_docx_table_semantic_grid,
+    iter_docx_table_origin_cells,
     markdown_table_lines,
     render_docx_table_rows,
 )
 
 pytestmark = pytest.mark.contract
+
+
+def test_origin_cell_walk_preserves_omitted_columns_and_horizontal_spans():
+    document = Document()
+    table = document.add_table(rows=2, cols=3)
+    table.cell(0, 0).merge(table.cell(0, 1)).text = "wide"
+    table.cell(0, 2).text = "right"
+    table.cell(1, 1).text = "middle"
+    table.cell(1, 2).text = "last"
+    row = table.rows[1]._tr
+    row.remove(row.tc_lst[0])
+    before = OxmlElement("w:gridBefore")
+    before.set(qn("w:val"), "1")
+    row.get_or_add_trPr().append(before)
+
+    assert [(r, c, _plain_text(cell, r, c)) for r, c, cell in iter_docx_table_origin_cells(table._tbl)] == [
+        (0, 0, "wide"),
+        (0, 2, "right"),
+        (1, 1, "middle"),
+        (1, 2, "last"),
+    ]
+
+
+def test_origin_cell_walk_checks_cancellation_during_covered_rows():
+    from tests.support.docx_tables import add_tall_vertical_merge
+
+    table = add_tall_vertical_merge(Document(), rows=8)
+    visited = 0
+
+    def check():
+        nonlocal visited
+        visited += 1
+        if visited == 3:
+            raise RuntimeError("cancelled while crossing covered cells")
+
+    cells = iter_docx_table_origin_cells(table._tbl, check_cancelled=check)
+    assert next(cells)[:2] == (0, 0)
+    with pytest.raises(RuntimeError, match="cancelled while crossing covered cells"):
+        next(cells)
+    assert visited == 3
+
+
+def test_origin_cell_walk_rejects_orphan_vertical_continuation():
+    document = Document()
+    table = document.add_table(rows=1, cols=1)
+    table.cell(0, 0)._tc.get_or_add_tcPr().append(OxmlElement("w:vMerge"))
+    with pytest.raises(DocxTableGeometryError, match="orphan or mismatched"):
+        list(iter_docx_table_origin_cells(table._tbl))
 
 
 def _plain_text(cell, _row: int, _column: int) -> str:

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from docwen_core.docx_parsing.table_extraction import (
+    iter_docx_table_origin_cells,
     markdown_table_lines,
     render_docx_table_rows,
 )
@@ -32,6 +33,8 @@ def extract_table_paragraphs(
 ) -> list[ExtractedTableParagraph]:
     """Expose non-empty table cells to Gongwen recognition in source order."""
 
+    from docx.table import _Cell
+
     items: list[ExtractedTableParagraph] = []
     for table_index, table in enumerate(doc.tables):
         anchor_index = _table_body_index(table, doc)
@@ -43,36 +46,30 @@ def extract_table_paragraphs(
         table_markdown = "\n".join(markdown_table_lines(rendered))
         fidelity_risks = _plain_table_fidelity_risks(table._tbl)
         emitted_anchor = False
-        seen_cell_elements: set[object] = set()
-
-        for row_index, row in enumerate(table.rows):
+        for row_index, cell_index, cell_element in iter_docx_table_origin_cells(table._tbl):
             context = "header" if row_index == 0 else "body"
-            for cell_index, cell in enumerate(row.cells):
-                cell_element = cell._tc
-                if cell_element in seen_cell_elements:
-                    continue
-                seen_cell_elements.add(cell_element)
-                text = "<br>".join(
-                    paragraph.text.strip() for paragraph in cell.paragraphs if paragraph.text.strip()
-                ).replace("|", "\\|")
-                if not text:
-                    continue
+            cell = _Cell(cell_element, table)
+            text = "<br>".join(
+                paragraph.text.strip() for paragraph in cell.paragraphs if paragraph.text.strip()
+            ).replace("|", "\\|")
+            if not text:
+                continue
 
-                items.append(
-                    ExtractedTableParagraph(
-                        text=text,
-                        anchor_index=anchor_index,
-                        source="table",
-                        table_index=table_index,
-                        row_index=row_index,
-                        cell_index=cell_index,
-                        table_cell_context=context,
-                        table_markdown=table_markdown if not emitted_anchor else "",
-                        is_table_anchor=not emitted_anchor,
-                        table_fidelity_risks=fidelity_risks,
-                    )
+            items.append(
+                ExtractedTableParagraph(
+                    text=text,
+                    anchor_index=anchor_index,
+                    source="table",
+                    table_index=table_index,
+                    row_index=row_index,
+                    cell_index=cell_index,
+                    table_cell_context=context,
+                    table_markdown=table_markdown if not emitted_anchor else "",
+                    is_table_anchor=not emitted_anchor,
+                    table_fidelity_risks=fidelity_risks,
                 )
-                emitted_anchor = True
+            )
+            emitted_anchor = True
         if not emitted_anchor and fidelity_risks:
             # Preserve an evidence anchor even when the plain resolver cannot
             # produce text (for example an image-only or nested-only table).

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -18,6 +18,46 @@ class DocxTableGeometryError(ValueError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+def iter_docx_table_origin_cells(
+    tbl_element: Any,
+    *,
+    check_cancelled: Callable[[], None] | None = None,
+) -> Iterator[tuple[int, int, Any]]:
+    """Visit each authored cell once, without resolving covered grid positions.
+
+    python-docx's ``row.cells`` recursively follows every vertical continuation
+    back to its origin. Repeating that lookup for every row is unnecessary for
+    content/role visitors and exceeds the Python stack for a tall merged cell.
+    Keep only the preceding row's active spans while walking physical cells in
+    document order. Coordinates include omitted leading grid columns.
+    """
+    from docx.oxml.ns import qn
+
+    active_spans: dict[int, int] = {}
+    for row_index, row in enumerate(_logical_children(tbl_element, target_tag=qn("w:tr"))):
+        column, _after = _row_grid_offsets(row)
+        next_spans: dict[int, int] = {}
+        for cell in _logical_children(row, target_tag=qn("w:tc")):
+            if check_cancelled is not None:
+                check_cancelled()
+            properties = cell.find(qn("w:tcPr"))
+            span = _grid_span(properties)
+            merge = _vertical_merge_state(properties)
+            if merge == "continue":
+                if active_spans.get(column) != span:
+                    raise DocxTableGeometryError(
+                        "vmerge_invalid",
+                        f"DOCX table row {row_index} has an orphan or mismatched vertical merge continuation.",
+                    )
+                next_spans[column] = span
+            else:
+                if merge == "restart":
+                    next_spans[column] = span
+                yield row_index, column, cell
+            column += span
+        active_spans = next_spans
 
 
 def build_docx_table_semantic_grid(
