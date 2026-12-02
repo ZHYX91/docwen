@@ -23,9 +23,12 @@ _MD_NUMBERING_OLD_SYSTEM_FIXTURE = (
 _DEFAULT_CLEANUP_RULES = build_heading_cleanup_rules(
     {
         "numbering": {
+            "add": tomllib.loads(
+                (_PROJECT_ROOT / "configs" / "numbering" / "add.toml").read_text(encoding="utf-8")
+            ),
             "cleanup": tomllib.loads(
                 (_PROJECT_ROOT / "configs" / "numbering" / "cleanup.toml").read_text(encoding="utf-8")
-            )
+            ),
         }
     }
 )

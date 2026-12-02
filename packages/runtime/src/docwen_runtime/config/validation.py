@@ -493,14 +493,13 @@ def _validate_numbering_add(data: dict[str, Any]) -> None:
 
 
 def _validate_numbering_cleanup(data: dict[str, Any]) -> None:
-    settings = _mapping_at(data, "settings", label="numbering.cleanup.settings")
-    if settings is None:
-        return
-    _validate_optional_bool(settings, "include_handwritten", label="numbering.cleanup.settings")
     if "rules" in data:
         raise ConfigSemanticError(
             "numbering.cleanup.rules has been retired; recognition is derived from enabled schemes"
         )
+    settings = _mapping_at(data, "settings", label="numbering.cleanup.settings")
+    if settings is not None:
+        _validate_optional_bool(settings, "include_handwritten", label="numbering.cleanup.settings")
 
 
 def _validate_proofread_pairs(data: dict[str, Any]) -> None:

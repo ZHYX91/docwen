@@ -188,7 +188,7 @@ def test_task_manager_rebuilds_numbering_and_cleanup_from_each_request_snapshot(
         ),
         "request-2-A": (
             "A",
-            "A-{1.arabic_half} ",
+            "A: ",
             ("A: ", "Title"),
             ("", "UNMATCHED: Title"),
             True,
@@ -263,14 +263,14 @@ def test_concurrent_requests_keep_numbering_and_cleanup_snapshots_isolated(tmp_p
     assert plugin.seen == {
         "concurrent-A": (
             "shared",
-            "A-{1.arabic_half} ",
+            "A: ",
             ("A: ", "Title"),
             ("", "B: Title"),
             True,
         ),
         "concurrent-B": (
             "shared",
-            "B-{1.arabic_half} ",
+            "B: ",
             ("B: ", "Title"),
             ("", "A: Title"),
             True,
@@ -312,14 +312,14 @@ def test_two_config_loaders_cannot_rebind_a_frozen_request_snapshot(tmp_path) ->
     assert plugin.seen == {
         "loader-A": (
             "shared",
-            "A-{1.arabic_half} ",
+            "A: ",
             ("A: ", "Title"),
             ("", "B: Title"),
             True,
         ),
         "loader-B": (
             "shared",
-            "B-{1.arabic_half} ",
+            "B: ",
             ("B: ", "Title"),
             ("", "A: Title"),
             True,
@@ -346,7 +346,7 @@ def test_config_loader_reload_does_not_publish_process_global_cleanup_rules(tmp_
         assert not hasattr(heading_numbering, stale_api)
 
 
-def test_task_manager_passes_explicit_empty_cleanup_without_fallback(tmp_path) -> None:
+def test_task_manager_keeps_enabled_scheme_cleanup_without_handwritten_settings(tmp_path) -> None:
     from docwen_core.models.file_ref import FileRef
     from docwen_core.models.request import ConversionRequest
 
@@ -374,9 +374,9 @@ def test_task_manager_passes_explicit_empty_cleanup_without_fallback(tmp_path) -
     assert plugin.seen == {
         "explicit-empty": (
             "empty",
-            "EMPTY-{1.arabic_half} ",
+            "EMPTY: ",
             ("", "STALE: Title"),
-            ("", "EMPTY: Title"),
+            ("EMPTY: ", "Title"),
             True,
         )
     }

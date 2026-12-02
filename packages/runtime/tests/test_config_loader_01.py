@@ -59,12 +59,22 @@ class TestConfigLoadFromRealDirectory:
         from docwen_runtime.config.loader import ConfigLoader
 
         loader = ConfigLoader(base_dir=PROJECT_CONFIGS)
-        rules = build_heading_cleanup_rules(loader.config.as_dict())
-        assert len(rules) == 8, f"Expected 8 request rules, got {len(rules)}"
-        assert rules[0][0] == "legal_unit"
+        snapshot = loader.config.as_dict()
+        rules = build_heading_cleanup_rules(snapshot)
+        schemes = snapshot["numbering"]["add"]["schemes"]
+        expected = {
+            f"scheme:{scheme_id}:level_{level}"
+            for scheme_id, scheme in schemes.items()
+            if scheme.get("enabled", True) is True
+            for level in range(1, 10)
+            if isinstance(scheme.get(f"level_{level}"), dict)
+            and scheme[f"level_{level}"].get("format")
+        }
+        assert {rule[0] for rule in rules} == expected
+        assert isinstance(rules, tuple)
         assert not hasattr(heading_numbering, "_INJECTED_RULES")
 
-    def test_legacy_cleanup_override_retains_new_shipped_rule(self, tmp_path) -> None:
+    def test_retired_cleanup_rule_override_is_quarantined(self, tmp_path) -> None:
         from docwen_runtime.config.loader import ConfigLoader
 
         user_dir = tmp_path / "user"
@@ -87,14 +97,22 @@ level = 3
 
         loader = ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=user_dir)
         cleanup = loader.config.as_dict()["numbering"]["cleanup"]
-        rules_by_id = {rule["id"]: rule for rule in cleanup["rules"]}
 
-        assert rules_by_id["arabic_separator"]["enabled"] is False
-        assert rules_by_id["arabic_separator"]["pattern"] == "^USER$"
-        assert rules_by_id["arabic_space"]["enabled"] is True
-        editable_text = loader.get_file_text("numbering/cleanup.toml")
-        assert editable_text is not None
-        assert "arabic_space" in editable_text
+        assert cleanup["settings"]["include_handwritten"] is False
+        assert "rules" not in cleanup
+        assert not user_cleanup.exists()
+
+    def test_handwritten_cleanup_setting_can_be_overridden(self, tmp_path) -> None:
+        from docwen_runtime.config.loader import ConfigLoader
+
+        user_dir = tmp_path / "user"
+        user_cleanup = user_dir / "numbering" / "cleanup.toml"
+        user_cleanup.parent.mkdir(parents=True)
+        user_cleanup.write_text("[settings]\\ninclude_handwritten = true\\n", encoding="utf-8")
+
+        loader = ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=user_dir)
+
+        assert loader.config.as_dict()["numbering"]["cleanup"]["settings"]["include_handwritten"] is True
 
     def test_config_tree_attribute_access(self) -> None:
         from docwen_runtime.config.loader import DocWenConfig
