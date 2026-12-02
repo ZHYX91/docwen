@@ -47,10 +47,10 @@ class NumberingEditors:
         self.include_handwritten_checkbox.setToolTip(
             t(
                 "settings.text.include_handwritten_numbering_tooltip",
-                "Also remove common manually typed numbering that does not match an enabled scheme.",
+                "Also remove common manually typed prefixes such as 1) and 一).",
             )
         )
-        self.include_handwritten_checkbox.setChecked(self._include_handwritten_enabled())
+        self._reload_handwritten_checkbox()
         self.include_handwritten_checkbox.toggled.connect(self._on_include_handwritten_toggled)
         form.addRow(self.include_handwritten_checkbox)
 
@@ -58,25 +58,16 @@ class NumberingEditors:
         self.add_button.clicked.connect(self._open_numbering_scheme_editor)
         form.addRow(self.add_button)
 
-    def _include_handwritten_enabled(self) -> bool:
-        cleanup = _draft_mapping(self._vm.config.text.numbering_clean_rules)
-        settings = _draft_mapping(cleanup.get("settings"))
-        return settings.get("include_handwritten") is True
-
     def _reload_handwritten_checkbox(self) -> None:
         with QSignalBlocker(self.include_handwritten_checkbox):
-            self.include_handwritten_checkbox.setChecked(self._include_handwritten_enabled())
+            self.include_handwritten_checkbox.setChecked(self._vm.config.text.include_handwritten_numbering)
 
     def _on_config_changed(self, section: str, key: str, _value: object) -> None:
-        if section == SECTION_TEXT and key == "numbering_clean_rules":
+        if section == SECTION_TEXT and key == "include_handwritten_numbering":
             self._reload_handwritten_checkbox()
 
     def _on_include_handwritten_toggled(self, enabled: bool) -> None:
-        cleanup = _draft_mapping(self._vm.config.text.numbering_clean_rules)
-        settings = _draft_mapping(cleanup.get("settings"))
-        settings["include_handwritten"] = bool(enabled)
-        cleanup["settings"] = settings
-        self._vm.set_field(SECTION_TEXT, "numbering_clean_rules", cleanup)
+        self._vm.set_field(SECTION_TEXT, "include_handwritten_numbering", enabled)
 
     # ── Editor dialogs ──────────────────────────────────────────────────────
 

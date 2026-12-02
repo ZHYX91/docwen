@@ -70,12 +70,7 @@ class TextConfig:
             "schemes": {},
         }
     )
-    numbering_clean_rules: dict = field(
-        default_factory=lambda: {
-            "settings": {"include_handwritten": False},
-            "rules": [],
-        }
-    )
+    include_handwritten_numbering: bool = False
     heading_numbering_render_mode: str = "text"
 
 

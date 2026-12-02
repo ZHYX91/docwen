@@ -24,7 +24,6 @@ class TestNumberingEditorsUserPath:
 
         vm = SettingsViewModel(config=SettingsConfig())
         vm.set_field(SECTION_TEXT, "numbering_schemes", ["invalid dynamic value"])
-        vm.set_field(SECTION_TEXT, "numbering_clean_rules", "invalid dynamic value")
         captured: dict[str, dict] = {}
 
         class _AddEditorStub:
@@ -45,7 +44,7 @@ class TestNumberingEditorsUserPath:
         }
         assert tab._numbering_editors.include_handwritten_checkbox.isChecked() is False
         tab._numbering_editors.include_handwritten_checkbox.setChecked(True)
-        assert vm.config.text.numbering_clean_rules["settings"]["include_handwritten"] is True
+        assert vm.config.text.include_handwritten_numbering is True
         tab._on_scheme_changed(0)
         assert tab._scheme_combo.count() == 0
         assert vm.config.text.numbering_schemes == ["invalid dynamic value"]

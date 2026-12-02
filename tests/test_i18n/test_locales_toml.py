@@ -95,6 +95,8 @@ LOCALIZED_PROSE_KEYS = (
     "editors.numbering_add.word_native_full",
     "editors.numbering_add.word_native_approximate",
     "editors.numbering_add.word_native_incompatible",
+    "editors.numbering_add.validation_fixed_text",
+    "editors.numbering_add.validation_cleanup_boundary",
     "editors.mapping.opening_symbol",
     "editors.mapping.closing_symbol",
     "editors.mapping.correct_word",

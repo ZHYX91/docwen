@@ -374,7 +374,7 @@ md_to_docx_section = "Numeração (MD para DOCX)"
 remove_numbering = "Remover numeração antiga"
 remove_numbering_tooltip = "Remove a numeração existente no Markdown."
 include_handwritten_numbering = "Remover também a numeração manual comum"
-include_handwritten_numbering_tooltip = "Quando ativado, a limpeza também remove prefixos digitados manualmente que não correspondam a nenhum esquema de numeração ativo."
+include_handwritten_numbering_tooltip = "A limpeza também remove prefixos comuns digitados manualmente, como 1) e 一), mesmo que não correspondam a nenhum esquema de numeração ativo."
 add_numbering = "Adicionar nova numeração"
 add_numbering_tooltip = "Adicionar numeração hierárquica aos títulos do DOCX de saída"
 scheme_label = "Esquema:"
@@ -1399,7 +1399,8 @@ decoration_chapter = "Capítulo"
 
 # 验证消息
 validation_ok = "O formato é válido"
-validation_fixed_text = "Nenhum marcador foi encontrado. Este nível exibirá apenas texto fixo."
+validation_fixed_text = "Este modelo pode adicionar texto fixo. A limpeza só usa este modelo quando há um marcador de numeração do DocWen."
+validation_cleanup_boundary = "Adicione um separador claro após o número para que a limpeza reconheça esse prefixo mesmo sem um marcador do DocWen."
 validation_invalid_level = "O nível '{level}' não é um número válido."
 validation_level_out_of_range = "O nível {level} está fora do intervalo. Use 1-9."
 validation_unknown_style = "Estilo desconhecido '{style}'."
@@ -1441,47 +1442,6 @@ confirm_delete_message = "Realmente excluir: {name}?"
 confirm_close = "Confirmar fechamento"
 unsaved_changes_hint = "Alterações não salvas"
 unsaved_close_message = "Realmente fechar?"
-
-# 序号清理编辑器
-[editors.numbering_clean]
-level = "Nível do título:"
-disabled = "Desativado"
-window_title = "Regras de limpeza"
-rule_list = "Regras"
-description = "Descrição:"
-regex = "Expressão regular:"
-regex_test = "Teste"
-input = "Entrada:"
-result = "Resultado:"
-new_rule = "Novo"
-copy_suffix = "(Cópia)"
-match_success = "Correspondência"
-no_match = "Sem correspondência"
-regex_error = "Erro Regex"
-prompt = "Nota"
-enabled = "Regra ativada"
-
-# 清理规则名称
-[editors.numbering_clean.names]
-chinese_unit_suffix = "Sufixo unid. chin."
-chinese_unit_prefix = "Prefixo unid. chin."
-circled_numbers = "Números circulados"
-bracket_number = "Números entre parênteses"
-hierarchical = "Hierárquico"
-number_separator = "Separador de número"
-legal_english = "Inglês Legal"
-letter_number = "Número letra"
-
-# 清理规则描述（用于编辑器中显示）
-[editors.numbering_clean.descriptions]
-chinese_unit_suffix_desc = "Capítulo X etc."
-chinese_unit_prefix_desc = "Parte X etc."
-circled_numbers_desc = "① etc."
-bracket_number_desc = "(1) etc."
-hierarchical_desc = "1.1 etc."
-number_separator_desc = "1. etc."
-legal_english_desc = "Chapter X etc."
-letter_number_desc = "A. etc."
 
 # 映射编辑器
 [editors.mapping]

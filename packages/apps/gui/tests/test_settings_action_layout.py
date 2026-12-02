@@ -136,7 +136,7 @@ def test_numbering_action_keyboard_cancel_returns_focus_and_keeps_draft(
             qtbot.waitUntil(button.hasFocus)
             assert dialog.isVisible()
             assert checkbox.isChecked()
-            assert vm.config.text.numbering_clean_rules["settings"]["include_handwritten"] is True
+            assert vm.config.text.include_handwritten_numbering is True
     finally:
         set_locale(previous)
 

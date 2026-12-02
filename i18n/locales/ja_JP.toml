@@ -298,7 +298,7 @@ md_to_docx_section = "見出し番号付け (Markdownからドキュメント)"
 remove_numbering = "デフォルトで元のMarkdown見出し番号を削除"
 remove_numbering_tooltip = "MDをDOCXに変換する際、既存の見出し番号を削除します"
 include_handwritten_numbering = "一般的な手入力の番号も削除"
-include_handwritten_numbering_tooltip = "有効にすると、オンになっている番号付けスキームに一致しない、一般的な手入力の番号も削除します。"
+include_handwritten_numbering_tooltip = "有効にすると、オンになっている番号付けスキームに一致しない場合でも、1) や 一) などの一般的な手入力の番号も削除します。"
 add_numbering = "デフォルトで新しい見出し番号を追加"
 add_numbering_tooltip = "出力する DOCX の見出しに階層番号を追加します"
 scheme_label = "デフォルトの番号付けスキーム："
@@ -1326,7 +1326,8 @@ decoration_chapter = "章形式"
 
 # 验证消息
 validation_ok = "形式は有効です"
-validation_fixed_text = "プレースホルダーが見つかりません。このレベルは固定テキストのみ表示します。"
+validation_fixed_text = "このテンプレートでは固定テキストを追加できます。このテンプレートを使った削除は、DocWen の番号マーカーがある場合に限られます。"
+validation_cleanup_boundary = "番号の直後に明確な区切り記号を追加すると、DocWen のマーカーがない場合でも、この接頭辞を削除対象として認識できます。"
 validation_invalid_level = "レベル '{level}' は有効な数字ではありません。"
 validation_level_out_of_range = "レベル {level} は範囲外です。1-9 を使用してください。"
 validation_unknown_style = "不明なスタイル '{style}' です。"
@@ -1368,48 +1369,6 @@ confirm_delete_message = "'{name}' を削除してもよろしいですか？"
 confirm_close = "閉じる確認"
 unsaved_changes_hint = "保存されていない変更"
 unsaved_close_message = "保存されていない変更があります。閉じてもよろしいですか？"
-
-# 序号清理编辑器
-[editors.numbering_clean]
-level = "見出しレベル:"
-disabled = "無効"
-window_title = "クリーンアップルールエディタ"
-rule_list = "ルールリスト"
-description = "説明："
-regex = "正規表現："
-regex_test = "正規表現テスト"
-input = "入力："
-result = "結果："
-new_rule = "新しいルール"
-copy_suffix = "(コピー)"
-match_success = "マッチ成功"
-no_match = "マッチなし"
-regex_error = "正規表現エラー"
-prompt = "情報"
-
-# 清理规则名称
-enabled = "ルールを有効化"
-
-[editors.numbering_clean.names]
-chinese_unit_suffix = "中国語 [第X単位] 形式"
-chinese_unit_prefix = "中国語 [単位-X] 形式"
-circled_numbers = "丸数字"
-bracket_number = "括弧付き数字"
-hierarchical = "階層数字"
-number_separator = "セパレーター付き数字"
-legal_english = "英語の章形式"
-letter_number = "文字番号"
-
-# 清理规则描述（用于编辑器中显示）
-[editors.numbering_clean.descriptions]
-chinese_unit_suffix_desc = "マッチ：第X回/篇/册/卷/部/集/期/编/章/节/条/款/项/目 + スペース"
-chinese_unit_prefix_desc = "マッチ：卷/篇/册/部/集/期/编/章/节/回 + 数字 + スペース"
-circled_numbers_desc = "マッチ：①-㊿, ❶-⓴, ⓵-⓾, ㈠-㈩ 丸数字 + オプションのセパレーター"
-bracket_number_desc = "マッチ：(1), （一）, 1), 一） など + オプションのセパレーター"
-hierarchical_desc = "マッチ：1.1 / 1.1.1 / 1.1.1.1 など + オプションのセパレーター"
-number_separator_desc = "マッチ：1. / 2、/ 一、/ 二, など + オプションのスペース"
-legal_english_desc = "マッチ：Chapter/Part/Volume/Book/Section + 数字/ローマ数字"
-letter_number_desc = "マッチ：A. / A) / (A) / a. / a) 文字番号"
 
 # 映射编辑器
 [editors.mapping]

@@ -43,7 +43,6 @@ def test_settings_editor_persistence_stays_on_the_injected_config_port() -> None
     )[1].split("_MISSING = object()", 1)[0]
     for rel_path in (
         "numbering/add.toml",
-        "numbering/cleanup.toml",
         "proofread/pairs.toml",
         "proofread/symbol_map.toml",
         "proofread/typos.toml",
@@ -128,6 +127,7 @@ def test_direct_editor_and_loader_regressions_remain_named_and_discoverable() ->
     for test_name in (
         "test_text_numbering_editors_write_the_injected_config_port",
         "test_text_settings_apply_writes_only_the_injected_config_port",
+        "test_handwritten_cleanup_checkbox_persists_through_the_injected_port",
         "test_custom_numbering_scheme_deletion_round_trips",
         "test_proofread_editor_reads_effective_base_data_through_the_injected_port",
         "test_proofread_editor_writes_the_injected_port_not_an_unrelated_loader",

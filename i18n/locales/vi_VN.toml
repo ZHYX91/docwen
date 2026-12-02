@@ -375,7 +375,7 @@ md_to_docx_section = "Đánh số tiêu đề (Markdown → Tài liệu)"
 remove_numbering = "Mặc định xóa đánh số tiêu đề trong Markdown"
 remove_numbering_tooltip = "Xóa đánh số tiêu đề hiện có trong Markdown khi chuyển MD → DOCX"
 include_handwritten_numbering = "Cũng xóa các số thứ tự nhập thủ công phổ biến"
-include_handwritten_numbering_tooltip = "Khi bật, thao tác dọn dẹp cũng xóa các tiền tố nhập thủ công phổ biến không khớp với bất kỳ sơ đồ đánh số nào đang bật."
+include_handwritten_numbering_tooltip = "Khi bật, thao tác dọn dẹp cũng xóa các tiền tố nhập thủ công phổ biến, chẳng hạn như 1) và 一), ngay cả khi chúng không khớp với sơ đồ đánh số nào đang bật."
 add_numbering = "Mặc định thêm đánh số tiêu đề mới"
 add_numbering_tooltip = "Thêm đánh số phân cấp cho tiêu đề trong DOCX đầu ra"
 scheme_label = "Sơ đồ đánh số mặc định:"
@@ -1401,7 +1401,8 @@ decoration_chapter = "Dạng chương"
 
 # 验证消息
 validation_ok = "Định dạng hợp lệ"
-validation_fixed_text = "Không tìm thấy chỗ giữ chỗ. Cấp này sẽ chỉ hiển thị văn bản cố định."
+validation_fixed_text = "Mẫu này có thể thêm văn bản cố định. Thao tác dọn dẹp chỉ dùng mẫu này khi có dấu đánh số của DocWen."
+validation_cleanup_boundary = "Thêm dấu phân cách rõ ràng sau số để thao tác dọn dẹp nhận ra tiền tố này ngay cả khi không có dấu của DocWen."
 validation_invalid_level = "Cấp '{level}' không phải là số hợp lệ."
 validation_level_out_of_range = "Cấp {level} nằm ngoài phạm vi. Hãy dùng 1-9."
 validation_unknown_style = "Kiểu không xác định '{style}'."
@@ -1443,47 +1444,6 @@ confirm_delete_message = "Bạn có chắc muốn xóa '{name}' không?"
 confirm_close = "Xác nhận đóng"
 unsaved_changes_hint = "Thay đổi chưa lưu"
 unsaved_close_message = "Có thay đổi chưa lưu. Bạn có chắc muốn đóng không?"
-
-# 序号清理编辑器
-[editors.numbering_clean]
-level = "Cấp tiêu đề:"
-disabled = "Đã tắt"
-window_title = "Trình chỉnh sửa quy tắc làm sạch"
-rule_list = "Danh sách quy tắc"
-description = "Mô tả:"
-regex = "Biểu thức chính quy (Regex):"
-enabled = "Bật quy tắc"
-regex_test = "Kiểm thử Regex"
-input = "Đầu vào:"
-result = "Kết quả:"
-new_rule = "Quy tắc mới"
-copy_suffix = "(Bản sao)"
-match_success = "Khớp thành công"
-no_match = "Không khớp"
-regex_error = "Lỗi Regex"
-prompt = "Thông tin"
-
-# 清理规则名称
-[editors.numbering_clean.names]
-chinese_unit_suffix = "Trung: Định dạng [第XĐơn vị]"
-chinese_unit_prefix = "Trung: Định dạng [Đơn vịX]"
-circled_numbers = "Số khoanh tròn"
-bracket_number = "Số có ngoặc"
-hierarchical = "Số phân cấp"
-number_separator = "Số kèm dấu phân tách"
-legal_english = "Tiếng Anh: dạng Chapter"
-letter_number = "Chữ cái + số"
-
-# 清理规则描述（用于编辑器中显示）
-[editors.numbering_clean.descriptions]
-chinese_unit_suffix_desc = "Khớp: 第X回/篇/册/卷/部/集/期/编/章/节/条/款/项/目 + khoảng trắng"
-chinese_unit_prefix_desc = "Khớp: 卷/篇/册/部/集/期/编/章/节/回 + số + khoảng trắng"
-circled_numbers_desc = "Khớp: ①-㊿, ❶-⓴, ⓵-⓾, ㈠-㈩ + dấu phân tách tùy chọn"
-bracket_number_desc = "Khớp: (1), （一）, 1), 一）... + dấu phân tách tùy chọn"
-hierarchical_desc = "Khớp: 1.1 / 1.1.1 / 1.1.1.1... + dấu phân tách tùy chọn"
-number_separator_desc = "Khớp: 1. / 2、/ 一、/ 二,... + khoảng trắng tùy chọn"
-legal_english_desc = "Khớp: Chapter/Part/Volume/Book/Section + số/số La Mã"
-letter_number_desc = "Khớp: A. / A) / (A) / a. / a) kiểu đánh số chữ cái"
 
 # 映射编辑器
 [editors.mapping]

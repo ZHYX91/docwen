@@ -115,7 +115,7 @@ _RESET_GROUP_DRAFT_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("text", "add_numbering"),
         ("text", "default_scheme"),
         ("text", "numbering_schemes", "settings", "default_scheme"),
-        ("text", "numbering_clean_rules"),
+        ("text", "include_handwritten_numbering"),
         ("text", "heading_numbering_render_mode"),
         ("text", "gongwen_numbering_comments"),
         ("text", "gongwen_numbering_text"),
@@ -221,7 +221,6 @@ _EDITOR_FILE_MODEL_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("text", "numbering_schemes"),
         ("text", "default_scheme"),
     ),
-    "numbering/cleanup.toml": (("text", "numbering_clean_rules"),),
     "proofread/pairs.toml": (),
     "proofread/symbol_map.toml": (("proofread", "symbol_mappings"),),
     "proofread/typos.toml": (("proofread", "typos_dict"),),
@@ -1010,18 +1009,12 @@ class SettingsViewModel(QObject):
         numbering_cleanup = numbering_raw.get("cleanup", {}) if isinstance(numbering_raw, dict) else {}
         cleanup_settings = numbering_cleanup.get("settings", {}) if isinstance(numbering_cleanup, dict) else {}
         cleanup_settings = cleanup_settings if isinstance(cleanup_settings, dict) else {}
-        numbering_clean_rules = {
-            "settings": {
-                "include_handwritten": cleanup_settings.get("include_handwritten", False) is True,
-            },
-            "rules": [],
-        }
         config.text = TextConfig(
             remove_numbering=text_raw.get("remove_numbering", True),
             add_numbering=text_raw.get("add_numbering", False),
             default_scheme=text_raw.get("numbering_scheme", "hierarchical_standard"),
             numbering_schemes=deepcopy(numbering_add) if isinstance(numbering_add, dict) else {},
-            numbering_clean_rules=numbering_clean_rules,
+            include_handwritten_numbering=cleanup_settings.get("include_handwritten") is True,
             heading_numbering_render_mode=text_raw.get("heading_numbering_render_mode", "text"),
         )
 
@@ -1435,7 +1428,7 @@ class SettingsViewModel(QObject):
                 "heading_numbering_render_mode": text.heading_numbering_render_mode,
             },
         )
-        self._collect_numbering_clean_values(values, _plain_mapping(text.numbering_clean_rules))
+        put("numbering.cleanup.settings.include_handwritten", text.include_handwritten_numbering)
         out = config.output
         put("output.directory.mode", out.output_mode)
         put("output.directory.custom_path", out.custom_path)
@@ -1638,14 +1631,6 @@ class SettingsViewModel(QObject):
         for key, value in (defaults_text_updates or {}).items():
             values[f"text.{key}"] = deepcopy(value)
 
-    @staticmethod
-    def _collect_numbering_clean_values(values: dict[str, Any], data: dict[str, Any]) -> None:
-        settings = data.get("settings", {})
-        if isinstance(settings, Mapping):
-            values["numbering.cleanup.settings.include_handwritten"] = (
-                settings.get("include_handwritten", False) is True
-            )
-
     def _config_port(self) -> Any | None:
         controller = self._controller
         return getattr(controller, "config_port", None) if controller is not None else None
@@ -1712,12 +1697,6 @@ class SettingsViewModel(QObject):
         )
         return self._persist_editor_values("numbering/add.toml", values)
 
-    def persist_numbering_clean_rules_source(self, data: dict[str, Any]) -> bool:
-        """Commit numbering-clean rules through this VM's injected config port."""
-        values: dict[str, Any] = {}
-        self._collect_numbering_clean_values(values, _plain_mapping(data))
-        return self._persist_editor_values("numbering/cleanup.toml", values)
-
     def read_config_file_text(self, config_name: str) -> str | None:
         """Read a VM-owned editor source through the injected config port."""
         if config_name not in _EDITOR_FILE_MODEL_PATHS:
@@ -1773,7 +1752,7 @@ class SettingsViewModel(QObject):
 
             TomlEditorWidget(
                 parent,
-                config_name="numbering/cleanup.toml",
+                config_name="proofread/pairs.toml",
                 path_resolver=self._resolve_config_path,
                 reload_callback=self._on_config_saved,
                 save_callback=self.make_save_config_text_callback(),

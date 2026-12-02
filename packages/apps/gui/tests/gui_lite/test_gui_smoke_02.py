@@ -83,7 +83,7 @@ class TestTemplateSelectorLite:
 
 
 class TestNumberingEditorsLite:
-    """Verify NumberingAddDialog and NumberingCleanDialog creation."""
+    """Verify the numbering scheme editor."""
 
     def test_numbering_add_dialog_creates_with_object_name(self, qapp, window):
         from docwen_gui.widgets.settings.numbering_add_editor import (
@@ -122,46 +122,6 @@ class TestNumberingEditorsLite:
         dlg = NumberingAddDialog(parent=window, config_data=seed)
         assert "test" in dlg.schemes
         assert dlg.scheme_list.count() >= 1
-        dlg.close()
-
-    def test_numbering_clean_dialog_creates_with_object_name(self, qapp, window):
-        from docwen_gui.widgets.settings.numbering_clean_editor import (
-            NumberingCleanDialog,
-        )
-
-        dlg = NumberingCleanDialog(parent=window, config_data={})
-        assert dlg.objectName() == "numberingCleanDialog"
-        dlg.close()
-
-    def test_numbering_clean_dialog_has_rule_list(self, qapp, window):
-        from docwen_gui.widgets.settings.numbering_clean_editor import (
-            NumberingCleanDialog,
-        )
-
-        dlg = NumberingCleanDialog(parent=window, config_data={})
-        assert dlg.rule_list is not None
-        dlg.close()
-
-    def test_numbering_clean_dialog_with_seeded_data(self, qapp, window):
-        from docwen_gui.widgets.settings.numbering_clean_editor import (
-            NumberingCleanDialog,
-        )
-
-        seed = {
-            "settings": {"order": ["clean_test"]},
-            "rules": [
-                {
-                    "id": "clean_test",
-                    "enabled": True,
-                    "pattern": r"^\s*",
-                    "description": "Test Rule",
-                    "level": 1,
-                }
-            ],
-        }
-        dlg = NumberingCleanDialog(parent=window, config_data=seed)
-        assert "clean_test" in dlg.rules
-        assert dlg.rule_list.count() >= 1
         dlg.close()
 
 

@@ -459,20 +459,3 @@ class TestDirtyTracking:
         dlg.name_edit.setText("Changed Name")
         assert dlg._dirty
         dlg.close()
-
-    def test_numbering_clean_dirty_on_edit(self, qapp: QApplication) -> None:
-        from docwen_gui.widgets.settings.numbering_clean_editor import (
-            NumberingCleanDialog,
-        )
-
-        dlg = NumberingCleanDialog(config_data={})
-        _patch_all_modals(dlg)
-        dlg._create_new_rule()
-        dlg._dirty = False  # simulate saved
-        dlg._saved_state = dlg._capture_state()
-        dlg._refresh_dirty_state()
-        assert not dlg._dirty
-
-        dlg.pattern_edit.setText("^changed_pattern")
-        assert dlg._dirty
-        dlg.close()

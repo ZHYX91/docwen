@@ -375,7 +375,7 @@ md_to_docx_section = "Numeración de encabezados (Markdown → Documento)"
 remove_numbering = "Eliminar por defecto la numeración de encabezados en Markdown"
 remove_numbering_tooltip = "Elimina la numeración existente al convertir MD → DOCX"
 include_handwritten_numbering = "Eliminar también la numeración manual habitual"
-include_handwritten_numbering_tooltip = "Al activarlo, la limpieza también elimina prefijos escritos manualmente que no coincidan con ningún esquema de numeración habilitado."
+include_handwritten_numbering_tooltip = "La limpieza también elimina prefijos comunes escritos a mano, como 1) y 一), aunque no coincidan con ningún esquema de numeración habilitado."
 add_numbering = "Añadir por defecto nueva numeración de encabezados"
 add_numbering_tooltip = "Añadir numeración jerárquica a los títulos del DOCX de salida"
 scheme_label = "Esquema de numeración predeterminado:"
@@ -1408,7 +1408,8 @@ decoration_chapter = "Formato de capítulo"
 
 # 验证消息
 validation_ok = "El formato es válido"
-validation_fixed_text = "No se encontró ningún marcador. Este nivel mostrará solo texto fijo."
+validation_fixed_text = "Esta plantilla puede añadir texto fijo. La limpieza solo utiliza esta plantilla si hay un marcador de numeración de DocWen."
+validation_cleanup_boundary = "Añade un separador claro después del número para que la limpieza reconozca este prefijo incluso sin un marcador de DocWen."
 validation_invalid_level = "El nivel '{level}' no es un número válido."
 validation_level_out_of_range = "El nivel {level} está fuera de rango. Use 1-9."
 validation_unknown_style = "Estilo desconocido '{style}'."
@@ -1450,48 +1451,6 @@ confirm_delete_message = "¿Seguro que quieres eliminar '{name}'?"
 confirm_close = "Confirmar cierre"
 unsaved_changes_hint = "Cambios sin guardar"
 unsaved_close_message = "Hay cambios sin guardar. ¿Seguro que quieres cerrar?"
-
-# 序号清理编辑器
-[editors.numbering_clean]
-level = "Nivel de título:"
-disabled = "Desactivado"
-window_title = "Editor de reglas de limpieza"
-rule_list = "Lista de reglas"
-description = "Descripción:"
-regex = "Expresión regular (Regex):"
-regex_test = "Prueba de regex"
-input = "Entrada:"
-result = "Resultado:"
-new_rule = "Nueva regla"
-copy_suffix = "(Copia)"
-match_success = "Coincidencia"
-no_match = "Sin coincidencia"
-regex_error = "Error de regex"
-prompt = "Información"
-
-enabled = "Habilitar regla"
-
-# 清理规则名称
-[editors.numbering_clean.names]
-chinese_unit_suffix = "Chino: formato [Di-X-Unidad]"
-chinese_unit_prefix = "Chino: formato [Unidad-X]"
-circled_numbers = "Números en círculo"
-bracket_number = "Números con paréntesis"
-hierarchical = "Números jerárquicos"
-number_separator = "Número con separador"
-legal_english = "Inglés: formato de capítulo"
-letter_number = "Numeración con letras"
-
-# 清理规则描述（用于编辑器中显示）
-[editors.numbering_clean.descriptions]
-chinese_unit_suffix_desc = "Coincide con: 第X回/篇/册/卷/部/集/期/编/章/节/条/款/项/目 + espacio"
-chinese_unit_prefix_desc = "Coincide con: 卷/篇/册/部/集/期/编/章/节/回 + número + espacio"
-circled_numbers_desc = "Coincide con: ①-㊿, ❶-⓴, ⓵-⓾, ㈠-㈩ + separador opcional"
-bracket_number_desc = "Coincide con: (1), （一）, 1), 一）... + separador opcional"
-hierarchical_desc = "Coincide con: 1.1 / 1.1.1 / 1.1.1.1... + separador opcional"
-number_separator_desc = "Coincide con: 1. / 2、/ 一、/ 二,... + espacio opcional"
-legal_english_desc = "Coincide con: Chapter/Part/Volume/Book/Section + número/número romano"
-letter_number_desc = "Coincide con: A. / A) / (A) / a. / a) (numeración con letras)"
 
 # 映射编辑器
 [editors.mapping]

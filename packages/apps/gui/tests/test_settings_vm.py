@@ -405,10 +405,7 @@ class TestApplyCancel:
                         }
                     },
                 },
-                "numbering_clean_rules": {
-                    "settings": {"include_handwritten": True},
-                    "rules": [],
-                },
+                "include_handwritten_numbering": True,
             },
         )
 
@@ -489,18 +486,14 @@ class TestReset:
         assert "numbering.cleanup.settings.include_handwritten" in plan.dotted_keys
         assert "template_fill.gongwen_fields_enabled" not in plan.dotted_keys
 
-        vm.set_field(
-            SECTION_TEXT,
-            "numbering_clean_rules",
-            {"settings": {"include_handwritten": True}, "rules": []},
-        )
+        vm.set_field(SECTION_TEXT, "include_handwritten_numbering", True)
         vm.set_field(SECTION_TEXT, "gongwen_fields_enabled", False)
 
-        assert vm.config.text.numbering_clean_rules["settings"]["include_handwritten"] is True
+        assert vm.config.text.include_handwritten_numbering is True
         ok = vm.reset_section(SECTION_TEXT)
 
         assert ok is True
-        assert vm.config.text.numbering_clean_rules["settings"]["include_handwritten"] is False
+        assert vm.config.text.include_handwritten_numbering is False
         assert vm.config.text.gongwen_fields_enabled is False
         assert vm.config.dirty_sections == frozenset({SECTION_TEXT})
 
