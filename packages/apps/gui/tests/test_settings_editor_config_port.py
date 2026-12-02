@@ -83,29 +83,17 @@ def test_text_numbering_editors_write_the_injected_config_port(
             }
         },
     }
-    clean_rules = {
-        "settings": {"order": ["isolated_rule"]},
-        "rules": [
-            {
-                "id": "isolated_rule",
-                "enabled": True,
-                "pattern": "^isolated",
-                "description": "isolated",
-                "level": 1,
-                "is_system": False,
-            }
-        ],
-    }
+    cleanup_settings = {"settings": {"include_handwritten": True}}
 
     assert vm.persist_numbering_schemes_source(schemes) is True
-    assert vm.persist_numbering_clean_rules_source(clean_rules) is True
+    assert vm.persist_numbering_clean_rules_source(cleanup_settings) is True
 
     injected_snapshot = injected.snapshot()
     assert injected_snapshot["numbering"]["add"]["settings"]["default_scheme"] == "isolated_scheme"
-    assert injected_snapshot["numbering"]["cleanup"]["settings"]["order"] == ["isolated_rule"]
+    assert injected_snapshot["numbering"]["cleanup"]["settings"]["include_handwritten"] is True
     unrelated_snapshot = unrelated_loader.config.as_dict()
     assert "isolated_scheme" not in unrelated_snapshot["numbering"]["add"]["schemes"]
-    assert "isolated_rule" not in unrelated_snapshot["numbering"]["cleanup"]["settings"]["order"]
+    assert unrelated_snapshot["numbering"]["cleanup"]["settings"]["include_handwritten"] is False
 
 
 def test_text_settings_apply_writes_only_the_injected_config_port(

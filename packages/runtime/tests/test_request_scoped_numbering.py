@@ -54,7 +54,7 @@ def _write_minimal_config_root(root: Path, marker: str) -> tuple[Path, Path]:
         "is_system = false\n"
         'locales = ["*"]\n'
         "[schemes.shared.level_1]\n"
-        f'format = "{marker}-{{1.arabic_half}} "\n',
+        f'format = "{marker}: "\n',
         encoding="utf-8",
     )
     (configs_dir / "numbering" / "cleanup.toml").write_text(
@@ -174,14 +174,14 @@ def test_task_manager_rebuilds_numbering_and_cleanup_from_each_request_snapshot(
     assert plugin.seen == {
         "request-0-A": (
             "A",
-            "A-{1.arabic_half} ",
+            "A: ",
             ("A: ", "Title"),
             ("", "UNMATCHED: Title"),
             True,
         ),
         "request-1-B": (
             "B",
-            "B-{1.arabic_half} ",
+            "B: ",
             ("B: ", "Title"),
             ("", "UNMATCHED: Title"),
             True,
