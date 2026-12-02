@@ -44,7 +44,9 @@ def test_word_numbering_failure_keeps_paragraph_and_reports_fallback(tmp_path) -
     )
 
 
-def test_gongwen_numbering_infers_all_five_levels_without_trusting_word_styles(tmp_path):
+def test_gongwen_numbering_infers_all_five_levels_without_trusting_word_styles(
+    tmp_path,
+):
     from docx import Document
 
     from docwen_core.text.heading_numbering import compile_scheme_cleanup_rules
@@ -82,7 +84,9 @@ def test_gongwen_numbering_infers_all_five_levels_without_trusting_word_styles(t
     ]
 
 
-def test_gongwen_scheme_numbering_does_not_promote_numbered_prose_to_a_heading(tmp_path):
+def test_gongwen_scheme_numbering_does_not_promote_numbered_prose_to_a_heading(
+    tmp_path,
+):
     from docx import Document
 
     from docwen_core.text.heading_numbering import compile_scheme_cleanup_rules

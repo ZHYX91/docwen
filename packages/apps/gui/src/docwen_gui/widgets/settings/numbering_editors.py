@@ -13,11 +13,18 @@ from .base_tab import BaseSettingsTab
 
 
 def _draft_mapping(value: object) -> dict[str, object]:
-    return {str(key): item for key, item in value.items()} if isinstance(value, Mapping) else {}
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 class NumberingEditors:
-    def __init__(self, tab: BaseSettingsTab, view_model: SettingsViewModel, on_changed: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        tab: BaseSettingsTab,
+        view_model: SettingsViewModel,
+        on_changed: Callable[[], None],
+    ) -> None:
         self._tab = tab
         self._vm = view_model
         self._on_changed = on_changed

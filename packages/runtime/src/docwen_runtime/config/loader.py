@@ -9,7 +9,7 @@ Each file is declared in the ConfigFileSpec registry
 (packages/runtime/src/docwen_runtime/config/registry.py).
 ``reload()`` reads base + user per spec, deep-merges per-file, and wraps
 each file under its declared namespace. User files are never backfilled.
-Retired display preferences receive one explicit, idempotent migration.
+Retired display and heading-numbering preferences receive explicit, idempotent migrations.
 Invalid user files are quarantined; invalid base/runtime values
 fail closed. Base files must exist and user files are optional.
 """
@@ -496,7 +496,7 @@ class ConfigLoader:
         merged: dict[str, Any] = {}
         shipped_tree: dict[str, Any] = {}
         legacy_output_locale: str | None = None
-        pending_numbering_migrations: list[tuple[Path, dict[str, Any]]] = []
+        pending_heading_migration: tuple[Path, dict[str, Any]] | None = None
         for spec in CONFIG_FILES:
             base_path = self._base_dir / spec.rel_path
             user_path = self._user_dir / spec.rel_path
@@ -521,7 +521,7 @@ class ConfigLoader:
                 if migrated != user_data:
                     # Only persist a validated sparse user layer; never backfill defaults.
                     if spec.rel_path == "text.toml":
-                        pending_numbering_migrations.append((user_path, migrated))
+                        pending_heading_migration = (user_path, migrated)
                     else:
                         write_toml_file(user_path, migrated)
                 if spec.rel_path == "gui.toml":
@@ -562,9 +562,9 @@ class ConfigLoader:
                 cursor = cursor[namespace_part]
             cursor[spec.namespace[-1]] = validated_file
 
-        for pending_migration in pending_numbering_migrations:
+        if pending_heading_migration is not None:
             # Invalid runtime overrides must not create or migrate user files.
-            write_toml_file(*pending_migration)
+            write_toml_file(*pending_heading_migration)
         self._config = merged
         self._wire_logging()
 

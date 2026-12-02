@@ -41,7 +41,8 @@ def test_scheme_circled_style_matches_only_formatter_output() -> None:
         assert strip_heading_prefix(unrelated, rules=rules) == ("", unrelated)
 
 
-def test_cross_level_scheme_matching_ignores_locale_and_excludes_disabled_schemes() -> None:
+def test_cross_level_scheme_matching_ignores_locale_and_excludes_disabled_schemes(
+) -> None:
     rules = compile_scheme_cleanup_rules(
         {
             "localized": {

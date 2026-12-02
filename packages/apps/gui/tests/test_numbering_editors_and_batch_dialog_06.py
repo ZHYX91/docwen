@@ -40,7 +40,6 @@ class TestTextTabButtonLabels:
         finally:
             set_locale(previous_locale)
 
-
     def test_text_tab_scheme_combo_uses_view_model_ids(self, qapp: QApplication) -> None:
         """TextTab must project its injected ViewModel source, not a global loader."""
         from docwen_gui.models.settings_config import SettingsConfig

@@ -283,7 +283,9 @@ def _is_calendar_year_prefix(prefix: str, clean_text: str) -> bool:
     if re.fullmatch(r"[0-9０-９]+[ \t\u00a0\u3000]+", prefix) is None:
         return False
     remainder = clean_text.lstrip(_MARKED_NUMBER_SEPARATORS)
-    return remainder.startswith(("年", "年度", "年份", "年间", "年内", "年初", "年末", "年终"))
+    return remainder.startswith(
+        ("年", "年度", "年份", "年间", "年内", "年初", "年末", "年终")
+    )
 
 
 def has_incomplete_numbering_marker(text: str) -> bool:
@@ -330,8 +332,9 @@ def detect_heading_prefix(
 ) -> HeadingPrefixInfo | None:
     """Detect a heading-numbering prefix in *text*.
 
-    Recognizes a safe provenance marker first, then tries each request-owned
-    clean rule in order. One-sided markers protect the original text.
+    Recognizes a safe provenance marker first, then evaluates all request-owned
+    rules. The longest valid prefix wins; rule order breaks equal-length ties.
+    One-sided markers protect the original text.
 
     Args:
         text: The heading text to inspect.

@@ -346,7 +346,9 @@ def test_config_loader_reload_does_not_publish_process_global_cleanup_rules(tmp_
         assert not hasattr(heading_numbering, stale_api)
 
 
-def test_task_manager_keeps_enabled_scheme_cleanup_without_handwritten_settings(tmp_path) -> None:
+def test_task_manager_keeps_enabled_scheme_cleanup_without_handwritten_settings(
+    tmp_path,
+) -> None:
     from docwen_core.models.file_ref import FileRef
     from docwen_core.models.request import ConversionRequest
 

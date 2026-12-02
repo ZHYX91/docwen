@@ -12,7 +12,7 @@ pytestmark = pytest.mark.gui
 
 
 class TestNumberingEditorsUserPath:
-    """End-to-end user path for the numbering-scheme editor and shared cleanup preference."""
+    """End-to-end path for the scheme editor and shared cleanup preference."""
 
     def test_text_tab_editor_projection_degrades_malformed_dynamic_drafts(
         self, qapp: QApplication, monkeypatch: pytest.MonkeyPatch
