@@ -51,6 +51,7 @@ class _SnapshotConfig:
 class _ConfigLoader:
     def __init__(self, snapshot: dict[str, Any]) -> None:
         self.config = _SnapshotConfig(snapshot)
+        self.recovery_diagnostics = ()
 
 
 def _snapshot(*, ocr_language: str, locale: str) -> dict[str, Any]:

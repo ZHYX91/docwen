@@ -10,7 +10,7 @@ Tests cover:
 - FeedbackHelper error/warn/info/confirm message boxes
 - Centralized QAction existence and keyboard shortcut bindings
 - TemplateSelector list population and selection
-- NumberingAddDialog and NumberingCleanDialog basic creation
+- NumberingAddDialog basic creation
 - Screenshot capture (best-effort, skipped silently when unavailable)
 """
 

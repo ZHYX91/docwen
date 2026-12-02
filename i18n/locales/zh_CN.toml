@@ -88,7 +88,6 @@ request_output = "输出：{value}"
 merge_result_summary = "{source} / {sheet} · {mode}：新增 {added}，替换 {replaced}，跳过 {skipped}，合并 {combined}；未知值 0。来源位置见任务详情。"
 merge_formula_cache_missing = "汇总已停止：公式没有已保存的结果。请在电子表格软件中重新计算并保存后重试；文件和单元格位置见失败详情。"
 [common]
-type_warning = "警告"
 action_file_count = "{action}（{count} 个文件）"
 app_name = "DocWen"
 default = "默认"
@@ -374,6 +373,8 @@ output_format_hint = "传入 Markdown 时优先显示此类型的模板；此设
 md_to_docx_section = "小标题序号设置（Markdown转为文档）"
 remove_numbering = "默认清除原有 Markdown 小标题序号"
 remove_numbering_tooltip = "MD转DOCX时默认清除Markdown中已有的标题序号"
+include_handwritten_numbering = "同时清理常见手写编号"
+include_handwritten_numbering_tooltip = "开启后，即使不匹配任何已启用的编号方案，也会清理 1)、一) 等常见手写编号。"
 add_numbering = "默认新增小标题序号"
 add_numbering_tooltip = "为输出 DOCX 的小标题新增层级序号"
 scheme_label = "默认序号方案:"
@@ -389,7 +390,6 @@ render_mode_hint = "文本 = 将序号写入标题文本；DOCX 原生 = 使用 
 numbering_settings_section = "序号设置"
 numbering_settings_desc = "“传入文本”和“传入文档”进入的是同一套全局序号配置。任一编辑器中点击保存都会立即生效，本设置窗口的“取消”不会撤销。"
 edit_numbering_add = "编辑小标题序号新增方案"
-edit_numbering_clean = "编辑小标题序号清理规则"
 
 # 模板设置
 
@@ -399,7 +399,6 @@ edit_numbering_clean = "编辑小标题序号清理规则"
 
 # 错误消息
 save_numbering_schemes_failed = "无法将序号新增方案保存到磁盘，更改未保存。"
-save_numbering_clean_rules_failed = "无法将序号清理规则保存到磁盘，更改未保存。"
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡
@@ -1398,7 +1397,8 @@ decoration_chapter = "章节格式"
 
 # 验证消息
 validation_ok = "格式有效"
-validation_fixed_text = "未找到占位符，此级将只显示固定文本。"
+validation_fixed_text = "此模板可以添加固定文字。只有存在 DocWen 的编号标记时，清理才会按此模板识别前缀。"
+validation_cleanup_boundary = "请在编号后添加明确的分隔符，使清理在没有 DocWen 编号标记时也能识别此前缀。"
 validation_invalid_level = "级别 '{level}' 不是有效数字。"
 validation_level_out_of_range = "级别 {level} 超出范围，请使用 1-9。"
 validation_unknown_style = "未知样式 '{style}'。"
@@ -1429,8 +1429,6 @@ copy = "复制"
 delete = "删除"
 move_up = "上移"
 move_down = "下移"
-save = "保存"
-cancel = "取消"
 prompt = "提示"
 select_item_first = "请先选择一个项目"
 cannot_delete = "无法删除"
@@ -1438,49 +1436,7 @@ system_item_hint = "系统预设项目不能删除，只能禁用"
 confirm_delete = "确认删除"
 confirm_delete_message = "确定要删除 '{name}' 吗？"
 confirm_close = "确认关闭"
-unsaved_changes_hint = "有未保存的修改"
 unsaved_close_message = "有未保存的修改，确定要关闭吗？"
-
-# 序号清理编辑器
-[editors.numbering_clean]
-level = "标题级别:"
-disabled = "已禁用"
-window_title = "清理规则编辑器"
-rule_list = "规则列表"
-description = "说明:"
-enabled = "启用规则"
-regex = "正则:"
-regex_test = "正则测试"
-input = "输入:"
-result = "结果:"
-new_rule = "新建规则"
-copy_suffix = "(副本)"
-match_success = "匹配成功"
-no_match = "无匹配"
-regex_error = "正则错误"
-prompt = "提示"
-
-# 清理规则名称
-[editors.numbering_clean.names]
-chinese_unit_suffix = "中文【第X单位】格式"
-chinese_unit_prefix = "中文【单位X】格式"
-circled_numbers = "带圈数字"
-bracket_number = "括号数字"
-hierarchical = "层级数字"
-number_separator = "数字分隔符"
-legal_english = "英文章节格式"
-letter_number = "字母序号"
-
-# 清理规则描述（用于编辑器中显示）
-[editors.numbering_clean.descriptions]
-chinese_unit_suffix_desc = "匹配：第X回/篇/册/卷/部/集/期/编/章/节/条/款/项/目 + 空格"
-chinese_unit_prefix_desc = "匹配：卷/篇/册/部/集/期/编/章/节/回 + 数字 + 空格"
-circled_numbers_desc = "匹配：①-㊿、❶-⓴、⓵-⓾、㈠-㈩ 等带圈数字 + 可选分隔符"
-bracket_number_desc = "匹配：(1)、（一）、1)、一）等 + 可选分隔符"
-hierarchical_desc = "匹配：1.1 / 1.1.1 / 1.1.1.1 等 + 可选分隔符"
-number_separator_desc = "匹配：1. / 2、/ 一、/ 二，等 + 可选空格"
-legal_english_desc = "匹配：Chapter/Part/Volume/Book/Section + 数字/罗马数字"
-letter_number_desc = "匹配：A. / A) / (A) / a. / a) 等字母序号"
 
 # 映射编辑器
 [editors.mapping]

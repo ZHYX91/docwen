@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QRect, QSize, Qt
-from PySide6.QtGui import QIcon, QPalette
+from PySide6.QtGui import QIcon, QPalette, QTextLayout, QTextOption
 from PySide6.QtWidgets import QPushButton, QSizePolicy, QStyle, QStyleOptionButton, QStylePainter
 
 from docwen_gui.styles.ui_scale import dp, set_metric
 
-from ..styles.design_tokens import Border, Sizing, Spacing
+from ..styles.design_tokens import Sizing, Spacing
 
 
 class ActionButton(QPushButton):
@@ -25,17 +25,42 @@ class ActionButton(QPushButton):
         return QSize(dp(Sizing.BUTTON_MIN_WIDTH), dp(Sizing.ACTION_HEIGHT))
 
     def heightForWidth(self, width: int) -> int:
-        horizontal_padding = 2 * (dp(Spacing.MD) + dp(Border.THIN))
-        if not self.icon().isNull():
-            horizontal_padding += self.iconSize().width() + dp(Spacing.SM)
-        vertical_padding = 2 * (dp(Spacing.XS) + dp(Border.THIN))
-        text_rect = self.fontMetrics().boundingRect(
-            QRect(0, 0, max(1, width - horizontal_padding), 100000),
-            Qt.TextFlag.TextWordWrap,
-            self.text(),
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.rect = QRect(0, 0, width, dp(Sizing.ACTION_HEIGHT))
+        contents = self.style().subElementRect(QStyle.SubElement.SE_PushButtonContents, option, self)
+        icon_width = 0 if self.icon().isNull() else self.iconSize().width() + dp(Spacing.SM)
+        lines = self._wrapped_lines(contents.width() - icon_width)
+        text_height = (
+            self.fontMetrics()
+            .boundingRect(
+                QRect(0, 0, max(1, contents.width() - icon_width), 100000),
+                Qt.AlignmentFlag.AlignCenter,
+                "\n".join(lines),
+            )
+            .height()
         )
         icon_height = 0 if self.icon().isNull() else self.iconSize().height()
-        return max(dp(Sizing.ACTION_HEIGHT), max(text_rect.height(), icon_height) + vertical_padding)
+        vertical_padding = option.rect.height() - contents.height()
+        return max(dp(Sizing.ACTION_HEIGHT), max(text_height, icon_height) + vertical_padding)
+
+    def _wrapped_lines(self, width: int) -> list[str]:
+        lines: list[str] = []
+        for paragraph in self.text().split("\n"):
+            layout = QTextLayout(paragraph, self.font())
+            option = QTextOption()
+            option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+            layout.setTextOption(option)
+            encoded = paragraph.encode("utf-16-le")
+            layout.beginLayout()
+            while (line := layout.createLine()).isValid():
+                line.setLineWidth(max(1, width))
+                start, end = line.textStart(), line.textStart() + line.textLength()
+                lines.append(encoded[start * 2 : end * 2].decode("utf-16-le").rstrip())
+            layout.endLayout()
+            if not paragraph:
+                lines.append("")
+        return lines
 
     def setIcon(self, icon: QIcon) -> None:
         super().setIcon(icon)
@@ -94,9 +119,9 @@ class ActionButton(QPushButton):
             contents = QStyle.visualRect(self.layoutDirection(), contents, text_rect)
         painter.drawItemText(
             contents,
-            Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+            Qt.AlignmentFlag.AlignCenter,
             option.palette,
             self.isEnabled(),
-            self.text(),
+            "\n".join(self._wrapped_lines(contents.width())),
             QPalette.ColorRole.ButtonText,
         )

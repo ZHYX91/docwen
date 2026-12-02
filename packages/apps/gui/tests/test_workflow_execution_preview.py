@@ -86,16 +86,16 @@ def test_settings_actions_keep_dimensions_after_theme_change(qtbot, qapp, theme)
 
 def test_execution_caption_wraps_without_losing_keyboard_activation(qtbot):
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QFont
 
     from docwen_gui.widgets.action_button import ActionButton
 
     button = ActionButton("Export Markdown (12 files)")
     qtbot.addWidget(button)
-    button.setFont(QFont("Segoe UI", 18))
+    button.setStyleSheet("font-size: 18pt;")
     button.resize(160, 40)
     button.show()
     qtbot.waitUntil(lambda: button.height() >= button.heightForWidth(button.width()))
+    assert button.font().pointSizeF() == 18
     assert button.height() > 40
     assert button.text() == "Export Markdown (12 files)"
     button.setFocus()

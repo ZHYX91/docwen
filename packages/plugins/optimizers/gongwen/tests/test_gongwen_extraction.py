@@ -380,23 +380,21 @@ def test_runtime_gongwen_route_uses_request_cleanup_for_headings_and_attachment_
         base_dir=project_configs,
         user_dir=tmp_path / "request-config",
     ).config.as_dict()
-    snapshot["numbering"]["cleanup"] = {
-        "settings": {"order": ["request"]},
-        "rules": [
-            {
-                "id": "request",
-                "enabled": True,
-                "pattern": r"^REQ:\s*",
-                "level": 1,
-            }
-        ],
+    add_config = snapshot["numbering"]["add"]
+    add_config["settings"]["order"].insert(0, "request")
+    add_config["schemes"]["request"] = {
+        "name": "Request cleanup",
+        "enabled": True,
+        "is_system": False,
+        "locales": ["*"],
+        "level_1": {"format": "REQ{1.arabic_half}: "},
     }
     source = tmp_path / "request-policy.docx"
     doc = Document()
     doc.add_paragraph("关于测试的通知")
-    doc.add_paragraph("REQ: Request heading")
+    doc.add_paragraph("REQ1: Request heading")
     doc.add_paragraph("GLOBAL: Global heading")
-    doc.add_paragraph("附件：REQ: 项目清单")
+    doc.add_paragraph("附件：REQ1: 项目清单")
     doc.save(source)
     output_dir = tmp_path / "out"
     output_dir.mkdir()
@@ -433,7 +431,7 @@ def test_runtime_gongwen_route_uses_request_cleanup_for_headings_and_attachment_
     assert "# Request heading" in markdown
     assert "GLOBAL: Global heading" in markdown
     assert "项目清单" in markdown
-    assert "REQ:" not in markdown
+    assert "REQ1:" not in markdown
 
 
 class TestFormatFeatures:

@@ -68,7 +68,6 @@ class TextTab(BaseSettingsTab):
             t("settings.text.remove_numbering_tooltip", "Strip heading numbers when converting MD to DOCX"),
         )
         self.add_form_row(form1, "", self._remove_numbering)
-
         self._add_numbering = self.create_settings_toggle(
             t("settings.text.add_numbering", "Add numbering to headings"),
             t("settings.text.add_numbering_tooltip", "Add hierarchical numbering to headings in the output DOCX"),

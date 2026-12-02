@@ -57,6 +57,9 @@ def test_logical_reset_plan_stays_runtime_owned_and_shared_by_gui_cli() -> None:
     assert "document.style.table.md_to_docx.table_style_mode" in reset_plan_for_group("text").dotted_keys
     assert "conversion.code_detection.code_font" not in formatting_plan.dotted_keys
     assert "conversion.export.base64_compress_enabled" not in formatting_plan.dotted_keys
+    cleanup_key = "numbering.cleanup.settings.include_handwritten"
+    assert cleanup_key in reset_plan_for_group("text").dotted_keys
+    assert cleanup_key not in document_plan.dotted_keys
     assert document_plan.files == ()
     assert len(document_plan.dotted_keys) == 10
     assert "document.export_numbering_markers" in document_plan.dotted_keys
@@ -70,7 +73,7 @@ def test_logical_reset_plan_stays_runtime_owned_and_shared_by_gui_cli() -> None:
 
     precise_counts = {
         "general": 8,
-        "text": 17,
+        "text": 18,
         "proofread": 6,
         "formatting": 15,
         "markdown_input": 10,

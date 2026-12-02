@@ -155,7 +155,6 @@ REVIEWED_DYNAMIC_KEYS = {
         "f'editors.numbering_add.descriptions.{self.description_key}'",
     ): "Configured description with text fallback",
     ("widgets/settings/numbering_add_editor.py", "f'editors.numbering_add.level_{idx}'"): "Heading levels 1 through 9",
-    ("widgets/settings/numbering_clean_editor.py", "key"): "Configured name/description with text fallback",
     ("widgets/settings/proofread_transfer.py", "_CHANGE_LABEL_KEYS[change.kind]"): "Proofreading change-kind map",
     ("widgets/settings/software_tab.py", "label_key"): "Software priority and known-software maps",
     ("widgets/template_selector_tabbed.py", "label_key"): "Template format label map",

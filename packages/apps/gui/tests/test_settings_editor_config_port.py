@@ -83,29 +83,13 @@ def test_text_numbering_editors_write_the_injected_config_port(
             }
         },
     }
-    clean_rules = {
-        "settings": {"order": ["isolated_rule"]},
-        "rules": [
-            {
-                "id": "isolated_rule",
-                "enabled": True,
-                "pattern": "^isolated",
-                "description": "isolated",
-                "level": 1,
-                "is_system": False,
-            }
-        ],
-    }
 
     assert vm.persist_numbering_schemes_source(schemes) is True
-    assert vm.persist_numbering_clean_rules_source(clean_rules) is True
 
     injected_snapshot = injected.snapshot()
     assert injected_snapshot["numbering"]["add"]["settings"]["default_scheme"] == "isolated_scheme"
-    assert injected_snapshot["numbering"]["cleanup"]["settings"]["order"] == ["isolated_rule"]
     unrelated_snapshot = unrelated_loader.config.as_dict()
     assert "isolated_scheme" not in unrelated_snapshot["numbering"]["add"]["schemes"]
-    assert "isolated_rule" not in unrelated_snapshot["numbering"]["cleanup"]["settings"]["order"]
 
 
 def test_text_settings_apply_writes_only_the_injected_config_port(
@@ -137,6 +121,54 @@ def test_text_settings_apply_writes_only_the_injected_config_port(
     assert injected.get("numbering.add.schemes.apply_scheme.name") == "Apply Scheme"
     assert injected.get("text.numbering_scheme") == "apply_scheme"
     assert unrelated_loader.config.as_dict()["numbering"]["add"]["schemes"].get("apply_scheme") is None
+
+
+@pytest.mark.parametrize("origin", ["text", "document"])
+def test_handwritten_cleanup_checkbox_persists_through_the_injected_port(
+    qapp,
+    tmp_path: Path,
+    origin: str,
+) -> None:
+    from docwen_gui.widgets.settings.document_tab import DocumentTab
+    from docwen_gui.widgets.settings.text_tab import TextTab
+
+    user_dir = tmp_path / "injected"
+    cleanup_file = user_dir / "numbering" / "cleanup.toml"
+    cleanup_file.parent.mkdir(parents=True)
+    cleanup_file.write_text(
+        "[settings]\ninclude_handwritten = false\n\n[meta]\nkeep = true\n",
+        encoding="utf-8",
+    )
+    port = ConfigPortAdapter(base_dir=PROJECT_CONFIGS, user_dir=user_dir)
+    unrelated = ConfigPortAdapter(base_dir=PROJECT_CONFIGS, user_dir=tmp_path / "unrelated")
+    vm = _view_model(port)
+    vm.begin_session()
+    text_tab, document_tab = TextTab(vm), DocumentTab(vm)
+    try:
+        boxes = {
+            "text": text_tab._numbering_editors.include_handwritten_checkbox,
+            "document": document_tab._numbering_editors.include_handwritten_checkbox,
+        }
+        key = "numbering.cleanup.settings.include_handwritten"
+        assert all(not box.isChecked() for box in boxes.values())
+        boxes[origin].click()
+        assert all(box.isChecked() for box in boxes.values())
+        assert port.get(key) is False
+
+        vm.cancel_changes()
+        assert all(not box.isChecked() for box in boxes.values())
+        boxes[origin].click()
+        assert vm.apply_settings() is True
+        assert port.get(key) is True
+        assert unrelated.get(key) is False
+        saved = cleanup_file.read_text(encoding="utf-8")
+        assert "[meta]\nkeep = true" in saved
+
+        reopened = ConfigPortAdapter(base_dir=PROJECT_CONFIGS, user_dir=user_dir)
+        assert _view_model(reopened).config.text.include_handwritten_numbering is True
+    finally:
+        text_tab.close()
+        document_tab.close()
 
 
 def test_custom_numbering_scheme_deletion_round_trips(
@@ -331,7 +363,6 @@ def test_editor_save_failures_keep_child_dialogs_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from docwen_gui.widgets.settings.numbering_add_editor import NumberingAddDialog
-    from docwen_gui.widgets.settings.numbering_clean_editor import NumberingCleanDialog
     from docwen_gui.widgets.settings.proofread_tab import _TyposDictionaryEditor
 
     monkeypatch.setattr("PySide6.QtWidgets.QMessageBox.warning", lambda *_args, **_kwargs: None)
@@ -357,19 +388,8 @@ def test_editor_save_failures_keep_child_dialogs_open(
     assert add._save_to_disk() is False  # pyright: ignore[reportPrivateUsage]
     assert add.result() != int(QDialog.DialogCode.Accepted)
 
-    clean = NumberingCleanDialog(
-        config_data={
-            "settings": {"order": ["r1"]},
-            "rules": [{"id": "r1", "enabled": True, "pattern": "^x", "is_system": True}],
-        },
-        on_save=lambda _data: False,
-    )
-    assert clean._save() is False  # pyright: ignore[reportPrivateUsage]
-    assert clean.result() != int(QDialog.DialogCode.Accepted)
-
     typo.close()
     add.close()
-    clean.close()
 
 
 def test_settings_vm_rejects_unowned_editor_file_before_writing(tmp_path: Path) -> None:

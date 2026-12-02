@@ -11,7 +11,6 @@ template_name = "Русский Общий Шаблон"
 # 通用文本
 # =============================================================================
 [common]
-type_warning = "Предупреждение"
 action_file_count = "{action} (файлов: {count})"
 app_name = "DocWen"
 default = "По умолчанию"
@@ -297,6 +296,8 @@ output_format_hint = "При добавлении Markdown предпочтен�
 md_to_docx_section = "Нумерация (MD в DOCX)"
 remove_numbering = "Удалить старую нумерацию"
 remove_numbering_tooltip = "Удаляет существующую нумерацию в Markdown."
+include_handwritten_numbering = "Также удалять распространённую нумерацию, введённую вручную"
+include_handwritten_numbering_tooltip = "При очистке также удаляются распространённые префиксы, введённые вручную, например 1) и 一), даже если они не соответствуют ни одной включённой схеме."
 add_numbering = "Добавить новую нумерацию"
 add_numbering_tooltip = "Добавить иерархическую нумерацию к заголовкам выходного DOCX"
 scheme_label = "Схема:"
@@ -312,7 +313,6 @@ render_mode_hint = "Текст = записать номера в заголов
 numbering_settings_section = "Настройки нумерации"
 numbering_settings_desc = "«Входной текст» и «Входные документы» открывают одну глобальную конфигурацию нумерации. Сохранение в любом редакторе применяется сразу и не отменяется кнопкой «Отмена» в этом окне настроек."
 edit_numbering_add = "Изменить схемы добавления"
-edit_numbering_clean = "Изменить правила очистки"
 
 # 模板设置
 
@@ -322,7 +322,6 @@ edit_numbering_clean = "Изменить правила очистки"
 
 # 错误消息
 save_numbering_schemes_failed = "Не удалось сохранить схемы нумерации. Изменения не сохранены."
-save_numbering_clean_rules_failed = "Не удалось сохранить правила очистки нумерации. Изменения не сохранены."
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡
@@ -1326,7 +1325,8 @@ decoration_chapter = "Глава"
 
 # 验证消息
 validation_ok = "Формат корректен"
-validation_fixed_text = "Плейсхолдер не найден. На этом уровне будет показан только фиксированный текст."
+validation_fixed_text = "Этот шаблон может добавлять фиксированный текст. Очистка использует этот шаблон только при наличии метки нумерации DocWen."
+validation_cleanup_boundary = "Добавьте после номера явный разделитель, чтобы очистка могла распознать этот префикс даже без метки DocWen."
 validation_invalid_level = "Уровень '{level}' не является корректным числом."
 validation_level_out_of_range = "Уровень {level} вне диапазона. Используйте 1-9."
 validation_unknown_style = "Неизвестный стиль '{style}'."
@@ -1357,8 +1357,6 @@ copy = "Копировать"
 delete = "Удалить"
 move_up = "Вверх"
 move_down = "Вниз"
-save = "Сохранить"
-cancel = "Отмена"
 prompt = "Прим."
 select_item_first = "Пожалуйста, выберите элемент"
 cannot_delete = "Не удаляемый"
@@ -1366,50 +1364,7 @@ system_item_hint = "Системный элемент"
 confirm_delete = "Подтвердить удаление"
 confirm_delete_message = "Действительно удалить: {name}?"
 confirm_close = "Подтвердить закрытие"
-unsaved_changes_hint = "Несохраненные изменения"
 unsaved_close_message = "Действительно закрыть?"
-
-# 序号清理编辑器
-[editors.numbering_clean]
-level = "Уровень заголовка:"
-disabled = "Отключено"
-window_title = "Правила очистки"
-rule_list = "Правила"
-description = "Описание:"
-regex = "Регулярное выражение:"
-regex_test = "Тест"
-input = "Ввод:"
-result = "Результат:"
-new_rule = "Новый"
-copy_suffix = "(Копия)"
-match_success = "Совпадение"
-no_match = "Нет совпадения"
-regex_error = "Ошибка Regex"
-prompt = "Прим."
-
-# 清理规则名称
-enabled = "Включить правило"
-
-[editors.numbering_clean.names]
-chinese_unit_suffix = "Суффикс ед. кит."
-chinese_unit_prefix = "Префикс ед. кит."
-circled_numbers = "Числа в круге"
-bracket_number = "Числа в скобках"
-hierarchical = "Иерархический"
-number_separator = "Разделитель числа"
-legal_english = "Английский Юридический"
-letter_number = "Номер буквы"
-
-# 清理规则描述（用于编辑器中显示）
-[editors.numbering_clean.descriptions]
-chinese_unit_suffix_desc = "Глава X и т.д."
-chinese_unit_prefix_desc = "Часть X и т.д."
-circled_numbers_desc = "① и т.д."
-bracket_number_desc = "(1) и т.д."
-hierarchical_desc = "1.1 и т.д."
-number_separator_desc = "1. и т.д."
-legal_english_desc = "Chapter X и т.д."
-letter_number_desc = "A. и т.д."
 
 # 映射编辑器
 [editors.mapping]

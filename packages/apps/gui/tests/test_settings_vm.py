@@ -405,18 +405,7 @@ class TestApplyCancel:
                         }
                     },
                 },
-                "numbering_clean_rules": {
-                    "settings": {"order": ["r1"]},
-                    "rules": [
-                        {
-                            "id": "r1",
-                            "enabled": True,
-                            "pattern": r"^[0-9]+\. ",
-                            "description": "dot",
-                            "level": 1,
-                        }
-                    ],
-                },
+                "include_handwritten_numbering": True,
             },
         )
 
@@ -428,10 +417,10 @@ class TestApplyCancel:
         assert snapshot["text"]["numbering_scheme"] == "legal_standard"
         assert snapshot["numbering"]["add"]["settings"]["default_scheme"] == "legal_standard"
         assert snapshot["numbering"]["add"]["number_styles"]["legal_custom"]["name"] == "Legal Custom"
-        # Clean rules were persisted through the same injected loader.
+        # The handwritten-number preference is persisted through the same injected loader.
         saved = config_loader.get_file_dict("numbering/cleanup.toml")
-        rule_ids = [r.get("id") for r in saved.get("rules", []) if isinstance(r, dict)]
-        assert "r1" in rule_ids
+        assert saved["settings"]["include_handwritten"] is True
+        assert "rules" not in saved
 
     def test_apply_persists_gongwen_fields_enabled(self, vm: SettingsViewModel, config_port: ConfigPortAdapter) -> None:
         vm.set_field(SECTION_TEXT, "gongwen_fields_enabled", False)
@@ -485,9 +474,8 @@ class TestReset:
         assert vm.config.gui.theme == "light"
         assert vm.config.link.max_depth == 3
 
-    def test_reset_text_preserves_user_authored_editors(self, vm: SettingsViewModel) -> None:
-        """Reset Text defaults without discarding editor-owned draft data."""
-        # Verify the section maps to a group
+    def test_reset_text_restores_handwritten_cleanup_preference(self, vm: SettingsViewModel) -> None:
+        """Reset Text restores the cleanup preference while preserving unrelated specialized choices."""
         group = SettingsViewModel._SECTION_GROUP_MAP.get(SECTION_TEXT)  # type: ignore[attr-defined]
         assert group is not None
 
@@ -495,32 +483,17 @@ class TestReset:
 
         plan = reset_plan_for_group(group)
         assert "numbering/cleanup.toml" not in plan.files
+        assert "numbering.cleanup.settings.include_handwritten" in plan.dotted_keys
         assert "template_fill.gongwen_fields_enabled" not in plan.dotted_keys
 
-        # Set some custom clean rules to make them non-default
-        vm.set_field(
-            SECTION_TEXT,
-            "numbering_clean_rules",
-            {
-                "settings": {"order": ["my_rule"]},
-                "rules": [{"id": "my_rule", "pattern": "^test", "enabled": True, "description": "custom"}],
-            },
-        )
+        vm.set_field(SECTION_TEXT, "include_handwritten_numbering", True)
         vm.set_field(SECTION_TEXT, "gongwen_fields_enabled", False)
 
-        # Verify before reset
-        rules_before = vm.config.text.numbering_clean_rules or {}
-        rule_ids_before = {r["id"] for r in rules_before.get("rules", [])}
-        assert "my_rule" in rule_ids_before
-
-        # Reset text section
+        assert vm.config.text.include_handwritten_numbering is True
         ok = vm.reset_section(SECTION_TEXT)
-        assert ok is True
 
-        # User-authored editor drafts are outside the destructive reset plan.
-        rules_after = vm.config.text.numbering_clean_rules or {}
-        rule_ids_after = {r["id"] for r in rules_after.get("rules", [])}
-        assert "my_rule" in rule_ids_after
+        assert ok is True
+        assert vm.config.text.include_handwritten_numbering is False
         assert vm.config.text.gongwen_fields_enabled is False
         assert vm.config.dirty_sections == frozenset({SECTION_TEXT})
 

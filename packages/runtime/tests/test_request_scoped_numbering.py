@@ -28,20 +28,9 @@ def _numbering_snapshot(scheme_id: str, prefix: str) -> dict[str, Any]:
                         "enabled": True,
                         "is_system": False,
                         "locales": ["*"],
-                        "level_1": {"format": f"{prefix}-{{1.arabic_half}} "},
+                        "level_1": {"format": f"{prefix}-{{1.arabic_half}}: "},
                     }
                 },
-            },
-            "cleanup": {
-                "settings": {"order": [f"{scheme_id}_cleanup"]},
-                "rules": [
-                    {
-                        "id": f"{scheme_id}_cleanup",
-                        "enabled": True,
-                        "pattern": rf"^{prefix}:\s*",
-                        "level": 1,
-                    }
-                ],
             },
         },
     }
@@ -65,16 +54,11 @@ def _write_minimal_config_root(root: Path, marker: str) -> tuple[Path, Path]:
         "is_system = false\n"
         'locales = ["*"]\n'
         "[schemes.shared.level_1]\n"
-        f'format = "{marker}-{{1.arabic_half}} "\n',
+        f'format = "{marker}-{{1.arabic_half}}: "\n',
         encoding="utf-8",
     )
     (configs_dir / "numbering" / "cleanup.toml").write_text(
-        '[settings]\norder = ["shared_cleanup"]\n'
-        "[[rules]]\n"
-        'id = "shared_cleanup"\n'
-        "enabled = true\n"
-        f"pattern = '^{marker}:\\s*'\n"
-        "level = 1\n",
+        "[settings]\ninclude_handwritten = false\n",
         encoding="utf-8",
     )
     return configs_dir, user_dir
@@ -122,11 +106,11 @@ class _CaptureNumberingPlugin:
         probe_prefix = str(context.request.options.get("probe_prefix", scheme_id))
         other_prefix = str(context.request.options.get("other_prefix", "UNMATCHED"))
         own_result = strip_heading_prefix(
-            f"{probe_prefix}: Title",
+            f"{probe_prefix}-7: Title",
             rules=context.heading_cleanup_rules,
         )
         other_result = strip_heading_prefix(
-            f"{other_prefix}: Title",
+            f"{other_prefix}-7: Title",
             rules=context.heading_cleanup_rules,
         )
         captured = (
@@ -190,44 +174,59 @@ def test_task_manager_rebuilds_numbering_and_cleanup_from_each_request_snapshot(
     assert plugin.seen == {
         "request-0-A": (
             "A",
-            "A-{1.arabic_half} ",
-            ("A: ", "Title"),
-            ("", "UNMATCHED: Title"),
+            "A-{1.arabic_half}: ",
+            ("A-7: ", "Title"),
+            ("", "UNMATCHED-7: Title"),
             True,
         ),
         "request-1-B": (
             "B",
-            "B-{1.arabic_half} ",
-            ("B: ", "Title"),
-            ("", "UNMATCHED: Title"),
+            "B-{1.arabic_half}: ",
+            ("B-7: ", "Title"),
+            ("", "UNMATCHED-7: Title"),
             True,
         ),
         "request-2-A": (
             "A",
-            "A-{1.arabic_half} ",
-            ("A: ", "Title"),
-            ("", "UNMATCHED: Title"),
+            "A-{1.arabic_half}: ",
+            ("A-7: ", "Title"),
+            ("", "UNMATCHED-7: Title"),
             True,
         ),
     }
 
 
-def test_cleanup_rule_builder_orders_rules_and_treats_empty_snapshot_as_explicit_empty() -> None:
+def test_cleanup_builder_uses_all_enabled_scheme_templates_in_declared_order() -> None:
+    from docwen_core.text.heading_numbering import strip_heading_prefix
     from docwen_runtime.config import build_heading_cleanup_rules
 
     snapshot = _numbering_snapshot("request", "REQ")
-    snapshot["numbering"]["cleanup"] = {
-        "settings": {"order": ["second", "first"]},
-        "rules": [
-            {"id": "first", "enabled": True, "pattern": "^ONE", "level": 1},
-            {"id": "second", "enabled": True, "pattern": "^TWO", "level": 2},
-        ],
+    snapshot["numbering"]["add"]["settings"]["order"] = ["second", "first", "disabled"]
+    snapshot["numbering"]["add"]["schemes"] = {
+        "first": {"enabled": True, "level_1": {"format": "ONE-{1.arabic_half}: "}},
+        "second": {"enabled": True, "level_2": {"format": "TWO-{2.arabic_half}) "}},
+        "disabled": {"enabled": False, "level_1": {"format": "NO-{1.arabic_half}: "}},
+        "fixed": {"enabled": True, "level_1": {"format": "附录"}},
     }
-
     rules = build_heading_cleanup_rules(snapshot)
+    assert [rule[0] for rule in rules] == ["scheme:second:level_2", "scheme:first:level_1"]
+    assert strip_heading_prefix("ONE-7: Title", rules=rules) == ("ONE-7: ", "Title")
+    assert strip_heading_prefix("TWO-3) Title", rules=rules) == ("TWO-3) ", "Title")
+    assert strip_heading_prefix("NO-7: Title", rules=rules) == ("", "NO-7: Title")
+    assert strip_heading_prefix("附录说明", rules=rules) == ("", "附录说明")
 
-    assert [rule[0] for rule in rules] == ["second", "first"]
-    assert build_heading_cleanup_rules({"numbering": {"cleanup": {"rules": []}}}) == ()
+
+def test_handwritten_number_recognition_is_an_independent_opt_in() -> None:
+    from docwen_core.text.heading_numbering import strip_heading_prefix
+    from docwen_runtime.config import build_heading_cleanup_rules
+
+    snapshot = _numbering_snapshot("request", "REQ")
+    snapshot["numbering"]["cleanup"] = {"settings": {"include_handwritten": False}}
+    disabled = build_heading_cleanup_rules(snapshot)
+    assert strip_heading_prefix("① Manual title", rules=disabled) == ("", "① Manual title")
+    snapshot["numbering"]["cleanup"]["settings"]["include_handwritten"] = True
+    enabled = build_heading_cleanup_rules(snapshot)
+    assert strip_heading_prefix("① Manual title", rules=enabled) == ("①", " Manual title")
 
 
 def test_concurrent_requests_keep_numbering_and_cleanup_snapshots_isolated(tmp_path) -> None:
@@ -266,16 +265,16 @@ def test_concurrent_requests_keep_numbering_and_cleanup_snapshots_isolated(tmp_p
     assert plugin.seen == {
         "concurrent-A": (
             "shared",
-            "A-{1.arabic_half} ",
-            ("A: ", "Title"),
-            ("", "B: Title"),
+            "A-{1.arabic_half}: ",
+            ("A-7: ", "Title"),
+            ("", "B-7: Title"),
             True,
         ),
         "concurrent-B": (
             "shared",
-            "B-{1.arabic_half} ",
-            ("B: ", "Title"),
-            ("", "A: Title"),
+            "B-{1.arabic_half}: ",
+            ("B-7: ", "Title"),
+            ("", "A-7: Title"),
             True,
         ),
     }
@@ -315,16 +314,16 @@ def test_two_config_loaders_cannot_rebind_a_frozen_request_snapshot(tmp_path) ->
     assert plugin.seen == {
         "loader-A": (
             "shared",
-            "A-{1.arabic_half} ",
-            ("A: ", "Title"),
-            ("", "B: Title"),
+            "A-{1.arabic_half}: ",
+            ("A-7: ", "Title"),
+            ("", "B-7: Title"),
             True,
         ),
         "loader-B": (
             "shared",
-            "B-{1.arabic_half} ",
-            ("B: ", "Title"),
-            ("", "A: Title"),
+            "B-{1.arabic_half}: ",
+            ("B-7: ", "Title"),
+            ("", "A-7: Title"),
             True,
         ),
     }
@@ -349,7 +348,9 @@ def test_config_loader_reload_does_not_publish_process_global_cleanup_rules(tmp_
         assert not hasattr(heading_numbering, stale_api)
 
 
-def test_task_manager_passes_explicit_empty_cleanup_without_fallback(tmp_path) -> None:
+def test_task_manager_keeps_enabled_scheme_cleanup_without_handwritten_settings(
+    tmp_path,
+) -> None:
     from docwen_core.models.file_ref import FileRef
     from docwen_core.models.request import ConversionRequest
 
@@ -377,9 +378,9 @@ def test_task_manager_passes_explicit_empty_cleanup_without_fallback(tmp_path) -
     assert plugin.seen == {
         "explicit-empty": (
             "empty",
-            "EMPTY-{1.arabic_half} ",
-            ("", "STALE: Title"),
-            ("", "EMPTY: Title"),
+            "EMPTY-{1.arabic_half}: ",
+            ("", "STALE-7: Title"),
+            ("EMPTY-7: ", "Title"),
             True,
         )
     }
@@ -408,8 +409,8 @@ def test_task_manager_without_snapshot_passes_immutable_empty_cleanup_rules(tmp_
         "no-snapshot": (
             "",
             "",
-            ("", "STALE: Title"),
-            ("", "OTHER: Title"),
+            ("", "STALE-7: Title"),
+            ("", "OTHER-7: Title"),
             True,
         )
     }

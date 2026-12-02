@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtWidgets import QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget
+from PySide6.QtWidgets import QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QWidget
 
 from docwen_core.mermaid_render import render_mermaid_png
 from docwen_core.mermaid_runtime import inspect_mermaid_runtime
@@ -16,6 +16,7 @@ from docwen_core.mermaid_runtime import inspect_mermaid_runtime
 from ...i18n import t
 from ...qt_bridge.background_operation import BackgroundOperation
 from ...view_models.settings_vm import SECTION_FORMATTING, SettingsViewModel
+from ..action_button import ActionButton
 
 if TYPE_CHECKING:
     from .base_tab import BaseSettingsTab
@@ -33,7 +34,7 @@ class MermaidControls(QWidget):
         self.path = QLineEdit()
         self.path.setObjectName("formattingMermaidPath")
         self.path.setPlaceholderText(t("settings.formatting.mermaid_auto"))
-        browse = QPushButton(t("settings.formatting.mermaid_browse"))
+        browse = ActionButton(t("settings.formatting.mermaid_browse"))
         browse.clicked.connect(self._browse)
         layout.addWidget(self.path, 1)
         layout.addWidget(browse)
@@ -48,7 +49,7 @@ class MermaidControls(QWidget):
             ("mermaid_test", t("settings.formatting.mermaid_test"), self.test_render),
             ("mermaid_install", t("settings.formatting.mermaid_install"), self._instructions),
         ):
-            button = QPushButton(label)
+            button = ActionButton(label)
             button.setObjectName(key)
             button.clicked.connect(callback)
             form.addRow(button)

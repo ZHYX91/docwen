@@ -11,7 +11,6 @@ template_name = "Deutsche Allgemeine Vorlage"
 # 通用文本
 # =============================================================================
 [common]
-type_warning = "Warnung"
 action_file_count = "{action} ({count} Dateien)"
 app_name = "DocWen"
 default = "Standard"
@@ -297,6 +296,8 @@ output_format_hint = "Beim Hinzufügen von Markdown werden Vorlagen dieses Typs 
 md_to_docx_section = "Nummerierung (MD zu DOCX)"
 remove_numbering = "Alte Nummerierung entfernen"
 remove_numbering_tooltip = "Entfernt vorhandene Nummerierung im Markdown."
+include_handwritten_numbering = "Auch gängige manuell eingegebene Nummerierungen entfernen"
+include_handwritten_numbering_tooltip = "Die Bereinigung entfernt auch gängige manuell eingegebene Präfixe wie 1) und 一), selbst wenn sie zu keinem aktivierten Nummerierungsschema passen."
 add_numbering = "Neue Nummerierung hinzufügen"
 add_numbering_tooltip = "Hierarchische Nummerierung zu Überschriften im ausgegebenen DOCX hinzufügen"
 scheme_label = "Schema:"
@@ -312,7 +313,6 @@ render_mode_hint = "Text = Nummern in Überschriften schreiben; DOCX-nativ = meh
 numbering_settings_section = "Nummerierungseinstellungen"
 numbering_settings_desc = "„Eingehender Text“ und „Eingehende Dokumente“ öffnen dieselbe globale Nummerierungskonfiguration. Speichern in einem Editor wirkt sofort und wird durch Abbrechen in diesem Einstellungsfenster nicht rückgängig gemacht."
 edit_numbering_add = "Hinzufügeschemata bearbeiten"
-edit_numbering_clean = "Bereinigungsregeln bearbeiten"
 
 # 模板设置
 
@@ -322,7 +322,6 @@ edit_numbering_clean = "Bereinigungsregeln bearbeiten"
 
 # 错误消息
 save_numbering_schemes_failed = "Die Nummerierungsschemata konnten nicht gespeichert werden. Die Änderungen wurden nicht gespeichert."
-save_numbering_clean_rules_failed = "Die Regeln zum Bereinigen der Nummerierung konnten nicht gespeichert werden. Die Änderungen wurden nicht gespeichert."
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡
@@ -1326,7 +1325,8 @@ decoration_chapter = "Kapitel"
 
 # 验证消息
 validation_ok = "Format ist gültig"
-validation_fixed_text = "Kein Platzhalter gefunden. Diese Ebene zeigt nur festen Text an."
+validation_fixed_text = "Diese Vorlage kann festen Text hinzufügen. Bei der Bereinigung wird diese Vorlage nur verwendet, wenn eine DocWen-Nummerierungsmarkierung vorhanden ist."
+validation_cleanup_boundary = "Fügen Sie nach der Nummer ein eindeutiges Trennzeichen ein, damit die Bereinigung dieses Präfix auch ohne DocWen-Markierung erkennt."
 validation_invalid_level = "Ebene '{level}' ist keine gültige Zahl."
 validation_level_out_of_range = "Ebene {level} liegt außerhalb des Bereichs. Verwenden Sie 1-9."
 validation_unknown_style = "Unbekannter Stil '{style}'."
@@ -1357,8 +1357,6 @@ copy = "Kopieren"
 delete = "Löschen"
 move_up = "Hoch"
 move_down = "Runter"
-save = "Speichern"
-cancel = "Abbrechen"
 prompt = "Hinweis"
 select_item_first = "Bitte Element wählen"
 cannot_delete = "Nicht löschbar"
@@ -1366,50 +1364,7 @@ system_item_hint = "Systemelement"
 confirm_delete = "Löschen bestätigen"
 confirm_delete_message = "Wirklich löschen: {name}?"
 confirm_close = "Schließen bestätigen"
-unsaved_changes_hint = "Ungespeicherte Änderungen"
 unsaved_close_message = "Wirklich schließen?"
-
-# 序号清理编辑器
-[editors.numbering_clean]
-level = "Überschriftenebene:"
-disabled = "Deaktiviert"
-window_title = "Bereinigungsregeln"
-rule_list = "Regeln"
-description = "Beschreibung:"
-regex = "Regex:"
-regex_test = "Test"
-input = "Eingabe:"
-result = "Ergebnis:"
-new_rule = "Neu"
-copy_suffix = "(Kopie)"
-match_success = "Treffer"
-no_match = "Kein Treffer"
-regex_error = "Regex Fehler"
-prompt = "Hinweis"
-
-# 清理规则名称
-enabled = "Regel aktivieren"
-
-[editors.numbering_clean.names]
-chinese_unit_suffix = "Chin. Einheit Suffix"
-chinese_unit_prefix = "Chin. Einheit Präfix"
-circled_numbers = "Eingekreiste Zahlen"
-bracket_number = "Klammerzahlen"
-hierarchical = "Hierarchisch"
-number_separator = "Zahlentrenner"
-legal_english = "Englisch Rechtlich"
-letter_number = "Buchstabennummer"
-
-# 清理规则描述（用于编辑器中显示）
-[editors.numbering_clean.descriptions]
-chinese_unit_suffix_desc = "Kapitel X etc."
-chinese_unit_prefix_desc = "Teil X etc."
-circled_numbers_desc = "① usw."
-bracket_number_desc = "(1) usw."
-hierarchical_desc = "1.1 usw."
-number_separator_desc = "1. usw."
-legal_english_desc = "Chapter X etc."
-letter_number_desc = "A. usw."
 
 # 映射编辑器
 [editors.mapping]

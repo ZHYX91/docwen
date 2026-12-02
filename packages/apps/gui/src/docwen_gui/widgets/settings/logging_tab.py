@@ -27,6 +27,7 @@ from docwen_gui.styles.ui_scale import set_metric
 from ...i18n import t
 from ...styles.theme_semantics import apply_theme_class
 from ...view_models.settings_vm import SECTION_LOGGING, SettingsViewModel
+from ..action_button import ActionButton
 from .base_tab import BaseSettingsTab
 
 
@@ -138,7 +139,7 @@ class LoggingTab(BaseSettingsTab):
         )
         self._dir_edit.textChanged.connect(self._on_directory_changed)
         dir_layout.addWidget(self._dir_edit, 1)
-        self._browse_btn = QPushButton(t("common.browse", "Browse"), self._scroll_container)
+        self._browse_btn = ActionButton(t("common.browse", "Browse"), self._scroll_container)
         self._browse_btn.clicked.connect(self._browse_directory)
         dir_layout.addWidget(self._browse_btn)
         self.add_form_row(f3, t("settings.logging.custom_directory_label", "Custom Directory:"), dir_row)
@@ -164,12 +165,12 @@ class LoggingTab(BaseSettingsTab):
         btn_layout = QHBoxLayout(btn_row)
         btn_layout.setContentsMargins(0, 0, 0, 0)
         set_metric(btn_layout, "setSpacing", Spacing.CONTROL_GAP)
-        copy_btn = QPushButton(t("info_area.copy_path", "Copy path"), btn_row)
+        copy_btn = ActionButton(t("info_area.copy_path", "Copy path"), btn_row)
         copy_btn.setObjectName("settingsLoggingCopyPathButton")
         apply_theme_class(copy_btn, "secondary")
         copy_btn.clicked.connect(self._copy_path)
         btn_layout.addWidget(copy_btn)
-        open_btn = QPushButton(t("settings.logging.open_directory", "Open Directory"), btn_row)
+        open_btn = ActionButton(t("settings.logging.open_directory", "Open Directory"), btn_row)
         open_btn.setObjectName("settingsLoggingOpenDirectoryButton")
         apply_theme_class(open_btn, "secondary")
         open_btn.clicked.connect(self._open_directory)

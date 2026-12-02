@@ -1,4 +1,4 @@
-"""Shipped request cleanup cannot consume copy IDs before metadata parsing."""
+"""Configured heading cleanup cannot consume copy IDs before metadata parsing."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from PIL import Image
 
 from docwen_bundle.config_port import ConfigPortAdapter
 from docwen_bundle.runtime_factory import create_runtime_port
+from docwen_core.text.heading_numbering import detect_heading_prefix
+from docwen_runtime.config import build_heading_cleanup_rules
 from docwen_runtime.config.loader import ConfigLoader
 from tests.integration.test_formula_and_gongwen_source_content import _body, _bundle, _math, _r, _title, _xml
 
@@ -27,19 +29,28 @@ _NS = {"w": _W, "m": _M}
 
 @pytest.fixture
 def configured_ports(tmp_path: Path) -> tuple[Any, ConfigPortAdapter]:
+    # Exercise an actual overlap with three configured delimiters. The built-in
+    # handwritten rule deliberately leaves zero-padded identifiers alone.
+    schemes = {
+        f"copy_label_{name}": {"enabled": True, "level_3": {"format": f"00{{3.arabic_half}}{space}"}}
+        for name, space in (("ascii_space", " "), ("tab", "\t"), ("ideographic_space", "\u3000"))
+    }
     loader = ConfigLoader(
         base_dir=Path(__file__).resolve().parents[2] / "configs",
         user_dir=tmp_path / "user-config",
+        runtime_overrides={"numbering": {"add": {"schemes": schemes}}},
     )
     port = ConfigPortAdapter(loader)
-    rules = port.snapshot()["numbering"]["cleanup"]["rules"]
-    assert any(rule["id"] == "arabic_space" and rule["enabled"] for rule in rules)
+    rules = build_heading_cleanup_rules(port.snapshot())
+    for space in (" ", "\t", "\u3000"):
+        prefix = detect_heading_prefix(f"001{space}工作范围", rules=rules)
+        assert prefix is not None and prefix.clean_text == "工作范围" and prefix.numbering_level == 3
     return create_runtime_port(config_loader=loader), port
 
 
 @pytest.mark.parametrize("separator", ["", " ", "\u3000"], ids=["compact", "ascii-space", "ideographic-space"])
 @pytest.mark.parametrize("number", ["国发〔2024〕1号", "国发〔2024〕 1号", "国发2024-1号"])
-def test_typed_header_owns_copy_id_before_shipped_heading_cleanup(
+def test_typed_header_owns_copy_id_before_configured_heading_cleanup(
     configured_ports: tuple[Any, ConfigPortAdapter], tmp_path: Path, separator: str, number: str
 ) -> None:
     runtime, config_port = configured_ports
@@ -67,7 +78,7 @@ def test_typed_header_owns_copy_id_before_shipped_heading_cleanup(
 
 
 @pytest.mark.parametrize("authored", ["001 国发〔2024〕号", "001 国发2024-号"])
-def test_uncertain_header_keeps_complete_source_under_shipped_cleanup(
+def test_uncertain_header_keeps_complete_source_under_configured_cleanup(
     configured_ports: tuple[Any, ConfigPortAdapter], tmp_path: Path, authored: str
 ) -> None:
     runtime, config_port = configured_ports
@@ -136,7 +147,7 @@ def test_formula_bearing_header_does_not_lose_copy_prefix_or_resource_with_real_
     assert any(d.code == "GONGWEN-SOURCE-CONTENT-PRESERVED" for d in result.diagnostics)
 
 
-def test_ordinary_heading_cleanup_still_uses_the_same_shipped_request_rules(
+def test_ordinary_heading_cleanup_still_uses_the_same_configured_request_rules(
     configured_ports: tuple[Any, ConfigPortAdapter], tmp_path: Path
 ) -> None:
     runtime, config_port = configured_ports

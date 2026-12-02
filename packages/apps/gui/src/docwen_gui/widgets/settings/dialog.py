@@ -30,7 +30,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QPushButton,
     QScrollArea,
     QSpinBox,
     QTabWidget,
@@ -41,6 +40,7 @@ from PySide6.QtWidgets import (
 from docwen_gui.i18n import t
 from docwen_gui.styles.design_tokens import Sizing, Spacing
 from docwen_gui.styles.ui_scale import dp, set_metric
+from docwen_gui.widgets.action_button import ActionButton
 from docwen_gui.widgets.value_controls import ScrollSafeComboBox
 
 from ...styles.theme_semantics import apply_theme_class
@@ -511,7 +511,7 @@ class SettingsDialog(QDialog):
         set_metric(action_row, "setContentsMargins", 0, 4, 0, 0)
         set_metric(action_row, "setSpacing", 8)
 
-        reset_tab_btn = QPushButton(t("settings.reset.tab_button"), self)
+        reset_tab_btn = ActionButton(t("settings.reset.tab_button"), self)
         reset_tab_btn.setObjectName("settingsResetTabButton")
         set_metric(reset_tab_btn, "setMinimumHeight", ACTION_BUTTON_MIN_HEIGHT)
         set_metric(reset_tab_btn, "setMinimumWidth", RESET_TAB_BUTTON_MIN_WIDTH)
@@ -520,7 +520,7 @@ class SettingsDialog(QDialog):
         self._tab_widget.currentChanged.connect(lambda _: reset_tab_btn.setEnabled(self._can_reset_current_page()))
         reset_tab_btn.setEnabled(self._can_reset_current_page())
 
-        reset_all_btn = QPushButton(t("settings.reset.all_button"), self)
+        reset_all_btn = ActionButton(t("settings.reset.all_button"), self)
         reset_all_btn.setObjectName("settingsResetAllButton")
         set_metric(reset_all_btn, "setMinimumHeight", ACTION_BUTTON_MIN_HEIGHT)
         set_metric(reset_all_btn, "setMinimumWidth", RESET_ALL_BUTTON_MIN_WIDTH)

@@ -85,6 +85,13 @@ class SettingsCheckBox(CheckBox):
         if QCheckBox.text(self) != rendered:
             super().setText(rendered)
             self.updateGeometry()
+        # Nested form/card layouts may keep a spanning row at its natural
+        # one-line height even when heightForWidth reports wrapped content.
+        # Keep the minimum in sync, including shrinking again after widening.
+        minimum_height = self.heightForWidth(self.width())
+        if self.minimumHeight() != minimum_height:
+            self.setMinimumHeight(minimum_height)
+            self.updateGeometry()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

@@ -1848,6 +1848,8 @@ class DocxToMarkdownConverter:
                         if start < 0:
                             raise ValueError("heading cleanup prefix is outside the visible source text")
                         end = start + len(numbering)
+                        while end < len(visible_paragraph_text) and visible_paragraph_text[end] in " \t\u00a0\u3000":
+                            end += 1
                         cursor = 0
 
                         def _remove_source_prefix(fragment: str) -> str:

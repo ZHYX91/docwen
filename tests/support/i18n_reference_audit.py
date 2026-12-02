@@ -142,19 +142,6 @@ _NUMBERING_ADD_DESCRIPTION_KEYS = _keys(
     "editors.numbering_add.descriptions.", {"hierarchical_standard_desc", "hierarchical_h2_start_desc"}
 )
 _NUMBERING_LEVEL_KEYS = _keys("editors.numbering_add.level_", tuple(str(value) for value in range(1, 10)))
-_NUMBERING_CLEAN_NAMES = {
-    "chinese_unit_suffix",
-    "number_separator",
-    "bracket_number",
-    "circled_numbers",
-    "hierarchical",
-    "chinese_unit_prefix",
-    "legal_english",
-    "letter_number",
-}
-_NUMBERING_CLEAN_KEYS = _keys("editors.numbering_clean.names.", _NUMBERING_CLEAN_NAMES) | _keys(
-    "editors.numbering_clean.descriptions.", {f"{name}_desc" for name in _NUMBERING_CLEAN_NAMES}
-)
 _FORMATTING_KEYS = frozenset(
     f"settings.formatting.syntax.{kind}_{form}"
     for kind in ("strikethrough", "highlight", "superscript", "subscript")
@@ -466,10 +453,6 @@ DYNAMIC_CALL_CONTRACTS: Mapping[tuple[str, str], DynamicCallContract] = {
         "f'editors.numbering_add.level_{idx}'",
     ): _contract(2, _NUMBERING_LEVEL_KEYS, "literal range(1, 10) level editor"),
     (
-        "packages/apps/gui/src/docwen_gui/widgets/settings/numbering_clean_editor.py",
-        "key",
-    ): _contract(2, _NUMBERING_CLEAN_KEYS, "allowlisted cleanup.toml name/description fields"),
-    (
         "packages/apps/gui/src/docwen_gui/widgets/template_selector_tabbed.py",
         "'components.template_selector_tabbed.document_templates' if template_type == 'docx' else "
         "'components.template_selector_tabbed.spreadsheet_templates'",
@@ -559,7 +542,7 @@ def _parse_python(path: Path) -> ast.AST:
 
 
 def semantic_numbering_keys(project_root: Path) -> set[str]:
-    """Read only the two reviewed numbering translation-key fields."""
+    """Read only the scheme name and description translation keys."""
 
     used: set[str] = set()
     add_path = project_root / "configs" / "numbering" / "add.toml"
@@ -577,20 +560,6 @@ def semantic_numbering_keys(project_root: Path) -> set[str]:
                 if isinstance(description_key, str) and description_key:
                     used.add(f"editors.numbering_add.descriptions.{description_key}")
 
-    cleanup_path = project_root / "configs" / "numbering" / "cleanup.toml"
-    if cleanup_path.exists():
-        cleanup_doc = tomllib.loads(cleanup_path.read_text(encoding="utf-8"))
-        rules = cleanup_doc.get("rules", [])
-        if isinstance(rules, list):
-            for rule in rules:
-                if not isinstance(rule, Mapping):
-                    continue
-                name_key = rule.get("name_key")
-                description_key = rule.get("description_key")
-                if isinstance(name_key, str) and name_key:
-                    used.add(f"editors.numbering_clean.names.{name_key}")
-                if isinstance(description_key, str) and description_key:
-                    used.add(f"editors.numbering_clean.descriptions.{description_key}")
     return used
 
 

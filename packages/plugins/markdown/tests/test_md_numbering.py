@@ -23,9 +23,10 @@ _MD_NUMBERING_OLD_SYSTEM_FIXTURE = (
 _DEFAULT_CLEANUP_RULES = build_heading_cleanup_rules(
     {
         "numbering": {
+            "add": tomllib.loads((_PROJECT_ROOT / "configs" / "numbering" / "add.toml").read_text(encoding="utf-8")),
             "cleanup": tomllib.loads(
                 (_PROJECT_ROOT / "configs" / "numbering" / "cleanup.toml").read_text(encoding="utf-8")
-            )
+            ),
         }
     }
 )
@@ -431,9 +432,19 @@ class TestOldSystemMdNumberingFixture:
 
     @pytest.mark.contract
     def test_md_numbering_matches_old_system_semantic_fixture(self):
-        """Current processor matches old Tk/PySide6 remove/add numbering semantics."""
+        """Opt-in handwritten cleanup retains the frozen historical semantics."""
         fixture = _load_md_numbering_old_system_fixture()
         processor = MdNumberingProcessor()
+        historical_cleanup_rules = build_heading_cleanup_rules(
+            {
+                "numbering": {
+                    "add": tomllib.loads(
+                        (_PROJECT_ROOT / "configs" / "numbering" / "add.toml").read_text(encoding="utf-8")
+                    ),
+                    "cleanup": {"settings": {"include_handwritten": True}},
+                }
+            }
+        )
 
         for case_name, case in fixture["cases"].items():
             if case_name == "invalid_scheme_falls_back_gongwen":
@@ -450,7 +461,7 @@ class TestOldSystemMdNumberingFixture:
                     "numbering_scheme": options["numbering_scheme"],
                 },
                 numbering_registry=repository_numbering_registry(),
-                heading_cleanup_rules=_DEFAULT_CLEANUP_RULES,
+                heading_cleanup_rules=historical_cleanup_rules,
             )
 
             result = processor.convert(ctx)
@@ -650,6 +661,7 @@ class TestOldSystemMdNumberingFixture:
             config_snapshot=ConfigLoader(
                 base_dir=_PROJECT_ROOT / "configs",
                 user_dir=tmp_path / "request-config",
+                runtime_overrides={"numbering": {"cleanup": {"settings": {"include_handwritten": True}}}},
             ).config.as_dict(),
         )
 

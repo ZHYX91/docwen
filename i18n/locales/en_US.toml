@@ -88,7 +88,6 @@ request_output = "Output: {value}"
 merge_result_summary = "{source} / {sheet} · {mode}: added {added}, replaced {replaced}, skipped {skipped}, combined {combined}; unknown values 0. Source locations are in task details."
 merge_formula_cache_missing = "Merge stopped because a formula has no saved result. Recalculate and save the workbook in a spreadsheet application, then retry. See failure details for the file and cell locations."
 [common]
-type_warning = "Warning"
 action_file_count = "{action} ({count} files)"
 app_name = "DocWen"
 default = "Default"
@@ -374,6 +373,8 @@ output_format_hint = "When Markdown is added, prefer templates of this type. Thi
 md_to_docx_section = "Heading Numbering (Markdown to Document)"
 remove_numbering = "Remove original Markdown heading numbering by default"
 remove_numbering_tooltip = "Remove existing heading numbering in Markdown when converting MD to DOCX"
+include_handwritten_numbering = "Also remove common handwritten numbering"
+include_handwritten_numbering_tooltip = "Cleanup also removes common manually typed prefixes, such as 1) and 一), even when they do not match any enabled numbering scheme."
 add_numbering = "Add new heading numbering by default"
 add_numbering_tooltip = "Add hierarchical numbering to headings in the output DOCX"
 scheme_label = "Default numbering scheme:"
@@ -389,7 +390,6 @@ render_mode_hint = "Text = write numbers into headings; DOCX native = use DOCX m
 numbering_settings_section = "Numbering Settings"
 numbering_settings_desc = "Incoming text and Incoming documents open the same global numbering configuration. Saving in either editor takes effect immediately and is not undone by Cancel in this Settings window."
 edit_numbering_add = "Edit heading numbering add schemes"
-edit_numbering_clean = "Edit heading numbering cleanup rules"
 
 # 模板设置
 
@@ -399,7 +399,6 @@ edit_numbering_clean = "Edit heading numbering cleanup rules"
 
 # 错误消息
 save_numbering_schemes_failed = "Failed to save numbering schemes to disk. Changes were not saved."
-save_numbering_clean_rules_failed = "Failed to save numbering cleanup rules to disk. Changes were not saved."
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡
@@ -1398,7 +1397,8 @@ decoration_chapter = "Chapter Format"
 
 # 验证消息
 validation_ok = "Format is valid"
-validation_fixed_text = "No placeholder found. This level will display fixed text only."
+validation_fixed_text = "This template can add fixed text. Cleanup uses this template only when DocWen’s numbering marker is present."
+validation_cleanup_boundary = "Add a clear separator after the number so cleanup can recognize this prefix without a DocWen marker."
 validation_invalid_level = "Level '{level}' is not a valid number."
 validation_level_out_of_range = "Level {level} is out of range. Use 1-9."
 validation_unknown_style = "Unknown style '{style}'."
@@ -1429,8 +1429,6 @@ copy = "Copy"
 delete = "Delete"
 move_up = "Move Up"
 move_down = "Move Down"
-save = "Save"
-cancel = "Cancel"
 prompt = "Info"
 select_item_first = "Please select an item first"
 cannot_delete = "Cannot Delete"
@@ -1438,49 +1436,7 @@ system_item_hint = "System items cannot be deleted, only disabled"
 confirm_delete = "Confirm Delete"
 confirm_delete_message = "Are you sure you want to delete '{name}'?"
 confirm_close = "Confirm Close"
-unsaved_changes_hint = "Unsaved changes"
 unsaved_close_message = "There are unsaved changes. Are you sure you want to close?"
-
-# 序号清理编辑器
-[editors.numbering_clean]
-level = "Heading level:"
-disabled = "Disabled"
-window_title = "Cleanup Rules Editor"
-rule_list = "Rule List"
-description = "Description:"
-enabled = "Enabled"
-regex = "Regex:"
-regex_test = "Regex Test"
-input = "Input:"
-result = "Result:"
-new_rule = "New Rule"
-copy_suffix = "(Copy)"
-match_success = "Match Success"
-no_match = "No Match"
-regex_error = "Regex Error"
-prompt = "Info"
-
-# 清理规则名称
-[editors.numbering_clean.names]
-chinese_unit_suffix = "Chinese [Di-X-Unit] Format"
-chinese_unit_prefix = "Chinese [Unit-X] Format"
-circled_numbers = "Circled Numbers"
-bracket_number = "Bracket Numbers"
-hierarchical = "Hierarchical Numbers"
-number_separator = "Number with Separator"
-legal_english = "English Chapter Format"
-letter_number = "Letter Numbers"
-
-# 清理规则描述（用于编辑器中显示）
-[editors.numbering_clean.descriptions]
-chinese_unit_suffix_desc = "Match: 第X回/篇/册/卷/部/集/期/编/章/节/条/款/项/目 + space"
-chinese_unit_prefix_desc = "Match: 卷/篇/册/部/集/期/编/章/节/回 + number + space"
-circled_numbers_desc = "Match: ①-㊿, ❶-⓴, ⓵-⓾, ㈠-㈩ circled numbers + optional separator"
-bracket_number_desc = "Match: (1), （一）, 1), 一） etc. + optional separator"
-hierarchical_desc = "Match: 1.1 / 1.1.1 / 1.1.1.1 etc. + optional separator"
-number_separator_desc = "Match: 1. / 2、/ 一、/ 二, etc. + optional space"
-legal_english_desc = "Match: Chapter/Part/Volume/Book/Section + number/roman numeral"
-letter_number_desc = "Match: A. / A) / (A) / a. / a) letter numbering"
 
 # 映射编辑器
 [editors.mapping]

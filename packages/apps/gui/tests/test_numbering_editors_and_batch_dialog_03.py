@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from docwen_gui.i18n import t
+
 from ._numbering_editors_and_batch_dialog_support import (
     Path,
     QApplication,
@@ -56,9 +58,23 @@ class TestNumberingAddLevelEditing:
 
         dlg = NumberingAddDialog(config_data={})
         dlg._create_new_scheme()
-        dlg._validate_level(1, "{1.chinese_lower}、{2.arabic_half}")
+        dlg._validate_level(1, "{1.chinese_lower}、{2.arabic_half}. ")
         status = dlg.level_status_labels[1]
         assert status.text() == "✓"  # ✓
+        dlg.close()
+
+    def test_validation_explains_an_ambiguous_cleanup_boundary(self, qapp: QApplication) -> None:
+        from docwen_gui.widgets.settings.numbering_add_editor import NumberingAddDialog
+
+        dlg = NumberingAddDialog(config_data={})
+        dlg._create_new_scheme()
+        dlg._validate_level(1, "{1.letter_upper}")
+        status = dlg.level_status_labels[1]
+        assert status.text() == "!"
+        assert status.toolTip() == t(
+            "editors.numbering_add.validation_cleanup_boundary",
+            "This format can generate numbering. Add a separator to remove it from unmarked headings.",
+        )
         dlg.close()
 
     def test_validation_fixed_text(self, qapp: QApplication) -> None:

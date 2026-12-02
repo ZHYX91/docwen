@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from docwen_gui.i18n import t
 from docwen_gui.styles.design_tokens import Spacing
@@ -11,6 +11,7 @@ from docwen_gui.styles.ui_scale import set_metric
 from docwen_gui.view_models.settings_vm import SECTION_CONVERSION_DEFAULTS, SettingsViewModel
 from docwen_gui.widgets.panel_card import WrappingLabel
 
+from ..action_button import ActionButton
 from .base_tab import BaseSettingsTab
 
 
@@ -39,7 +40,7 @@ class DefaultOptimizationControl(QWidget):
         self._current_label.setObjectName(f"{category}OptimizationCurrent")
         self._current_label.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self._current_label)
-        self._action_button = QPushButton(self)
+        self._action_button = ActionButton("", self)
         self._action_button.setObjectName(f"{category}OptimizationDefaultButton")
         self._action_button.setAutoDefault(False)
         self._action_button.clicked.connect(self._change_default)

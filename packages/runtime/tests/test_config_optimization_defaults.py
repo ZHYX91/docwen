@@ -150,10 +150,20 @@ def test_text_reset_owns_numbering_review_and_preserves_gongwen_field_switch(tmp
             "template_fill.gongwen_numbering_text": False,
             "template_fill.gongwen_numbering_comments": True,
             "template_fill.attachment_alignment": "tab",
+            "numbering.cleanup.settings.include_handwritten": True,
         }
     )
 
+    assert loader.reset_group("document") is True
+    assert loader.config.numbering.cleanup.settings.include_handwritten is True
     assert loader.reset_group("text") is True
+    assert loader.config.numbering.cleanup.settings.include_handwritten is False
+    assert (
+        ConfigLoader(
+            base_dir=PROJECT_CONFIGS, user_dir=tmp_path / "user"
+        ).config.numbering.cleanup.settings.include_handwritten
+        is False
+    )
 
     expected_template_fill = {
         "list_separator": ", ",

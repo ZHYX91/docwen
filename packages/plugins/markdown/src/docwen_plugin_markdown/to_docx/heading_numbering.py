@@ -28,7 +28,7 @@ from docwen_core.text.numbering_word_adapter import (
     WordNumberingLevel,
 )
 from docwen_plugin_markdown.to_docx.direction import paragraph_is_rtl
-from docwen_plugin_markdown.to_docx.numbering import WML_NS
+from docwen_plugin_markdown.to_docx.numbering import WML_NS, DocxListNumbering
 
 logger = logging.getLogger(__name__)
 
@@ -71,10 +71,14 @@ def _paragraph_attributes(paragraph: etree._Element) -> tuple[tuple[str, str], .
 def capture_heading_numbering_targets(
     document: Document,
     headings: Iterable[tuple[Paragraph, int]],
+    *,
+    list_numbering: DocxListNumbering | None = None,
 ) -> HeadingNumberingTargets:
     """Capture exact paragraphs after template filling and before save.
 
     All recorded paragraphs must have been moved into the final main story.
+    A paragraph already carrying an authored list item keeps that binding;
+    Word can attach only one native number to a paragraph.
     Runs are deliberately not fingerprinted: note writeback can replace a
     repeated note reference with its equivalent NOTEREF field before numbering.
     Paragraph identity, structure and properties must remain unchanged.
@@ -86,6 +90,13 @@ def capture_heading_numbering_targets(
         if not 1 <= level <= 9:
             raise ValueError(f"Invalid generated heading level: {level}.")
         element = paragraph._p
+        num_id = element.find(f"{{{WML_NS}}}pPr/{{{WML_NS}}}numPr/{{{WML_NS}}}numId")
+        if (
+            list_numbering is not None
+            and num_id is not None
+            and list_numbering.owns_num_id(num_id.get(f"{{{WML_NS}}}val"))
+        ):
+            continue
         path: list[int] = []
         ancestor: etree._Element = element
         while ancestor is not root:
@@ -139,9 +150,10 @@ def create_heading_abstract_num(
     nsid_val = hashlib.md5(f"heading_{abstract_num_id}".encode()).hexdigest()[:8].upper()
     nsid.set(f"{{{WML_NS}}}val", nsid_val)
 
-    # A single multilevel sequence shared by generated headings.
+    # Heading sequences are multilevel. Hybrid definitions belong to the
+    # ordinary list renderer and keep their container on Markdown export.
     mlt = etree.SubElement(an, f"{{{WML_NS}}}multiLevelType")
-    mlt.set(f"{{{WML_NS}}}val", "hybridMultilevel")
+    mlt.set(f"{{{WML_NS}}}val", "multilevel")
 
     for level in translation_result.levels:
         an.append(_create_heading_lvl(level, right_to_left=level.ilvl in right_to_left_levels))

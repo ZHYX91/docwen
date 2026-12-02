@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from docwen_core.detection import enforce_file_admission
 from docwen_core.models.conversion_manifest import ConversionManifestContext
 from docwen_core.models.request import ConversionRequest
+from docwen_core.models.result import ConversionResult
 from docwen_core.models.task import TaskEvent
 from docwen_runtime._request_admission import admit_markdown_ocr_options
 
@@ -89,6 +90,7 @@ class RuntimePortAdapter:
         """
         req = request if isinstance(request, ConversionRequest) else ConversionRequest.from_dict(request)
         req = enforce_file_admission(req)
+        recovery_diagnostics = self._config_loader.recovery_diagnostics if self._config_loader is not None else ()
 
         # Admit one authoritative snapshot, then derive missing OCR language
         # and locale from that exact value.  Explicit request option keys
@@ -123,6 +125,19 @@ class RuntimePortAdapter:
             result = self._task_manager.execute_single(req, on_event=collect_events)
         else:
             result = self._task_manager.execute_batch(req, on_event=collect_events)
+        if recovery_diagnostics:
+
+            def with_recovery(item: ConversionResult) -> ConversionResult:
+                codes = {diagnostic.code for diagnostic in item.diagnostics}
+                return replace(
+                    item,
+                    diagnostics=[
+                        *item.diagnostics,
+                        *(diagnostic for diagnostic in recovery_diagnostics if diagnostic.code not in codes),
+                    ],
+                )
+
+            result = [with_recovery(item) for item in result] if isinstance(result, list) else with_recovery(result)
         return self.persist_output_manifests(req, result)
 
     def persist_output_manifests(self, request: Any, result: Any) -> Any:

@@ -9,7 +9,7 @@ Each file is declared in the ConfigFileSpec registry
 (packages/runtime/src/docwen_runtime/config/registry.py).
 ``reload()`` reads base + user per spec, deep-merges per-file, and wraps
 each file under its declared namespace. User files are never backfilled.
-Retired display preferences receive one explicit, idempotent migration.
+Retired display and heading-numbering preferences receive explicit, idempotent migrations.
 Invalid user files are quarantined; invalid base/runtime values
 fail closed. Base files must exist and user files are optional.
 """
@@ -17,6 +17,7 @@ fail closed. Base files must exist and user files are optional.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections.abc import Mapping, MutableMapping
 from copy import deepcopy
@@ -26,6 +27,7 @@ from tomllib import TOMLDecodeError
 from typing import Any
 
 import docwen_runtime.file_transactions as config_transaction
+from docwen_core.models.result import ConversionDiagnostic
 from docwen_runtime.config.display_migration import migrate_display_preferences
 from docwen_runtime.config.heading_numbering_migration import (
     MIGRATION_VERSION_KEY,
@@ -51,6 +53,7 @@ from docwen_runtime.toml_io import (
 logger = logging.getLogger(__name__)
 _CONFIG_TRANSACTION_LOCK = threading.RLock()
 _CONFIG_TRANSACTION_STATE = threading.local()
+_CLEANUP_RECOVERY_BACKUP = re.compile(r"cleanup\.toml\.bak_schema_failed_[0-9]{8}_[0-9]{6}_[0-9]{6}")
 
 
 def _default_user_config_dir() -> Path:
@@ -283,6 +286,26 @@ def _quarantine_invalid_user_file(filepath: Path, *, reason: str) -> Path:
 _MISSING_CONFIG_VALUE = object()
 
 
+def _latest_cleanup_recovery_backup(directory: Path) -> str | None:
+    """Find a bounded, governed locator without making optional discovery fatal."""
+    latest: str | None = None
+    try:
+        for path in directory.iterdir():
+            if not _CLEANUP_RECOVERY_BACKUP.fullmatch(path.name):
+                continue
+            try:
+                if not path.is_symlink() and path.is_file():
+                    latest = max(latest or "", path.name)
+            except OSError:
+                # A backup can disappear or lose access while a profile is read.
+                continue
+    except OSError:
+        # Sparse overrides may be readable by known path even when the parent
+        # cannot be listed. Recovery discovery must not block that valid read.
+        logger.debug("Heading cleanup recovery backups could not be listed", exc_info=True)
+    return latest
+
+
 _UserFilePreimage = config_transaction.UserFilePreimage
 
 
@@ -441,6 +464,7 @@ class ConfigLoader:
         self._user_dir = Path(user_dir) if user_dir is not None else _default_user_config_dir()
         self._runtime_overrides: dict[str, Any] = dict(runtime_overrides or {})
         self._config: dict[str, Any] = {}
+        self._heading_cleanup_recovery_backup: str | None = None
         self._config_state_trusted = False
         self.reload()
 
@@ -455,6 +479,33 @@ class ConfigLoader:
     def config_state_trusted(self) -> bool:
         """Whether the last reload completed all cache and runtime wiring."""
         return self._config_state_trusted
+
+    @property
+    def recovery_diagnostics(self) -> tuple[ConversionDiagnostic, ...]:
+        """Repeat bounded recovery guidance until a new preference is saved.
+
+        Discovery is read-only: a doctor/catalog process must not consume a
+        notice before another process executes the user's conversion. A valid
+        explicit user-layer boolean acknowledges the new cleanup settings;
+        neither merged defaults nor runtime overrides count as acknowledgement.
+        The archived original remains untouched after acknowledgement.
+        """
+        backup = self._heading_cleanup_recovery_backup
+        if backup is None:
+            return ()
+        return (
+            ConversionDiagnostic(
+                level="warning",
+                code="CONFIG-HEADING-CLEANUP-RECOVERY",
+                message=(
+                    "Previous heading cleanup settings were archived as "
+                    f"numbering/{backup} in your DocWen configuration directory. "
+                    "Current scheme-derived cleanup is active; retired custom/disabled rules are not applied. "
+                    "Review numbering schemes and the common handwritten numbering option, then save "
+                    "that option to acknowledge the new settings. Keep the backup for reference."
+                ),
+            ),
+        )
 
     @property
     def base_dir(self) -> Path:
@@ -496,6 +547,7 @@ class ConfigLoader:
         merged: dict[str, Any] = {}
         shipped_tree: dict[str, Any] = {}
         legacy_output_locale: str | None = None
+        heading_cleanup_recovery_backup: str | None = None
         pending_heading_migration: tuple[Path, dict[str, Any]] | None = None
         for spec in CONFIG_FILES:
             base_path = self._base_dir / spec.rel_path
@@ -543,6 +595,14 @@ class ConfigLoader:
                 reason = "parse_failed" if isinstance(exc, TOMLDecodeError) else "schema_failed"
                 _quarantine_invalid_user_file(user_path, reason=reason)
                 file_data = deepcopy(base_data)
+                user_data = {}
+            if spec.rel_path == "numbering/cleanup.toml":
+                # User files are sparse and never auto-filled. Only a valid
+                # persisted value (including false) acknowledges this change.
+                settings = user_data.get("settings", {})
+                acknowledged = isinstance(settings, Mapping) and isinstance(settings.get("include_handwritten"), bool)
+                if not acknowledged:
+                    heading_cleanup_recovery_backup = _latest_cleanup_recovery_backup(user_path.parent)
             merged = deep_merge(merged, wrap_namespace(file_data, spec.namespace))
 
         if self._runtime_overrides:
@@ -566,6 +626,7 @@ class ConfigLoader:
             # Invalid runtime overrides must not create or migrate user files.
             write_toml_file(*pending_heading_migration)
         self._config = merged
+        self._heading_cleanup_recovery_backup = heading_cleanup_recovery_backup
         self._wire_logging()
 
     def _wire_logging(self) -> None:
