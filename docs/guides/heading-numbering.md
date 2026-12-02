@@ -4,11 +4,11 @@
 
 ### Remove existing numbering
 
-Numbering cleanup derives its recognizers from every enabled numbering scheme, regardless of the selected generation scheme, interface locale or current heading level. This is the destructive cleanup scope: a recognized prefix is removed. The independent **Also remove common handwritten numbering** setting is off by default. When enabled, the built-in handwritten-number recognizers are added to the scope.
+Cleanup recognition is derived from the format templates of **every enabled numbering scheme** in `numbering/add.toml`. It is independent of the selected generation scheme, interface locale and current Markdown/Word heading level. Disabled schemes do not participate. The longest matching prefix is removed, so a more specific multi-part format takes precedence over a shorter overlapping format.
 
-The broad Unicode range formerly used for circled numbers is not retained. The circled-number recognizer uses explicit numeric Unicode blocks and excludes ordinary kana, Bopomofo, enclosed letters and unrelated symbols. Unsupported or ambiguous prefixes remain unchanged.
+The separate **Also remove common handwritten numbering** setting is off by default. When enabled, DocWen also recognizes its fixed built-in set of common manually typed prefixes. These patterns are not user-editable numbering schemes.
 
-### Add numbering
+Year-led titles such as `2026 年发展规划`, ordinary version labels such as `v1.2 功能介绍`, and nonnumeric Unicode text such as `テストタイトル` are preserved. The circled-number scheme recognizer mirrors the formatter's actual output rather than a broad Unicode interval.
 
 The heading-numbering output mode is the single authority for newly generated
 numbers. **Text** inserts a literal label; **DOCX native** uses Word multilevel
@@ -29,7 +29,12 @@ The template's shared styles and numbering definitions remain unchanged.
 
 The retired `template_fill.gongwen_numbering_text` switch could previously force
 text output even when the saved mode was `word_native`. The first configuration
+load after this change migrates that conflict to `text`, preserving the previous
+actual output. It records `text.heading_numbering_migration_version = 1` alongside
+the migrated renderer. Saving a new renderer choice also records this version.
+Later output-mode choices are not migrated again, including after a restart.
 Fresh profiles keep the default text mode without writing files on initial load. Explicit conversion
+options take precedence over the migrated default. The legacy switch remains
 readable for compatibility but no longer overrides the mode or disables comments.
 
 ## DOCX to Markdown

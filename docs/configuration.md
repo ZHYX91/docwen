@@ -170,13 +170,6 @@ Settings are grouped into Basics, Input types, Content and applicable Specialize
 
 ## Heading-number cleanup / 标题编号清理
 
-`numbering/add.toml` is the single source of truth for scheme formats. Every enabled scheme participates in cross-level cleanup recognition, independent of the selected generation scheme and UI locale. `numbering/cleanup.toml` contains only `settings.include_handwritten` (default `false`); setting it to `true` additionally recognizes common manually authored prefixes. The former `rules` array is no longer supported.
+`numbering/add.toml` is the single source of truth for scheme formats. Every enabled scheme participates in cross-level cleanup recognition, independent of the selected generation scheme and UI locale. Disabled schemes do not participate. `numbering/cleanup.toml` contains only the independent `settings.include_handwritten` switch (default `false`); when enabled, DocWen also recognizes its fixed built-in common handwritten-number patterns. The former `rules` array and cleanup-rule editor are retired.
 
-`numbering/add.toml` 是编号格式的唯一来源。所有启用方案均参与跨层级清理识别，不受当前生成方案和界面语言影响。`numbering/cleanup.toml` 只包含 `settings.include_handwritten`（默认 `false`）；设为 `true` 后才额外识别常见手写编号。旧 `rules` 数组不再支持。
-
-
-## Heading-number cleanup / 标题编号清理
-
-`numbering/add.toml` is the single source of truth for scheme formats. Every enabled scheme participates in cross-level cleanup recognition, independent of the selected generation scheme and UI locale. `numbering/cleanup.toml` contains only the independent `settings.include_handwritten` switch (default `false`); when enabled, DocWen's built-in common handwritten-number recognizers are added. The former cleanup regex-rule editor is retired because scheme patterns are derived automatically and handwritten rules are maintained as a fixed built-in set.
-
-`numbering/add.toml` 是编号格式的唯一来源。所有启用方案均参与跨层级清理识别，不受当前生成方案和界面语言影响。`numbering/cleanup.toml` 只保留独立的 `settings.include_handwritten` 开关（默认 `false`）；开启后，额外使用 DocWen 内置的常见手写编号识别器。旧清理正则编辑器不再需要：方案规则自动推导，手写规则由程序内置维护。
+`numbering/add.toml` 是编号格式的唯一来源。所有启用方案均参与跨层级清理识别，不受当前生成方案和界面语言影响；停用方案不参与匹配。`numbering/cleanup.toml` 只保留独立的 `settings.include_handwritten` 开关（默认 `false`）；开启后，DocWen 还会识别内置的常见手写编号。旧的 `rules` 数组和清理规则编辑器已废弃。
