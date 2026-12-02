@@ -32,8 +32,10 @@ def _iter_main_story_paragraphs(
     from docx.document import Document as DocumentObject
     from docx.oxml.table import CT_Tbl
     from docx.oxml.text.paragraph import CT_P
-    from docx.table import Table
+    from docx.table import Table, _Cell
     from docx.text.paragraph import Paragraph
+
+    from docwen_core.docx_parsing.table_extraction import iter_docx_table_origin_cells
 
     element = container._element.body if isinstance(container, DocumentObject) else container._tc
     for block in element.iterchildren():
@@ -41,16 +43,9 @@ def _iter_main_story_paragraphs(
         if isinstance(block, CT_P):
             yield Paragraph(block, container)
         elif isinstance(block, CT_Tbl):
-            seen_cells = set()
-            for row in Table(block, container).rows:
-                for cell in row.cells:
-                    check_cancelled()
-                    # row.cells repeats the anchor cell for horizontal and
-                    # vertical merges; retaining the XML object avoids id reuse.
-                    if cell._tc in seen_cells:
-                        continue
-                    seen_cells.add(cell._tc)
-                    yield from _iter_main_story_paragraphs(cell, check_cancelled)
+            table = Table(block, container)
+            for _row, _column, cell in iter_docx_table_origin_cells(block, check_cancelled=check_cancelled):
+                yield from _iter_main_story_paragraphs(_Cell(cell, table), check_cancelled)
 
 
 def _find_run_at_position(paragraph, position: int):

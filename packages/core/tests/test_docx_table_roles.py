@@ -7,12 +7,29 @@ from typing import Any
 import pytest
 from docx import Document
 from docx.oxml.ns import qn
+from tests.support.docx_tables import add_tall_vertical_merge
 
 from docwen_core.docx_parsing.document_semantics import extract_semantic_table_metadata
 from docwen_core.docx_semantics import apply_semantic_table_roles
 from docwen_core.docx_table_roles import inject_table_roles, prepare_table_roles, recover_table_roles
 
 pytestmark = pytest.mark.unit
+
+
+def test_tall_merged_table_roles_are_written_once_and_survive_reopen(tmp_path: Path) -> None:
+    document = Document()
+    table = add_tall_vertical_merge(document)
+    apply_semantic_table_roles(table, header_rows=1, header_columns=1, repeat_header="always")
+    path = tmp_path / "tall-roles.docx"
+    document.save(path)
+
+    reopened = Document(path)
+    actual = reopened.tables[0]._tbl
+    assert len(actual.tr_lst) == 1024
+    assert len(actual.findall(f".//{qn('w:tblHeader')}")) == 1
+    cell_roles = actual.findall(f".//{qn('w:tcPr')}/{qn('w:cnfStyle')}")
+    assert len(cell_roles) == 1 and cell_roles[0].get(qn("w:firstColumn")) == "1"
+    assert "".join(node.text or "" for node in actual.iter(qn("w:t"))) == "Merged １"
 
 
 def _candidate(tmp_path: Path):

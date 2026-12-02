@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 from docx import Document
+from tests.support.docx_tables import add_tall_vertical_merge
 
 pytestmark = pytest.mark.contract
 
@@ -85,6 +86,22 @@ def test_gongwen_merged_table_cells_are_not_duplicated():
 
     assert [feature.text for feature in table_features] == ["合并表头", "甲", "乙"]
     assert sum(feature.is_table_anchor for feature in table_features) == 1
+
+
+def test_gongwen_tall_vertical_merge_keeps_one_recognition_anchor(tmp_path):
+    document = Document()
+    add_tall_vertical_merge(document, text="合并表格内容")
+    source = tmp_path / "tall-merge.docx"
+    document.save(source)
+    original = source.read_bytes()
+
+    features = read_paragraphs(Document(source))
+    table_features = [feature for feature in features if feature.source == "table"]
+
+    assert [feature.text for feature in table_features] == ["合并表格内容"]
+    assert table_features[0].is_table_anchor
+    assert table_features[0].table_cell_context == "header"
+    assert source.read_bytes() == original
 
 
 def test_plain_projection_of_rich_table_emits_structured_review_warning():
