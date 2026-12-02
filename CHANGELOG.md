@@ -7,6 +7,8 @@
 
 ## 0.24.2
 
+- Read long vertically merged Word tables without recursive lookup during conversion, proofreading, and official-document extraction.
+- 文档转换、校对及公文提取可读取跨多行纵向合并的 Word 表格，避免递归查找失败。
 - Respond to cancellation while loading Excel worksheets or templates for spreadsheet export. Cancelled conversions leave source files unchanged and publish no output.
 - 表格导出在读取 Excel 工作表或模板时响应取消。取消后保留原文件，不发布转换结果。
 - Reject incomplete protective copies before submitting documents and page-layout files to downstream converters. Compute the source checksum while copying.
