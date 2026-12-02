@@ -47,6 +47,14 @@ def test_candidate_records_one_build_without_precomputed_output_hashes(
             (work / "source").mkdir()
         elif command[:2] == ["git", "checkout"]:
             (cwd / "uv.lock").write_bytes(lock_bytes)
+            (cwd / "README.md").write_text(
+                "[日本語](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.ja-JP.md)\n", encoding="utf-8"
+            )
+            guides = cwd / "docs" / "i18n"
+            guides.mkdir(parents=True)
+            (guides / "README.ja-JP.md").write_text(
+                "[English](https://github.com/ZHYX91/docwen/blob/main/README.md)\n", encoding="utf-8"
+            )
         else:
             assert command[1] == "scripts/build/build.py"
             assert command[command.index("--source-commit") + 1] == source_commit
@@ -103,7 +111,9 @@ def test_candidate_records_one_build_without_precomputed_output_hashes(
     archive = output / result["offlineZip"]["name"]
     assert result["offlineZip"]["sha256"] == production.sha256_file(archive)
     with zipfile.ZipFile(archive) as packaged:
-        assert packaged.namelist() == ["DocWen.exe", "DocWenCLI.exe", "SOURCE_CODE.txt"]
+        assert packaged.namelist() == ["DocWen.exe", "DocWenCLI.exe", "README.ja-JP.md", "README.md", "SOURCE_CODE.txt"]
+        assert packaged.read("README.md").decode("utf-8") == "[日本語](README.ja-JP.md)\n"
+        assert packaged.read("README.ja-JP.md").decode("utf-8") == "[English](README.md)\n"
         assert packaged.read("DocWen.exe") == gui_bytes
         assert packaged.read("SOURCE_CODE.txt").decode("utf-8") == source_notice
     assert not work.exists()

@@ -48,6 +48,31 @@ Download the matching archive from [Releases](https://github.com/ZHYX91/docwen/r
 
 Release assets vary by version; choose an archive actually listed for your system. Older releases may not include macOS packages.
 
+### Quick Start Guide
+
+1.  **Prepare a Markdown File**:
+
+    ```markdown
+    ---
+    title: Test Document
+    ---
+
+    ## Test Title
+
+    This is the test body content.
+    ```
+
+2.  **Drag and Drop Conversion**:
+    - Launch the program.
+    - Drag the `.md` file into the window.
+    - Select **English General Template** for this example. YAML field names must match the selected template’s placeholders exactly, including case.
+    - Choose DOCX as the output format, then click **Generate**.
+
+3.  **Get Results**:
+    - Your Markdown stays unchanged. The new Word file is saved at the configured output location.
+
+**Tip**: You can use the sample files in the `samples/` directory to quickly try out the software's features.
+
 ### Run from source
 
 For development or a source installation, install **Python 3.12** and **uv 0.12.0**, then run these commands from the repository:
@@ -89,31 +114,6 @@ These prerequisites do not extend that support claim to another Linux distributi
 - GUI uses PySide6 (Qt6). If startup fails due to missing system libraries, install the Qt runtime dependencies indicated by the error (commonly OpenGL/X11 related).
 - For headless Ubuntu 24.04 systems, run `./DocWenCLI` from the CLI-only archive, or `uv run --frozen docwen` from a source checkout.
 
-### Quick Start Guide
-
-1.  **Prepare a Markdown File**:
-
-    ```markdown
-    ---
-    title: Test Document
-    ---
-    
-    ## Test Title
-    
-    This is the test body content.
-    ```
-
-2.  **Drag and Drop Conversion**:
-    - Launch the program.
-    - Drag the `.md` file into the window.
-    - Select a template.
-    - Click "Generate DOCX".
-
-3.  **Get Results**:
-    - DocWen saves the single Word document directly at the configured output location. Use **Open Output** to find it.
-
-**Tip**: You can use the sample files in the `samples/` directory to quickly try out the software's features.
-
 ## 🖥️ Graphical Interface Usage
 
 Task options appear when a request starts and come from that request. Search templates by name or usage hint; **Recently used in this session** lists templates used by started tasks and does not change your default. For spreadsheet aggregation, see [merge scope, modes and result checks](docs/guides/table-merge.md).
@@ -136,8 +136,8 @@ The program uses an **adaptive three-column layout**:
     -   Method 2: Click the "Add" button in the drag-and-drop area to select files.
 3.  **Select Template** (if conversion is needed): The right template panel expands automatically; select a suitable template.
 4.  **Configure Options**: Check the required conversion/export options in the operation panel.
-5.  **Execute Operation**: Click the corresponding function button (e.g., "Export Markdown", "Generate DOCX", etc.).
-6.  **View Result**: The status bar shows progress and results; click the "Open Output" action on the right to open the output location.
+5.  **Execute Operation**: Click the corresponding function button (e.g., "Export Markdown", "Generate", etc.).
+6.  **View Result**: Click the folder icon next to the output filename (**Locate output file**) to open its location.
 
 ### Single File Mode vs. Batch Mode
 
@@ -197,7 +197,6 @@ Under **Parse Markdown**, **Each line as a paragraph** optionally turns ordinary
 ### Shortcuts
 
 -   **Drag External File**: Drag directly into the window to import.
--   **Open Output**: Click the "Open Output" action on the right side of the status bar to open the output location.
 -   **Right-click Template Item**: Choose **Open file location** to show the template in its folder.
 
 ---
@@ -431,7 +430,7 @@ Word/WPS heading numbers created with multilevel lists are preserved during expo
 
 1. Prepare a `.md` file. Add a YAML header if you want to supply a title or custom fields.
 2.  Drag it into the program window and select the corresponding Word template.
-3. Click **Generate DOCX** to fill the template and save the document.
+3. Choose DOCX as the output format and click **Generate** to save the document.
 
 **Conversion Options**:
 
@@ -539,15 +538,15 @@ Manage DOCX/XLSX templates in **Settings → Templates**. Built-in templates are
 
 | Placeholder | Description |
 | :--- | :--- |
-| `{{Title}}` | Document title (Retrieval rules see below) |
-| `{{Body}}` | Markdown body content insertion position |
+| `{{title}}` | Document title (Retrieval rules see below) |
+| `{{body}}` | Markdown body content insertion position |
 | Others | Supports any custom field |
 
 **Title Retrieval Priority**:
 
 | Priority | Source | Description |
 | :--- | :--- | :--- |
-| 1 | YAML `Title` field | Highest priority |
+| 1 | YAML `title` field | Highest priority |
 | 2 | YAML `aliases` field | Takes the first element of the list, or string value |
 | 3 | Filename | Filename without `.md` extension |
 
@@ -632,6 +631,10 @@ Install DocWen separately, then choose a [published DocWen Assistant release](ht
 
 [docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) lets OpenClaw convert and proofread local files through an independently installed DocWen. Check the [published plugin releases](https://github.com/ZHYX91/docwen-openclaw/releases) for supported DocWen versions. For integration development, see [Machine Protocol v2 and Artifact Bundle v3](docs/specs/machine-protocol-v2.md).
 
+## DeepSeek Harness Web
+
+[DocWen for DeepSeek Harness](https://github.com/ZHYX91/docwen-dsh) exports completed replies to Word and lets you add selected document sections to a draft in Harness Web. See the plugin’s installation guide for host and local DocWen requirements.
+
 ## ❓ FAQ
 
 ### What if conversion fails?
@@ -649,6 +652,7 @@ Install DocWen separately, then choose a [published DocWen Assistant release](ht
 ### Proofreading function not working?
 
 - For CLI `validate`, `.md` and `.docx` can be checked directly. Legacy Word-family `.doc`, `.wps`, `.rtf`, and `.odt` inputs are also accepted after conversion to DOCX; check that the required local Office conversion software is available.
+- By default, `validate` only shows findings. Add `--report` to save a JSON report for Markdown or a separate Word document with comments for Word inputs.
 -   Check if the document contains editable text.
 -   Confirm proofreading rules are enabled in settings.
 

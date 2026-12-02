@@ -33,8 +33,8 @@ def _capture_views(monkeypatch: pytest.MonkeyPatch):
     loaded, closed = [], []
     load, close = template_xlsx.load_template_workbook, Workbook.close
 
-    def capture(path):
-        workbook = load(path)
+    def capture(path, *, cancel_check):
+        workbook = load(path, cancel_check=cancel_check)
         loaded.append(workbook)
         return workbook
 
@@ -174,7 +174,7 @@ def test_template_allocations_are_rejected_before_the_workbook_library(
                 package.writestr(name, payload)
     before = template.read_bytes()
 
-    def forbidden_load(_path):
+    def forbidden_load(_path, *, cancel_check):
         pytest.fail("The expansive template must be rejected before native loading")
 
     monkeypatch.setattr(template_xlsx, "load_template_workbook", forbidden_load)
@@ -218,8 +218,8 @@ def test_template_csv_cancellation_cleans_the_entire_private_batch_and_closes_vi
                 token.cancel("inside CSV rectangle")
             return super().get(key, default)
 
-    def capture_values(path):
-        view = load(path)
+    def capture_values(path, *, cancel_check):
+        view = load(path, cancel_check=cancel_check)
         view["Cancel"]._cells = Values(view["Cancel"]._cells)
         return view
 

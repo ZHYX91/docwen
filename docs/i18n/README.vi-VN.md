@@ -15,7 +15,7 @@ Ngôn ngữ giao diện chỉ điều khiển văn bản và bố cục ứng d�
 Chuyển đổi Word và Markdown trên máy tính, xử lý bảng tính hoặc PDF, và soát lỗi tài liệu theo quy tắc của bạn. Dùng GUI cho việc thường ngày và CLI cho việc lặp lại. Khả năng chuyển đổi phụ thuộc định dạng cùng phần mềm đã cài; xem [bảng khả năng](../capabilities.md).
 ## ✨ Tính năng chính
 
-- **📄 Chuyển đổi tài liệu** - Word ↔ Markdown, hỗ trợ công thức, ánh xạ dấu phân cách (---/***/___) với ngắt trang/ngắt mục/dòng kẻ và khôi phục dấu gộp `<` / `^` trong bảng Markdown thành gộp ô hình chữ nhật trong Word. DOCX/DOC/WPS/RTF/ODT.
+- **📄 Chuyển đổi tài liệu** - Word ↔ Markdown, hỗ trợ công thức, ánh xạ dấu phân cách (`---` / `***` / `___`) với ngắt trang/ngắt mục/dòng kẻ và khôi phục dấu gộp `<` / `^` trong bảng Markdown thành gộp ô hình chữ nhật trong Word. DOCX/DOC/WPS/RTF/ODT.
 - **📊 Chuyển đổi bảng tính** – Excel ↔ Markdown với XLSX/XLS/ET/ODS/CSV/TSV. Khi xuất ô gộp, có thể lặp lại nội dung, để trống các ô bị gộp hoặc giữ cấu trúc bằng ký hiệu. Mẫu XLSX hỗ trợ trường YAML, hàng và cột của bảng, hình ảnh và ô gộp. Có thể tổng hợp nhiều bảng với nhau.
 - **📑 PDF & file bố cục** - PDF/XPS/OFD → Markdown hoặc DOCX. Hỗ trợ gộp/tách PDF.
 - **🖼️ Ảnh** - Chuyển đổi và nén JPEG/PNG/GIF/BMP/TIFF/WebP/HEIC.
@@ -47,6 +47,31 @@ Nhật ký thay đổi: xem [CHANGELOG.md](../../CHANGELOG.md)
 Tải gói phù hợp từ [Releases](https://github.com/ZHYX91/docwen/releases). Có gói cho **Windows x64**, **Ubuntu 24.04 x64** và **Apple Silicon macOS 14+**, không cần cài Python. Giải nén toàn bộ: mở `DocWen.exe` trên Windows, chạy `./DocWen` trên Ubuntu; trên Mac, chuyển `DocWen.app` vào Applications rồi làm theo [hướng dẫn mở lần đầu](../guides/macos.md). Ubuntu và macOS còn có gói chỉ chứa CLI. Các bản Linux khác và Mac Intel không thuộc nền tảng đóng gói.
 
 Các tệp phát hành khác nhau tùy phiên bản. Hãy chọn tệp thực sự được liệt kê cho hệ điều hành của bạn; phiên bản cũ có thể chưa có gói macOS.
+
+### Hướng dẫn nhanh
+
+1.  **Chuẩn bị file Markdown**:
+
+    ```markdown
+    ---
+    Tiêu đề: Tài liệu thử nghiệm
+    ---
+
+    ## Tiêu đề thử nghiệm
+
+    Đây là nội dung dùng để thử nghiệm.
+    ```
+
+2.  **Chuyển đổi bằng kéo thả**:
+    - Khởi chạy chương trình.
+    - Kéo file `.md` vào cửa sổ.
+    - Với ví dụ này, chọn **Mẫu Chung Tiếng Việt**. Tên trường YAML phải khớp chính xác, kể cả chữ hoa và chữ thường, với tên placeholder trong mẫu đã chọn.
+    - Chọn DOCX làm định dạng đầu ra rồi nhấn **Tạo**.
+
+3.  **Nhận kết quả**:
+    - Tệp Markdown gốc được giữ nguyên. Tài liệu Word mới được lưu tại vị trí đầu ra đã chọn.
+
+**Mẹo**: Có thể dùng các file mẫu trong thư mục `samples/` để trải nghiệm nhanh.
 
 ### Chạy từ mã nguồn
 
@@ -84,31 +109,6 @@ không mở rộng cam kết sang bản phân phối hoặc kiến trúc khác.
 - GUI dùng PySide6 (Qt6). Nếu khởi động lỗi vì thiếu thư viện hệ thống, hãy cài các thư viện cần thiết để chạy Qt theo thông báo lỗi (thường liên quan OpenGL/X11).
 - Nếu không có môi trường desktop, chạy `./DocWenCLI` trong thư mục gói CLI đã giải nén, hoặc `uv run --frozen docwen` trong thư mục mã nguồn.
 
-### Hướng dẫn nhanh
-
-1.  **Chuẩn bị file Markdown**:
-
-    ```markdown
-    ---
-    title: Tài liệu thử nghiệm
-    ---
-    
-    ## Tiêu đề thử nghiệm
-    
-    Đây là nội dung dùng để thử nghiệm.
-    ```
-
-2.  **Chuyển đổi bằng kéo thả**:
-    - Khởi chạy chương trình.
-    - Kéo file `.md` vào cửa sổ.
-    - Chọn template.
-    - Nhấn "Tạo DOCX".
-
-3.  **Nhận kết quả**:
-    - Nếu chỉ có một tài liệu Word, tệp được lưu trực tiếp tại vị trí đầu ra đã chọn. Có thể mở vị trí này từ thanh trạng thái.
-
-**Mẹo**: Có thể dùng các file mẫu trong thư mục `samples/` để trải nghiệm nhanh.
-
 ## 🖥️ Sử dụng giao diện đồ hoạ
 
 Khi tác vụ bắt đầu, các tùy chọn từ yêu cầu thực tế sẽ được hiển thị. Có thể tìm mẫu theo tên hoặc gợi ý sử dụng; “Đã dùng gần đây trong phiên này” liệt kê mẫu của tác vụ đã bắt đầu mà không đổi mẫu mặc định. Với bảng tính, xem [phạm vi, chế độ và kiểm tra kết quả gộp](../guides/table-merge.md).
@@ -131,8 +131,8 @@ Chương trình dùng **bố cục 3 cột thích ứng**:
     -   Cách 2: Nhấn nút "Thêm" trong vùng kéo thả để chọn file.
 3.  **Chọn template** (nếu cần): Panel template bên phải tự mở, chọn template phù hợp.
 4.  **Chọn tuỳ chọn**: Tick các tuỳ chọn xuất/chuyển đổi trong panel thao tác.
-5.  **Thực thi**: Nhấn nút chức năng tương ứng (ví dụ: "Xuất Markdown", "Tạo DOCX", ...).
-6.  **Xem kết quả**: Thanh trạng thái hiển thị tiến độ và kết quả; nhấn thao tác "Mở đầu ra" ở bên phải để mở vị trí đầu ra.
+5.  **Thực thi**: Nhấn nút chức năng tương ứng (ví dụ: "Xuất Markdown", "Tạo", ...).
+6.  **Xem kết quả**: Nhấn biểu tượng thư mục bên cạnh tên tệp kết quả (**Định vị tệp đầu ra**) để mở thư mục chứa tệp.
 
 ### Chế độ 1 file vs chế độ theo lô
 
@@ -180,7 +180,6 @@ Riêng việc định dạng trường công văn tiếng Trung trong **Markdown
 ### Phím tắt
 
 -   **Kéo file ngoài**: Kéo trực tiếp vào cửa sổ để nhập
--   **Mở đầu ra**: Nhấn thao tác "Mở đầu ra" ở bên phải thanh trạng thái để mở vị trí đầu ra.
 -   **Chuột phải vào template**: Mở vị trí file template
 
 ---
@@ -409,7 +408,7 @@ Số tiêu đề từ danh sách đa cấp của Word/WPS được giữ lại k
 
 1.  Chuẩn bị file `.md` có YAML header.
 2.  Kéo vào cửa sổ và chọn template Word tương ứng.
-3. Chọn DOCX làm định dạng đích rồi nhấn **Tạo DOCX** để điền mẫu và lưu tài liệu.
+3. Chọn DOCX làm định dạng đích rồi nhấn **Tạo** để điền mẫu và lưu tài liệu.
 
 **Tuỳ chọn chuyển đổi**:
 
@@ -522,15 +521,15 @@ Quản lý mẫu DOCX/XLSX trong **Cài đặt → Mẫu**: bật, tắt, sắp 
 
 | Placeholder | Mô tả |
 | :--- | :--- |
-| `{{Title}}` | Tiêu đề tài liệu (xem thứ tự ưu tiên bên dưới) |
-| `{{Body}}` | Vị trí chèn nội dung Markdown |
+| `{{Tiêu đề}}` | Tiêu đề tài liệu (xem thứ tự ưu tiên bên dưới) |
+| `{{Nội dung}}` | Vị trí chèn nội dung Markdown |
 | Khác | Hỗ trợ mọi trường tuỳ chỉnh |
 
 **Thứ tự ưu tiên lấy tiêu đề**:
 
 | Ưu tiên | Nguồn | Mô tả |
 | :--- | :--- | :--- |
-| 1 | YAML `Title` | Cao nhất |
+| 1 | YAML `Tiêu đề` | Cao nhất |
 | 2 | YAML `aliases` | Lấy phần tử đầu tiên của danh sách hoặc chuỗi |
 | 3 | Tên file | Tên file không gồm đuôi `.md` |
 
@@ -613,7 +612,11 @@ Hãy cài DocWen riêng, rồi chọn [bản phát hành DocWen Assistant](https
 
 ## 🔌 OpenClaw (Plugin + Skill)
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) dùng DocWen được cài riêng để chuyển đổi và soát lỗi tệp cục bộ. Xem [các bản phát hành plugin](https://github.com/ZHYX91/docwen-openclaw/releases) để kiểm tra tương thích và [Machine Protocol v2 cùng Artifact Bundle v3](../specs/machine-protocol-v2.md) để phát triển tích hợp.
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.vi-VN.md) dùng DocWen được cài riêng để chuyển đổi và soát lỗi tệp cục bộ. Xem [các bản phát hành plugin](https://github.com/ZHYX91/docwen-openclaw/releases) để kiểm tra tương thích và [Machine Protocol v2 cùng Artifact Bundle v3](../specs/machine-protocol-v2.md) để phát triển tích hợp.
+
+## DeepSeek Harness Web
+
+[DocWen cho DeepSeek Harness](https://github.com/ZHYX91/docwen-dsh) cho phép xuất câu trả lời đã hoàn tất từ Harness Web sang Word và thêm các phần đã chọn của tài liệu vào bản nháp. Xem yêu cầu về Harness và bản DocWen cài trên máy trong hướng dẫn của tiện ích.
 
 ## ❓ Câu hỏi thường gặp (FAQ)
 
@@ -632,6 +635,7 @@ Hãy cài DocWen riêng, rồi chọn [bản phát hành DocWen Assistant](https
 ### Chức năng kiểm tra lỗi không hoạt động?
 
 - CLI `validate` kiểm tra trực tiếp `.md` và `.docx`. Các định dạng `.doc`, `.wps`, `.rtf`, `.odt` cũng được chấp nhận nhưng cần chuyển sang DOCX trước bằng phần mềm Office cục bộ tương thích. Nếu gặp lỗi, hãy kiểm tra công cụ đó.
+- Theo mặc định, lệnh chỉ hiển thị kết quả soát lỗi. Thêm `--report` để lưu báo cáo JSON cho Markdown hoặc một tài liệu riêng có chú thích cho Word.
 -   Kiểm tra tài liệu có chứa text có thể chỉnh sửa không.
 -   Xác nhận các quy tắc kiểm tra đã bật trong cài đặt.
 
@@ -647,7 +651,7 @@ Hãy cài DocWen riêng, rồi chọn [bản phát hành DocWen Assistant](https
 
 **Lý do kỹ thuật**:
 -   Ô công thức trong Excel lưu cả công thức và kết quả tính gần nhất (cache).
--   Chương trình dùng `data_only=True` nên chỉ đọc cache.
+- DocWen đọc kết quả tính toán gần nhất của công thức đã được lưu trong bảng tính.
 -   Nếu file chưa từng mở trong Excel hoặc chưa lưu lại sau khi tính, cache có thể trống.
 
 **Giải pháp**:
@@ -666,11 +670,11 @@ Xem [tài liệu kiến trúc](../architecture.md) để biết cách bảo vệ
 
 ## 📜 Giấy phép
 
-Dự án dùng giấy phép **GNU Affero General Public License v3.0 (AGPL-3.0)**.
+Dự án dùng giấy phép **GNU Affero General Public License (AGPL-3.0-or-later)**.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
--   Dự án sử dụng PyMuPDF (AGPL-3.0), nên toàn bộ dự án cũng theo AGPL-3.0.
+- Các gói phát hành sử dụng phiên bản AGPL của PyMuPDF, PyMuPDF4LLM và PyMuPDF Layout. Xem [mã nguồn tương ứng](../../SOURCE_CODE.txt).
 - GUI hiện tại có thể sử dụng `PySide6-Fluent-Widgets` (QFluentWidgets) trên các đường host được hỗ trợ; phụ thuộc này dùng mô hình cấp phép kép `GPLv3 / thương mại`, còn kho này vẫn tiếp tục được phân phối theo AGPL.
 -   Bạn có thể tự do sử dụng, sửa đổi và phân phối phần mềm.
 -   Nếu bạn sửa phần mềm và cung cấp dịch vụ qua mạng, bạn phải cung cấp mã nguồn đã sửa cho người dùng.

@@ -2,6 +2,16 @@
 
 ## Markdown to DOCX
 
+### Remove existing numbering
+
+Cleanup recognizes the formats in **every enabled numbering scheme** in `numbering/add.toml`, across all levels and languages. The selected scheme controls new numbering. When enabled formats overlap, cleanup removes the longest complete prefix. For Chinese official documents, an equally long match in the Gongwen scheme determines the heading level before a competing scheme, regardless of list order.
+
+Fixed text such as `Notice: ` can be generated for a level. Removing it again requires a provenance marker. Other levels of the same scheme still participate in cleanup. Use a clear separator when designing a counter format for unmarked text, for example `第{1.chinese_lower}章　`, `{1.arabic_half}.{2.arabic_half}. ` or `条款{{1.arabic_half}} `. The last one generates `条款{1} `. The editor flags formats with indistinct boundaries, such as `{1.letter_upper}` or adjacent counters. Bare letter counters need punctuation or other literal context so a word such as `API` stays intact.
+
+Unmarked four-digit years from 1000 to 2999 before whitespace, valid dates such as `2026.12.2`, and version titles such as `v1.2 功能介绍`, `1.2 Release Notes` and `1.2.3 Version History` stay intact. A bare dotted label followed by other text can still match a scheme, as in `1.2 Actions`. Titles with the same spelling as an enabled label are indistinguishable without provenance. Review an output copy when using cleanup, and enable markers for new text labels if you plan to remove them later.
+
+**Also remove common handwritten numbering** is off by default. It adds fixed patterns such as `1)`, `一)`, paired parentheses and enclosed numbers. Ordinary text such as `U.S. Policy`, `Chapter 1 Introduction`, `卷一 总论` and `テストタイトル` stays intact under the built-in schemes. Explicitly configured formats still apply to any matching text.
+
 The heading-numbering output mode is the single authority for newly generated
 numbers. **Text** inserts a literal label; **DOCX native** uses Word multilevel
 numbering. The mode description is available from the setting's information
@@ -16,6 +26,8 @@ Literal numbers suppress inherited Word numbering to avoid duplicate labels.
 When a template's numbering definition supplies heading indentation, that
 indentation is copied to the output paragraph before suppressing its numbering.
 The template's shared styles and numbering definitions remain unchanged.
+
+On export back to Markdown, removing heading numbering drops the generated Word heading number. A heading that already owns a genuine ordered or bulleted list marker keeps the list marker.
 
 ### Existing configurations
 

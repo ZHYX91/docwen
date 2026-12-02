@@ -41,6 +41,7 @@ def test_runtime_builds_numbering_and_cleanup_from_the_same_request_snapshot() -
     loader = _read("packages/runtime/src/docwen_runtime/config/loader.py")
 
     assert "def compile_clean_rules_from_data(" in core
+    assert "def compile_scheme_cleanup_rules(" in core
     assert "rules: Sequence[HeadingCleanupRule]," in core
     assert "detect_heading_prefix(text, rules=rules)" in core
     for removed_global_api in (
@@ -52,7 +53,9 @@ def test_runtime_builds_numbering_and_cleanup_from_the_same_request_snapshot() -
     ):
         assert removed_global_api not in core
     assert "def build_heading_cleanup_rules(" in builder
-    assert "return compile_clean_rules_from_data(ordered)" in builder
+    assert "compile_scheme_cleanup_rules(schemes, order)" in builder
+    assert "DEFAULT_HANDWRITTEN_NUMBER_RULES" in builder
+    assert "include_handwritten" in builder
 
     assert "def from_config_snapshot(" in registry
     assert "def with_config_snapshot(" in registry
@@ -104,7 +107,7 @@ def test_all_conversion_time_heading_consumers_receive_explicit_request_rules() 
 
     assert 'cleanup_rules=getattr(context, "heading_cleanup_rules", ()) or ()' in gongwen_plugin
     assert gongwen_pipeline.count("cleanup_rules=cleanup_rules") == 2
-    assert "detect_heading_prefix(text, rules=cleanup_rules)" in gongwen_reader
+    _assert_explicit_rules(_calls(ast.parse(gongwen_reader), "detect_heading_prefix"), "cleanup_rules")
     assert "cleanup_rules=cleanup_rules" in gongwen_yaml
     assert "strip_heading_prefix(t, rules=cleanup_rules)" in gongwen_utils
 
@@ -122,7 +125,7 @@ def test_request_isolation_regressions_remain_discoverable() -> None:
         "test_concurrent_requests_keep_numbering_and_cleanup_snapshots_isolated",
         "test_two_config_loaders_cannot_rebind_a_frozen_request_snapshot",
         "test_config_loader_reload_does_not_publish_process_global_cleanup_rules",
-        "test_task_manager_passes_explicit_empty_cleanup_without_fallback",
+        "test_task_manager_keeps_enabled_scheme_cleanup_without_handwritten_settings",
     ):
         assert f"def {test_name}(" in runtime_tests
     assert "Barrier(2)" in runtime_tests

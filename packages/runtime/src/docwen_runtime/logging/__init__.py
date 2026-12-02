@@ -289,14 +289,15 @@ class _PreInitBufferHandler(logging.Handler):
 # ---------------------------------------------------------------------------
 
 
-def pre_init_logging(level: str = "INFO") -> logging.Logger:
-    """Early console-only logging before configuration is loaded.
+def pre_init_logging(level: str = "INFO", *, console_enable: bool = True) -> logging.Logger:
+    """Buffer early logging before configuration is loaded.
 
-    Installs a ``StreamHandler`` on stderr and a buffer handler that
+    Optionally installs a ``StreamHandler`` on stderr and a buffer handler that
     captures records for later replay into the file handler.
 
     Args:
         level: Log level name (``"DEBUG"``, ``"INFO"``, etc.).
+        console_enable: False for framed Machine sessions; retain file replay.
 
     Returns:
         The ``"docwen"`` root logger.
@@ -310,18 +311,19 @@ def pre_init_logging(level: str = "INFO") -> logging.Logger:
 
         logger.setLevel(getattr(logging, level.upper(), logging.INFO))
 
-        _console_handler = logging.StreamHandler(sys.stderr)
-        _console_handler.setLevel(getattr(logging, level.upper(), logging.INFO))
-        _console_handler.setFormatter(logging.Formatter(PRE_INIT_CONSOLE_FORMAT))
-        logger.addHandler(_console_handler)
+        if console_enable:
+            _console_handler = logging.StreamHandler(sys.stderr)
+            _console_handler.setLevel(getattr(logging, level.upper(), logging.INFO))
+            _console_handler.setFormatter(logging.Formatter(PRE_INIT_CONSOLE_FORMAT))
+            logger.addHandler(_console_handler)
 
         # Buffer handler — captures records for file replay
         logger.addHandler(_PreInitBufferHandler())
 
         _install_stdlib_bridge()
-        _state["console_enabled"] = True
+        _state["console_enabled"] = console_enable
 
-    logger.info("Logging pre-initialized (console only, level=%s).", level.upper())
+    logger.info("Logging pre-initialized (console=%s, level=%s).", console_enable, level.upper())
     return logger
 
 

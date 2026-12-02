@@ -1357,6 +1357,8 @@ def apply_semantic_table_roles(
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
 
+    from docwen_core.docx_parsing.table_extraction import iter_docx_table_origin_cells
+
     table_properties = table._tbl.tblPr
     if table_properties is None:
         table_properties = OxmlElement("w:tblPr")
@@ -1387,19 +1389,14 @@ def apply_semantic_table_roles(
                 repeat.set(qn("w:val"), "1" if repeat_header == "always" else "0")
                 row_properties.append(repeat)
 
-        seen_cells: set[int] = set()
-        for column_index, cell in enumerate(row.cells):
-            cell_key = id(cell._tc)
-            if cell_key in seen_cells:
-                continue
-            seen_cells.add(cell_key)
-            cell_properties = cell._tc.get_or_add_tcPr()
-            for existing in cell_properties.findall(qn("w:cnfStyle")):
-                cell_properties.remove(existing)
-            if column_index < header_columns:
-                conditional = OxmlElement("w:cnfStyle")
-                conditional.set(qn("w:firstColumn"), "1")
-                cell_properties.append(conditional)
+    for _row_index, column_index, cell in iter_docx_table_origin_cells(table._tbl):
+        cell_properties = cell.get_or_add_tcPr()
+        for existing in cell_properties.findall(qn("w:cnfStyle")):
+            cell_properties.remove(existing)
+        if column_index < header_columns:
+            conditional = OxmlElement("w:cnfStyle")
+            conditional.set(qn("w:firstColumn"), "1")
+            cell_properties.append(conditional)
 
 
 def _audit_package_citation_markers(

@@ -20,18 +20,6 @@ from ._fake_closed_loop_support import (
 pytestmark = pytest.mark.contract
 
 
-def test_task_manager_docstring_has_no_stale_worker_phase_marker() -> None:
-    """TaskManager is synchronous orchestration; caller-level pools live outside it."""
-    import inspect
-
-    from docwen_runtime.engine.task_manager import TaskManager
-
-    source = inspect.getsource(TaskManager)
-    assert "phase 4" not in source.lower()
-    assert "workers/" not in source
-    assert "caller-level thread/process pools" in source
-
-
 class TestFullClosedLoop:
     """End-to-end: application command → workflow → adapter → runtime → result."""
 

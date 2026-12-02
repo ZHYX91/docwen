@@ -330,7 +330,10 @@ class TestConstruction:
 
         widget.view_model.add_files([str(sample)])
         qtbot.waitUntil(lambda: widget._empty_content.isHidden())
-        assert widget._empty_content.isHidden()
+        assert not widget._feedback_frame.isHidden()
+        assert widget._selection_label.text() == widget.view_model.selection_message
+        assert widget._selection_label.text()
+        assert widget._selection_label.property("feedbackTone") == widget.view_model.selection_tone
 
 
 # ── Mode switch ───────────────────────────────────────────────────────
@@ -487,11 +490,6 @@ class TestViewModelWiring:
         assert widget.batch_mode_button.isChecked()
         assert not widget.single_mode_button.isChecked()
         assert widget.view_model.mode == "batch"
-
-    def test_selection_message_visible(self, widget: InputArea) -> None:
-        widget.view_model.selection_message_changed.emit("Test message", "success")
-        # No crash; visual state handled by widget
-        assert True
 
 
 # ── Public API ────────────────────────────────────────────────────────

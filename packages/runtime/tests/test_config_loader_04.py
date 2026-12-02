@@ -49,6 +49,7 @@ def test_registry_reset_plans_model_cross_file_logical_ownership() -> None:
         "text.heading_numbering_render_mode",
         "gui.template.md_default_template",
         "numbering.add.settings.default_scheme",
+        "numbering.cleanup.settings.include_handwritten",
     }
 
     export_plan = reset_plan_for_group("export")

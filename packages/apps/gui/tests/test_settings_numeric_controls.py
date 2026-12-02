@@ -18,7 +18,6 @@ from docwen_gui.widgets.settings.export_tab import ExportTab
 from docwen_gui.widgets.settings.general_tab import GeneralTab
 from docwen_gui.widgets.settings.link_tab import LinkTab
 from docwen_gui.widgets.settings.logging_tab import LoggingTab
-from docwen_gui.widgets.settings.numbering_clean_editor import NumberingCleanDialog
 
 pytestmark = pytest.mark.gui
 
@@ -30,7 +29,6 @@ def test_numeric_editors_have_one_frame_readable_text_and_native_steps(qapp, qtb
     manager.apply_font_size_preset(preset)
     manager.apply_ui_scale(scale)
     pages: list[QWidget] = [factory(SettingsViewModel()) for factory in (ExportTab, LoggingTab, LinkTab, GeneralTab)]
-    pages.append(NumberingCleanDialog())
     try:
         for direction in ("Up", "ChevronDown"):
             color = "white" if theme == "dark" else "black"

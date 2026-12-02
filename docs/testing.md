@@ -78,6 +78,14 @@ main-story range restrictions and rollback of XML, relationships and related-par
 field-review and proofreading tests exercise their shared writer with their own business spans and text.
 These source regressions do not replace native Office open/save/reopen or final packaged acceptance.
 
+Tall vertical DOCX merges are walked once per physical cell, without recursively
+resolving the same merge origin for every covered row. A 1,024-row saved/reopened
+fixture exercises existing-DOCX Machine proofreading, Gongwen recognition and
+table-role writing. Checks retain one content/comment anchor, source bytes and
+native merge geometry; covered rows still observe cancellation, and orphan or
+mismatched continuations fail closed. These file and source checks do not claim
+native Office layout acceptance.
+
 `test_callout_comments.py` checks saved main-story callouts, literal/escaped negatives, custom types,
 nested/table anchors and readable note-story fallback. The runtime semantic round trip retains a
 callout's ordinary block ID but returns a regular quote without regenerating `[!type]` from comments.

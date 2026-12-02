@@ -122,7 +122,8 @@ class TestSaveFileText:
         # Disk must still be sparse right after save
         assert (user_dir / "gui.toml").read_text(encoding="utf-8") == sparse
 
-    def test_save_numbering_cleanup_namespaces_correctly(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("include_handwritten", [True, False])
+    def test_save_numbering_cleanup_namespaces_correctly(self, tmp_path: Path, include_handwritten: bool) -> None:
         """numbering/cleanup.toml lives under numbering.cleanup namespace."""
         from docwen_runtime.config.loader import ConfigLoader
 
@@ -134,9 +135,17 @@ class TestSaveFileText:
         (base_dir / "numbering" / "cleanup.toml").write_text("", encoding="utf-8")
 
         loader = ConfigLoader(base_dir=base_dir, user_dir=user_dir)
-        content = '[[rules]]\nid = "test_rule"\nenabled = true\npattern = "^x"\nlevel = 1\n'
+        content = f"[settings]\ninclude_handwritten = {str(include_handwritten).lower()}\n"
         assert loader.save_file_text("numbering/cleanup.toml", content) is True
 
-        cleanup = loader._config.get("numbering", {}).get("cleanup", {})
-        rules = cleanup.get("rules", [])
-        assert any(r.get("id") == "test_rule" for r in rules if isinstance(r, dict))
+        saved = user_dir / "numbering" / "cleanup.toml"
+        assert saved.read_text(encoding="utf-8") == content
+        assert loader.config.numbering.cleanup.settings.include_handwritten is include_handwritten
+        reloaded = ConfigLoader(base_dir=base_dir, user_dir=user_dir)
+        assert reloaded.config.numbering.cleanup.settings.include_handwritten is include_handwritten
+        assert "rules" not in reloaded.config.as_dict()["numbering"]["cleanup"]
+
+        retired = '[[rules]]\nid = "test_rule"\nenabled = true\npattern = "^x"\nlevel = 1\n'
+        assert loader.save_file_text("numbering/cleanup.toml", retired) is False
+        assert saved.read_text(encoding="utf-8") == content
+        assert loader.config.numbering.cleanup.settings.include_handwritten is include_handwritten

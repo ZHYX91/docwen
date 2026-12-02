@@ -214,10 +214,30 @@ def test_release_workflow_builds_each_supported_package_once_and_runs_packaged_g
     assert "https://snapshot.ubuntu.com/ubuntu/" in dependencies
     assert "Dir::Etc::sourceparts=-" in dependencies
     assert "libegl1" in dependencies
-    assert "APT::Update::Error-Mode=any" in dependencies
+    assert "fetch_with_retry indexes 5m -o 'APT::Update::Error-Mode=any' update" in dependencies
     assert "Acquire::Retries=3" in dependencies
-    assert "--kill-after=15s 10m" in dependencies
+    assert "fetch_with_retry archives 12m --download-only install" in dependencies
     assert "--kill-after=15s 15m" in dependencies
+    assert "gpgv --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg" in dependencies
+    assert "Dir::Cache::archives=$work/plan-archives" in dependencies
+    assert "'Acquire::ForceHash=SHA256' --print-uris --download-only install" in dependencies
+    assert 'apt-get "${apt_options[@]}" --no-download install' in dependencies
+    cache_restore = next(step for step in linux["steps"] if step.get("id") == "apt-cache")
+    cache_save = next(step for step in linux["steps"] if step.get("name") == "Save signed Ubuntu dependency cache")
+    assert cache_restore["uses"].startswith("actions/cache/restore@")
+    assert cache_save["uses"].startswith("actions/cache/save@")
+    assert cache_restore["continue-on-error"] == cache_save["continue-on-error"] == "true"
+    cache_key = cache_restore["with"]["key"]
+    assert image.rsplit(":", 1)[1] in cache_key
+    assert "runner.arch" in cache_key
+    assert (
+        "hashFiles('scripts/release/install_linux_build_dependencies.sh', 'scripts/release/fetch_linux_archives.py')"
+        in cache_key
+    )
+    assert "github.sha" not in cache_key
+    assert linux_dependency_step["env"]["DOCWEN_RELEASE_APT_CACHE_DIR"] == "${{ runner.temp }}/docwen-release-apt"
+    assert cache_save["with"]["path"] == cache_restore["with"]["path"]
+    assert cache_save["with"]["key"] == "${{ steps.apt-cache.outputs.cache-primary-key }}"
     assert "--windows-manifest builds/windows/windows-candidate.json" in _commands(jobs["verify-release"])
 
     for job_name, job in jobs.items():

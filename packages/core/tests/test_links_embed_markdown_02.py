@@ -5,7 +5,6 @@ from __future__ import annotations
 from ._links_embed_markdown_support import (
     _SAMPLE_PNG_BYTES,
     EmbeddedMdMode,
-    NotFoundAction,
     Path,
     _data_uri,
     _sample_image_bytes,
@@ -484,13 +483,3 @@ class TestEmbeddedMdMode:
         assert EmbeddedMdMode.KEEP.value == "keep"
         assert EmbeddedMdMode.EXTRACT_TEXT.value == "extract_text"
         assert EmbeddedMdMode.REMOVE.value == "remove"
-
-
-class TestNotFoundAction:
-    def test_all_actions_present(self) -> None:
-        assert set(NotFoundAction) == {"ignore", "keep", "placeholder"}
-
-    def test_values_match_strings(self) -> None:
-        assert NotFoundAction.IGNORE.value == "ignore"
-        assert NotFoundAction.KEEP.value == "keep"
-        assert NotFoundAction.PLACEHOLDER.value == "placeholder"

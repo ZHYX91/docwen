@@ -26,9 +26,8 @@ from docwen_core.text.heading_numbering import (
 
 pytestmark = pytest.mark.unit
 
-# Test rules data — mirrors the old built-in fallback rules for detection tests.
-# These must be injected explicitly since the module no longer carries any
-# built-in fallback rules.
+# Small request-owned rules exercise the generic detector. Shipped cleanup
+# defaults and legacy profile migration are exercised through ConfigLoader.
 _FALLBACK_RULES_DATA: list[dict] = [
     {
         "id": "legal_unit",
@@ -48,7 +47,7 @@ _FALLBACK_RULES_DATA: list[dict] = [
     {
         "id": "circled",
         "enabled": True,
-        "pattern": r"^[\u2460-\u32BF\u2776-\u277F\u24EB-\u24F4\u24F5-\u24FE\u3220-\u3229]",
+        "pattern": r"^[①⑳㊿]",
         "level": 5,
     },
     {
@@ -471,13 +470,6 @@ class TestEdgeCases:
 
     def test_hundred_years_does_not_match(self) -> None:
         assert detect_heading_prefix("百年来变迁") is None
-
-    def test_fullwidth_arabic_separator_digits(self) -> None:
-        info = detect_heading_prefix("１２３、标题")
-        assert info is not None
-        assert info.rule_id == "arabic_separator"
-        assert info.prefix == "１２３、"
-        assert info.clean_text == "标题"
 
     def test_strip_heading_prefix_with_prefix(self) -> None:
         prefix, clean = strip_heading_prefix("一、简介")

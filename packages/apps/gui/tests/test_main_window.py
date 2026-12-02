@@ -20,8 +20,7 @@ class TestMainWindowCreation:
 
     def test_window_is_not_visible_initially(self, main_window) -> None:
         """MainWindow should NOT be shown during construction."""
-        # In tests we call setup_ui() but not show()
-        # true by construction — we never call show()
+        assert not main_window.isVisible()
 
     def test_view_model_accessible(self, main_window) -> None:
         assert main_window.view_model is not None

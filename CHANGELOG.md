@@ -5,6 +5,21 @@
 
 ## Unreleased / 未发布
 
+## 0.24.2
+
+- Read long vertically merged Word tables without recursive lookup during conversion, proofreading, and official-document extraction.
+- 文档转换、校对及公文提取可读取跨多行纵向合并的 Word 表格，避免递归查找失败。
+- Preserve ordinary titles during numbering cleanup, including Japanese text, year-led titles, and recognizable dates or version labels. Use enabled numbering schemes for text labels, with common handwritten numbering available as an opt-in.
+- 清理编号时保留普通标题，包括日文、年份开头的标题及可辨识的日期和版本标签。按启用的编号方案识别文本序号，常见手写编号可另行开启。
+- Back up retired custom cleanup rules and report where to recover the original configuration.
+- 备份已停用的自定义清理规则，并提示如何查找原配置。
+- Respond to cancellation while loading Excel worksheets or templates for spreadsheet export. Cancelled conversions leave source files unchanged and publish no output.
+- 表格导出在读取 Excel 工作表或模板时响应取消。取消后保留原文件，不发布转换结果。
+- Reject incomplete protective copies before submitting documents and page-layout files to downstream converters. Compute the source checksum while copying.
+- 文档和版式文件转换前拒绝不完整的保护副本，并在复制过程中计算源文件摘要。
+- Lead with the first Markdown-to-Word conversion in all twelve guides and keep documentation and license links usable in the distributed packages.
+- 十二种语言的使用指南均从首次 Markdown 转 Word 开始。发行包中的文档和许可链接已修复。
+
 ## 0.24.1
 
 - Upgrade PyMuPDF Layout and ship the matching source and third-party license notices with the packages.

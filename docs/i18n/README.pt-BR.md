@@ -48,6 +48,31 @@ Baixe o arquivo correspondente em [Releases](https://github.com/ZHYX91/docwen/re
 
 Os arquivos disponíveis variam conforme a versão. Escolha um arquivo realmente listado para seu sistema; versões antigas podem não incluir pacotes para macOS.
 
+### Guia de Início Rápido
+
+1.  **Prepare um Arquivo Markdown**:
+
+    ```markdown
+    ---
+    Título: Documento de Teste
+    ---
+
+    ## Título de Teste
+
+    Este é o conteúdo do corpo de teste.
+    ```
+
+2.  **Conversão Arrastar e Soltar**:
+    - Inicie o programa.
+    - Arraste o arquivo `.md` para a janela.
+    - Para este exemplo, selecione **Modelo Geral Português**. Os nomes dos campos YAML devem corresponder exatamente aos espaços reservados do modelo escolhido, incluindo maiúsculas e minúsculas.
+    - Escolha DOCX como formato de saída e clique em **Gerar**.
+
+3.  **Obter Resultados**:
+    - O arquivo Markdown original é preservado. O novo documento do Word é salvo no local de saída configurado.
+
+**Dica**: Você pode usar os arquivos de exemplo no diretório `samples/` para experimentar rapidamente as funcionalidades do software.
+
 ### Executar a partir do código-fonte
 
 Para desenvolver ou instalar pelo código-fonte, instale **Python 3.12** e **uv 0.12.0** e execute no repositório:
@@ -84,31 +109,6 @@ Os pacotes usam o próprio backend de imagens. Verifique a versão instalada com
 - A GUI usa PySide6 (Qt6). Se a inicialização falhar por falta de bibliotecas do sistema, instale as bibliotecas necessárias para executar o Qt indicadas pelo erro (geralmente relacionadas a OpenGL/X11).
 - Sem ambiente de desktop, execute `./DocWenCLI` na pasta do pacote CLI extraído, ou `uv run --frozen docwen` na pasta do código-fonte.
 
-### Guia de Início Rápido
-
-1.  **Prepare um Arquivo Markdown**:
-
-    ```markdown
-    ---
-    Título: Documento de Teste
-    ---
-    
-    ## Título de Teste
-    
-    Este é o conteúdo do corpo de teste.
-    ```
-
-2.  **Conversão Arrastar e Soltar**:
-    - Inicie o programa.
-    - Arraste o arquivo `.md` para a janela.
-    - Selecione um modelo.
-    - Clique em "Gerar DOCX".
-
-3.  **Obter Resultados**:
-    - Um único documento Word é salvo diretamente no local de saída configurado. Abra esse local pela barra de status.
-
-**Dica**: Você pode usar os arquivos de exemplo no diretório `samples/` para experimentar rapidamente as funcionalidades do software.
-
 ## 🖥️ Uso da Interface Gráfica
 
 Ao iniciar uma tarefa, suas opções reais são exibidas. Pesquise modelos pelo nome ou pela dica de uso; “Usados nesta sessão” lista os modelos de tarefas iniciadas sem alterar o padrão. Para tabelas, veja [escopo, modos e conferência dos resultados](../guides/table-merge.md).
@@ -131,8 +131,8 @@ O programa usa um **layout adaptável de três colunas**:
     -   Método 2: Clique no botão "Adicionar" na área de arrastar e soltar para selecionar arquivos.
 3.  **Selecionar Modelo** (se a conversão for necessária): O painel de modelo direito expande automaticamente; selecione um modelo adequado.
 4.  **Configurar Opções**: Marque as opções de conversão/exportação necessárias no painel de operação.
-5.  **Executar Operação**: Clique no botão de função correspondente (por exemplo, "Exportar MD", "Gerar DOCX", etc.).
-6.  **Ver resultado**: A barra de status mostra o progresso e o resultado; clique na ação "Abrir saída" à direita para abrir o local de saída.
+5.  **Executar Operação**: Clique no botão de função correspondente (por exemplo, "Exportar Markdown", "Gerar", etc.).
+6.  **Ver resultado**: Clique no ícone de pasta ao lado do nome do arquivo gerado (**Localizar arquivo de saída**) para abrir a pasta.
 
 ### Modo de Arquivo Único vs. Modo de Lote
 
@@ -180,7 +180,6 @@ Separadamente, `template_fill.gongwen_fields_enabled` (ativado por padrão) cont
 ### Atalhos
 
 -   **Arrastar Arquivo Externo**: Arraste diretamente para a janela para importar.
--   **Abrir saída**: Clique na ação "Abrir saída" no lado direito da barra de status para abrir o local de saída.
 -   **Clique com o botão direito no Item de Modelo**: Abre a localização do arquivo de modelo.
 
 ---
@@ -407,7 +406,7 @@ Os números de títulos de listas multinível do Word/WPS são preservados na ex
 
 1.  Prepare um arquivo `.md` com um cabeçalho YAML.
 2.  Arraste-o para a janela do programa e selecione o modelo Word correspondente.
-3. Selecione DOCX como formato de destino e clique em **Gerar DOCX** para preencher o modelo e salvar o documento.
+3. Selecione DOCX como formato de destino e clique em **Gerar** para preencher o modelo e salvar o documento.
 
 **Opções de Conversão**:
 
@@ -528,7 +527,7 @@ Gerencie modelos DOCX/XLSX em **Configurações → Modelos**: ativação, ordem
 
 | Prioridade | Fonte | Descrição |
 | :--- | :--- | :--- |
-| 1 | Campo YAML `Title` | Maior prioridade |
+| 1 | Campo YAML `Título` | Maior prioridade |
 | 2 | Campo YAML `aliases` | Pega o primeiro elemento da lista, ou valor da string |
 | 3 | Nome do arquivo | Nome do arquivo sem extensão `.md` |
 
@@ -611,7 +610,11 @@ Instale o DocWen separadamente e escolha uma [versão publicada do DocWen Assist
 
 ## 🔌 OpenClaw (Plugin + Skill)
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) permite converter e revisar arquivos locais usando o DocWen instalado separadamente. Confira as [versões publicadas do plugin](https://github.com/ZHYX91/docwen-openclaw/releases) e o contrato [Machine Protocol v2 e Artifact Bundle v3](../specs/machine-protocol-v2.md).
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.pt-BR.md) permite converter e revisar arquivos locais usando o DocWen instalado separadamente. Confira as [versões publicadas do plugin](https://github.com/ZHYX91/docwen-openclaw/releases) e o contrato [Machine Protocol v2 e Artifact Bundle v3](../specs/machine-protocol-v2.md).
+
+## DeepSeek Harness Web
+
+[DocWen para DeepSeek Harness](https://github.com/ZHYX91/docwen-dsh) permite exportar respostas concluídas do Harness Web para o Word e adicionar trechos de um documento a um rascunho. Consulte os requisitos do Harness e da instalação local do DocWen no guia do plugin.
 
 ## ❓ Perguntas Frequentes
 
@@ -630,6 +633,7 @@ Instale o DocWen separadamente e escolha uma [versão publicada do DocWen Assist
 ### Função de revisão não funciona?
 
 - CLI `validate` verifica diretamente `.md` e `.docx`. Também aceita `.doc`, `.wps`, `.rtf` e `.odt`, após conversão para DOCX por um programa Office local compatível. Em caso de falha, confira essa dependência.
+- Por padrão, só os resultados são exibidos. Com `--report`, o Markdown gera um relatório JSON e o Word gera outro documento com comentários.
 -   Verifique se o documento contém texto editável.
 -   Confirme se as regras de revisão estão habilitadas nas configurações.
 
@@ -645,7 +649,7 @@ Este é o comportamento esperado. O programa lê os **valores em cache** das cé
 
 **Razão técnica**:
 -   Em arquivos Excel, as células de fórmula armazenam tanto a fórmula quanto o último resultado calculado (valor em cache).
--   O programa usa o modo `data_only=True`, que recupera apenas valores em cache.
+- O DocWen lê o último resultado da fórmula salvo na pasta de trabalho.
 -   Se o arquivo nunca foi aberto no Excel (por exemplo, gerado por um programa), ou foi editado mas não salvo novamente, o valor em cache estará vazio.
 
 **Solução**:
@@ -664,11 +668,11 @@ A [documentação de arquitetura](../architecture.md) explica a implementação 
 
 ## 📜 Licença
 
-Este projeto é licenciado sob a **GNU Affero General Public License v3.0 (AGPL-3.0)**.
+Este projeto é licenciado sob a **GNU Affero General Public License (AGPL-3.0-or-later)**.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
--   Este projeto usa PyMuPDF (licenciado sob AGPL-3.0), portanto, todo o projeto também é licenciado sob AGPL-3.0.
+- Os pacotes usam as versões AGPL de PyMuPDF, PyMuPDF4LLM e PyMuPDF Layout. Consulte o [código-fonte correspondente](../../SOURCE_CODE.txt).
 - A GUI atual pode usar `PySide6-Fluent-Widgets` (QFluentWidgets) nos caminhos de host suportados; essa dependência segue o modelo de dupla licença `GPLv3 / comercial`, enquanto este repositório continua sendo distribuído sob AGPL.
 -   Você é livre para usar, modificar e distribuir este software.
 -   Se você modificar este software e fornecer serviços através de uma rede, você deve fornecer o código-fonte modificado aos usuários.

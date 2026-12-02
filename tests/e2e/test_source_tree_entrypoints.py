@@ -76,4 +76,7 @@ def test_source_tree_docwen_gui_console_script_autoclose_runs(tmp_path: Path) ->
     assert proc.returncode == 0, proc.stderr
     assert "ModuleNotFoundError" not in proc.stderr
     assert "Failed to load plugin" not in proc.stderr
-    assert list((tmp_path / "log_home" / "logs").glob("*.log"))
+    log_files = list((tmp_path / "log_home" / "logs").glob("*.log"))
+    assert log_files
+    diagnostics = "\n".join((proc.stdout, proc.stderr, *(path.read_text(encoding="utf-8") for path in log_files)))
+    assert "Traceback (most recent call last)" not in diagnostics

@@ -308,33 +308,6 @@ def _xlsx_cell_value(
     return "\n".join(parts)
 
 
-def _unique_sheet_name(workbook: Any, requested: str) -> str:
-    base = requested[:31] or "Sheet"
-    name = base
-    index = 2
-    while name in workbook.sheetnames:
-        suffix = f" {index}"
-        name = base[: 31 - len(suffix)] + suffix
-        index += 1
-    return name
-
-
-def _new_projection_workbook(template_path: str | None) -> Any:
-    from openpyxl import Workbook, load_workbook
-
-    workbook = load_workbook(template_path) if template_path else Workbook()
-    first = workbook.worksheets[0]
-    for sheet in list(workbook.worksheets[1:]):
-        workbook.remove(sheet)
-    for merged in list(first.merged_cells.ranges):
-        first.unmerge_cells(str(merged))
-    for row in first.iter_rows():
-        for cell in row:
-            cell.value = None
-    first.title = "Document Order"
-    return workbook
-
-
 def convert_clipboard_document_to_xlsx(context: Any) -> ConversionResult:
     try:
         return _convert_clipboard_document_to_xlsx(context)
@@ -363,7 +336,9 @@ def _convert_clipboard_document_to_xlsx(context: Any) -> ConversionResult:
     resources = resolve_bound_images(context, document)
     recorder = _OrderRecorder()
     _record_order(document.blocks, recorder, resources=resources)
-    projection = prepare_projection_workbook(context.request.options.get("template_name"))
+    projection = prepare_projection_workbook(
+        context.request.options.get("template_name"), cancel_check=context.cancellation.check
+    )
 
     table_sheets: dict[str, Any] = {}
     for table_id, table_model, _parent, _anchor in recorder.tables:

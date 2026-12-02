@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import (
@@ -34,6 +34,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from docwen_core.text.heading_numbering import (
+    HEADING_NUMBER_PLACEHOLDER,
+    HEADING_NUMBER_STYLES,
+    heading_template_has_cleanup_boundary,
+)
 from docwen_gui.styles.ui_scale import set_metric
 from docwen_gui.widgets.value_controls import ScrollSafeComboBox
 
@@ -128,22 +133,6 @@ class NumberingAddDialog(QDialog):
     - Dirty-state tracking; save hands data to ``on_save`` callback (the
       Settings view model persists through its injected config port).
     """
-
-    PLACEHOLDER_PATTERN: ClassVar[re.Pattern[str]] = re.compile(r"\{(\d+)\.(\w+)\}")
-
-    DEFAULT_STYLES: ClassVar[frozenset[str]] = frozenset(
-        {
-            "chinese_lower",
-            "chinese_upper",
-            "arabic_half",
-            "arabic_full",
-            "arabic_circled",
-            "letter_upper",
-            "letter_lower",
-            "roman_upper",
-            "roman_lower",
-        }
-    )
 
     def __init__(
         self,
@@ -711,13 +700,12 @@ class NumberingAddDialog(QDialog):
             label.setToolTip("")
             return
 
-        placeholders = self.PLACEHOLDER_PATTERN.findall(format_str)
+        placeholders = HEADING_NUMBER_PLACEHOLDER.findall(format_str)
         if not placeholders:
             label.setText("!")
             label.setToolTip(t("editors.numbering_add.validation_fixed_text"))
             return
 
-        valid_styles = set(self.number_styles) or self.DEFAULT_STYLES
         for ref_level_str, style in placeholders:
             try:
                 ref_level = int(ref_level_str)
@@ -729,13 +717,22 @@ class NumberingAddDialog(QDialog):
                 label.setText("x")
                 label.setToolTip(t("editors.numbering_add.validation_level_out_of_range", level=ref_level))
                 return
-            if style not in valid_styles:
+            if style not in HEADING_NUMBER_STYLES:
                 label.setText("x")
                 label.setToolTip(t("editors.numbering_add.validation_unknown_style", style=style))
                 return
 
-        label.setText("✓")
-        label.setToolTip(t("editors.numbering_add.validation_ok"))
+        if heading_template_has_cleanup_boundary(format_str):
+            label.setText("✓")
+            label.setToolTip(t("editors.numbering_add.validation_ok"))
+        else:
+            label.setText("!")
+            label.setToolTip(
+                t(
+                    "editors.numbering_add.validation_cleanup_boundary",
+                    "This format can generate numbering. Add a separator to remove it from unmarked headings.",
+                )
+            )
 
     def _validate_all_levels(self) -> None:
         scheme = self._current_scheme()
@@ -802,7 +799,7 @@ class NumberingAddDialog(QDialog):
             style = match.group(2)
             return self._style_sample(style, level)
 
-        return self.PLACEHOLDER_PATTERN.sub(replacer, format_str)
+        return HEADING_NUMBER_PLACEHOLDER.sub(replacer, format_str).replace("&nbsp;", "\u00a0")
 
     def _update_preview(self) -> None:
         scheme = self._current_scheme()

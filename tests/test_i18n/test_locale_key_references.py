@@ -350,10 +350,6 @@ def test_numbering_toml_reads_only_reviewed_semantic_fields(tmp_path: Path) -> N
         decoy = "Decoy"
         [editors.numbering_add.descriptions]
         scheme_desc = "Description"
-        [editors.numbering_clean.names]
-        clean = "Clean"
-        [editors.numbering_clean.descriptions]
-        clean_desc = "Clean description"
         [ui]
         decoy = "Decoy"
         """,
@@ -370,17 +366,6 @@ def test_numbering_toml_reads_only_reviewed_semantic_fields(tmp_path: Path) -> N
         + "\n",
         encoding="utf-8",
     )
-    cleanup_path = tmp_path / "configs" / "numbering" / "cleanup.toml"
-    cleanup_path.write_text(
-        """
-        [[rules]]
-        name_key = "clean"
-        description_key = "clean_desc"
-        pattern = "ui.decoy"
-        """.strip()
-        + "\n",
-        encoding="utf-8",
-    )
     (tmp_path / "configs" / "labels.toml").write_text('label_key = "ui.decoy"\n', encoding="utf-8")
 
     used = semantic_numbering_keys(tmp_path)
@@ -389,7 +374,5 @@ def test_numbering_toml_reads_only_reviewed_semantic_fields(tmp_path: Path) -> N
     assert used == {
         "editors.numbering_add.names.scheme",
         "editors.numbering_add.descriptions.scheme_desc",
-        "editors.numbering_clean.names.clean",
-        "editors.numbering_clean.descriptions.clean_desc",
     }
     assert audit.unused == {"editors.numbering_add.names.decoy", "ui.decoy"}

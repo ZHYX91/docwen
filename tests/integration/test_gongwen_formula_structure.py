@@ -20,6 +20,7 @@ from PIL import Image
 from docwen_bundle.config_port import ConfigPortAdapter
 from docwen_bundle.runtime_factory import create_runtime_port
 from docwen_core.paths import filesystem_path
+from docwen_runtime.config import build_heading_cleanup_rules
 from docwen_runtime.config.loader import ConfigLoader
 from tests.integration.test_formula_and_gongwen_source_content import _body, _bundle, _math, _r, _title, _xml
 
@@ -37,20 +38,22 @@ def configured_gongwen_runtime(tmp_path: Path) -> tuple[Any, ConfigPortAdapter]:
         user_dir=tmp_path / "user-config",
     )
     config_port = ConfigPortAdapter(loader)
-    assert config_port.snapshot()["numbering"]["cleanup"]["rules"]
+    assert build_heading_cleanup_rules(config_port.snapshot())
     return create_runtime_port(config_loader=loader), config_port
 
 
 @pytest.fixture
 def no_cleanup_gongwen_runtime(tmp_path: Path) -> tuple[Any, ConfigPortAdapter]:
-    """An explicit empty request rule set cannot infer authored prefixes."""
+    """Disabled schemes without handwritten recognition cannot infer prefixes."""
     loader = ConfigLoader(
         base_dir=Path(__file__).resolve().parents[2] / "configs",
         user_dir=tmp_path / "no-cleanup-user-config",
-        runtime_overrides={"numbering": {"cleanup": {"rules": [], "settings": {"order": []}}}},
     )
+    schemes = loader.config.as_dict()["numbering"]["add"]["schemes"]
+    assert schemes
+    assert loader.set_values({f"numbering.add.schemes.{key}.enabled": False for key in schemes})
     config_port = ConfigPortAdapter(loader)
-    assert config_port.snapshot()["numbering"]["cleanup"]["rules"] == []
+    assert build_heading_cleanup_rules(config_port.snapshot()) == ()
     return create_runtime_port(config_loader=loader), config_port
 
 

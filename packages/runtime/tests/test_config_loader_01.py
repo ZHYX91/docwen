@@ -59,18 +59,28 @@ class TestConfigLoadFromRealDirectory:
         from docwen_runtime.config.loader import ConfigLoader
 
         loader = ConfigLoader(base_dir=PROJECT_CONFIGS)
-        rules = build_heading_cleanup_rules(loader.config.as_dict())
-        assert len(rules) == 8, f"Expected 8 request rules, got {len(rules)}"
-        assert rules[0][0] == "legal_unit"
+        snapshot = loader.config.as_dict()
+        rules = build_heading_cleanup_rules(snapshot)
+        schemes = snapshot["numbering"]["add"]["schemes"]
+        expected = {
+            f"scheme:{scheme_id}:level_{level}"
+            for scheme_id, scheme in schemes.items()
+            if scheme.get("enabled", True) is True
+            for level in range(1, 10)
+            if isinstance(scheme.get(f"level_{level}"), dict) and scheme[f"level_{level}"].get("format")
+        }
+        assert {rule[0] for rule in rules} == expected
+        assert isinstance(rules, tuple)
         assert not hasattr(heading_numbering, "_INJECTED_RULES")
 
-    def test_legacy_cleanup_override_retains_new_shipped_rule(self, tmp_path) -> None:
+    @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+    def test_retired_cleanup_rule_override_is_quarantined(self, tmp_path, newline) -> None:
         from docwen_runtime.config.loader import ConfigLoader
 
         user_dir = tmp_path / "user"
         user_cleanup = user_dir / "numbering" / "cleanup.toml"
         user_cleanup.parent.mkdir(parents=True)
-        user_cleanup.write_text(
+        original = (
             """
 [settings]
 order = ["arabic_separator"]
@@ -81,20 +91,99 @@ enabled = false
 pattern = "^USER$"
 level = 3
 """.strip()
-            + "\n",
-            encoding="utf-8",
+            + "\n"
         )
+        original_bytes = original.replace("\n", newline).encode("utf-8")
+        user_cleanup.write_bytes(original_bytes)
 
         loader = ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=user_dir)
         cleanup = loader.config.as_dict()["numbering"]["cleanup"]
-        rules_by_id = {rule["id"]: rule for rule in cleanup["rules"]}
 
-        assert rules_by_id["arabic_separator"]["enabled"] is False
-        assert rules_by_id["arabic_separator"]["pattern"] == "^USER$"
-        assert rules_by_id["arabic_space"]["enabled"] is True
-        editable_text = loader.get_file_text("numbering/cleanup.toml")
-        assert editable_text is not None
-        assert "arabic_space" in editable_text
+        assert cleanup["settings"]["include_handwritten"] is False
+        assert "rules" not in cleanup
+        assert not user_cleanup.exists()
+        backups = list(user_cleanup.parent.glob("cleanup.toml.bak_schema_failed_*"))
+        assert len(backups) == 1
+        assert backups[0].read_bytes() == original_bytes
+        loader.reload()
+        assert list(user_cleanup.parent.glob("cleanup.toml.bak_schema_failed_*")) == backups
+        assert backups[0].read_bytes() == original_bytes
+
+    @pytest.mark.parametrize("saved_value", [True, False])
+    def test_cleanup_recovery_requires_explicit_user_value_and_retains_backup(self, tmp_path, saved_value) -> None:
+        from docwen_runtime.config.loader import ConfigLoader
+
+        user_dir = tmp_path / "user"
+        directory = user_dir / "numbering"
+        directory.mkdir(parents=True)
+        old = directory / "cleanup.toml.bak_schema_failed_20260101_000000_000001"
+        latest = directory / "cleanup.toml.bak_schema_failed_20260102_000000_000001"
+        original = b'[[rules]]\nid="private-custom-rule"\npattern="^PRIVATE: "\nlevel=1\n'
+        old.write_bytes(original)
+        latest.write_bytes(original)
+        # An unrelated backup or malformed filename never becomes a locator.
+        (directory / "add.toml.bak_schema_failed_20260103_000000_000001").write_bytes(original)
+        (directory / "cleanup.toml.bak_schema_failed_private-title").write_bytes(original)
+        loader = ConfigLoader(
+            base_dir=PROJECT_CONFIGS,
+            user_dir=user_dir,
+            runtime_overrides={"numbering": {"cleanup": {"settings": {"include_handwritten": False}}}},
+        )
+        [notice] = loader.recovery_diagnostics
+        assert latest.name in notice.message and old.name not in notice.message
+        assert str(user_dir) not in notice.message and "PRIVATE" not in notice.message
+        assert not (directory / "cleanup.toml").exists()
+        loader.reload()
+        assert loader.recovery_diagnostics[0].code == "CONFIG-HEADING-CLEANUP-RECOVERY"
+
+        assert loader.set_value("numbering.cleanup.settings.include_handwritten", saved_value)
+        assert loader.recovery_diagnostics == ()
+        restarted = ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=user_dir)
+        assert restarted.config.numbering.cleanup.settings.include_handwritten is saved_value
+        assert restarted.recovery_diagnostics == ()
+        assert old.read_bytes() == latest.read_bytes() == original
+
+    def test_unrelated_cleanup_backup_does_not_create_a_recovery_notice(self, tmp_path) -> None:
+        from docwen_runtime.config.loader import ConfigLoader
+
+        directory = tmp_path / "numbering"
+        directory.mkdir()
+        (directory / "cleanup.toml.bak_parse_failed_20260101_000000_000001").write_bytes(b"[broken")
+        (directory / "cleanup.toml.bak_schema_failed_20260101_000000_000001").mkdir()
+        assert ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path).recovery_diagnostics == ()
+
+    def test_optional_recovery_listing_failure_does_not_block_known_config_reads(self, tmp_path, monkeypatch) -> None:
+        from docwen_runtime.config.loader import ConfigLoader
+
+        directory = tmp_path / "numbering"
+        directory.mkdir()
+        cleanup = directory / "cleanup.toml"
+        cleanup.write_text("# Valid sparse override, without acknowledgement\n", encoding="utf-8")
+        original_iterdir = Path.iterdir
+
+        def denied_listing(path):
+            if path == directory:
+                raise PermissionError("directory can be searched, but not listed")
+            return original_iterdir(path)
+
+        monkeypatch.setattr(Path, "iterdir", denied_listing)
+        loader = ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+        assert loader.config_state_trusted
+        assert loader.config.numbering.cleanup.settings.include_handwritten is False
+        assert loader.recovery_diagnostics == ()
+        assert cleanup.read_text(encoding="utf-8").startswith("# Valid sparse")
+
+    def test_handwritten_cleanup_setting_can_be_overridden(self, tmp_path) -> None:
+        from docwen_runtime.config.loader import ConfigLoader
+
+        user_dir = tmp_path / "user"
+        user_cleanup = user_dir / "numbering" / "cleanup.toml"
+        user_cleanup.parent.mkdir(parents=True)
+        user_cleanup.write_text("[settings]\ninclude_handwritten = true\n", encoding="utf-8")
+
+        loader = ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=user_dir)
+
+        assert loader.config.as_dict()["numbering"]["cleanup"]["settings"]["include_handwritten"] is True
 
     def test_config_tree_attribute_access(self) -> None:
         from docwen_runtime.config.loader import DocWenConfig

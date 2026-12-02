@@ -72,7 +72,9 @@ def test_main_window_general_policy_source_and_lifecycle_stay_wired() -> None:
         "def _collect_conversion_defaults", 1
     )[0]
     assert "self._collect_markdown_numbering_values(" in persist_to_controller
-    assert "self._collect_numbering_clean_values(" in persist_to_controller
+    assert 'put("numbering.cleanup.settings.include_handwritten", text.include_handwritten_numbering)' in (
+        persist_to_controller
+    )
     assert persist_to_controller.count("return self._persist_config_values(cfg_port, values)") == 1
     assert "self._refresh_persisted_baseline_from_controller()" in settings_vm
     assert "source_may_have_changed = before_source is None or after_source != before_source" in settings_vm

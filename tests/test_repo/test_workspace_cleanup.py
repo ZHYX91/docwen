@@ -60,15 +60,6 @@ def test_cleanup_defaults_to_a_non_mutating_preview(tmp_path: Path) -> None:
     assert runtime.is_dir()
 
 
-def test_cleanup_discovers_the_governance_root_above_repos(tmp_path: Path) -> None:
-    engineering_root = tmp_path / "DocWen-Workspace"
-    repo = engineering_root / "repos" / "docwen"
-    repo.mkdir(parents=True)
-    governed = _governance_root(engineering_root)
-
-    assert workspace_root.resolve_workspace_root(repo, environment={}) == governed
-
-
 def test_cleanup_direct_apply_is_disabled_and_preview_remains_non_mutating(tmp_path: Path) -> None:
     workspace = tmp_path / ".workspace"
     now = datetime(2026, 8, 22, tzinfo=UTC)

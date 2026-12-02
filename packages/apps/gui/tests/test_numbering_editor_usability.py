@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QToolButton
 from docwen_gui.i18n import get_locale, set_locale, t
 from docwen_gui.styles.theme_manager import ThemeManager
 from docwen_gui.widgets.settings.numbering_add_editor import NumberingAddDialog
-from docwen_gui.widgets.settings.numbering_clean_editor import NumberingCleanDialog
 
 pytestmark = pytest.mark.gui
 
@@ -35,49 +34,6 @@ def test_placeholder_buttons_identify_and_target_their_heading_level(qapp, qtbot
         assert selected == list(range(1, 10))
     finally:
         set_locale(original_locale)
-
-
-def test_long_regex_diagnostic_wraps_without_expanding_the_dialog(qapp, qtbot, monkeypatch):
-    import re
-
-    dialog = NumberingCleanDialog(
-        config_data={"rules": [{"id": "sample", "pattern": "^a"}, {"id": "other", "pattern": "^c"}]}
-    )
-    monkeypatch.setattr(dialog, "_confirm", lambda *_: True)
-    qtbot.addWidget(dialog)
-    dialog.resize(640, 550)
-    dialog.show()
-    qapp.processEvents()
-    width = dialog.width()
-    group = "heading" * 20
-    pattern = f"(?P<{group}>a)(?P<{group}>b)"
-    with pytest.raises(re.error) as error:
-        re.compile(pattern)
-    dialog.pattern_edit.setText(pattern)
-    qapp.processEvents()
-    assert dialog.width() == width
-    assert str(error.value) in dialog.test_result.toPlainText()
-    assert pattern in dialog.test_result.toPlainText()
-    assert dialog.test_result.horizontalScrollBar().maximum() == 0
-    assert not dialog.save_btn.isEnabled()
-    dialog.rule_list.setCurrentRow(1)
-    assert not dialog.save_btn.isEnabled()
-    dialog.rule_list.setCurrentRow(0)
-    dialog.pattern_edit.setText("^b")
-    assert dialog.save_btn.isEnabled()
-    assert str(error.value) not in dialog.test_result.toPlainText()
-    dialog.pattern_edit.setText("^a")
-
-
-def test_out_of_range_repeat_count_can_be_corrected(qapp, qtbot):
-    dialog = NumberingCleanDialog(config_data={"rules": [{"id": "sample", "pattern": "a"}]})
-    qtbot.addWidget(dialog)
-    dialog.pattern_edit.setText("a{999999999999}")
-    assert not dialog.save_btn.isEnabled()
-    assert dialog.status_label.text() == t("editors.numbering_clean.regex_error")
-    dialog.pattern_edit.setText("b{2}")
-    assert dialog.save_btn.isEnabled()
-    dialog.pattern_edit.setText("a")
 
 
 def test_large_german_scheme_form_keeps_a_whole_placeholder_visible(qapp, qtbot):

@@ -3,8 +3,6 @@
 Covers:
 - NumberingAddDialog: creation, scheme CRUD, level editing, preview,
   dirty tracking, save/reject, validation.
-- NumberingCleanDialog: creation, rule CRUD, regex editing, live test,
-  dirty tracking, save/reject.
 - TomlEditorWidget: construction, load, save validation, config switching.
 - show_batch_add_failed_dialog: coverage of the dialog function (real QMessageBox).
 

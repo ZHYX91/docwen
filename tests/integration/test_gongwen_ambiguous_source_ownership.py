@@ -1,4 +1,4 @@
-"""Generated native source cannot lose unrepresented numeric header prefixes."""
+"""Generated native source keeps numeric header prefixes that also match a heading scheme."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from PIL import Image
 
 from docwen_bundle.config_port import ConfigPortAdapter
 from docwen_core.paths import filesystem_path
+from docwen_core.text.heading_numbering import detect_heading_prefix
+from docwen_runtime.config import build_heading_cleanup_rules
 from tests.integration.test_formula_and_gongwen_source_content import _body, _bundle, _math, _r, _title, _xml
 from tests.integration.test_gongwen_request_source_ownership import configured_ports as configured_ports
 
@@ -41,9 +43,10 @@ def test_ambiguous_numeric_header_keeps_full_native_source_in_final_bundle(
     configured_ports: tuple[Any, ConfigPortAdapter], tmp_path: Path, authored: str, rich: bool
 ) -> None:
     runtime, config_port = configured_ports
-    rules = config_port.snapshot()["numbering"]["cleanup"]["rules"]
-    arabic_space = next(rule for rule in rules if rule["id"] == "arabic_space")
-    assert arabic_space["enabled"] is True and arabic_space["level"] == 3
+    rules = build_heading_cleanup_rules(config_port.snapshot())
+    prefix = detect_heading_prefix(authored, rules=rules)
+    assert prefix is not None and prefix.numbering_level == 3
+    assert prefix.clean_text != authored
     document = Document()
     _title(document)
     document.add_paragraph("开始正文。")

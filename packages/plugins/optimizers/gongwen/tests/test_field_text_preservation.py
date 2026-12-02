@@ -394,6 +394,37 @@ def test_gongwen_body_preserves_accepted_inline_revisions() -> None:
     assert "旧时间" not in result["markdown"]
 
 
+@pytest.mark.parametrize("first_scheme", ["gongwen_standard", "legal_standard"])
+def test_gongwen_heading_levels_follow_the_numbering_convention_after_reopen(tmp_path, first_scheme) -> None:
+    from docx import Document
+
+    from docwen_core.text.heading_numbering import WORD_JOINER
+    from docwen_plugin_optimizer_gongwen.extraction.paragraph_reader import read_paragraphs
+    from docwen_runtime.config import ConfigLoader, build_heading_cleanup_rules
+
+    document = Document()
+    document.add_paragraph("（一）实施安排")
+    document.add_heading("（二）复核措施", level=5)
+    document.add_heading(f"{WORD_JOINER}（三）{WORD_JOINER} 标记编号", level=5)
+    document.add_heading(f"{WORD_JOINER}固定前缀{WORD_JOINER} 按 Word 层级", level=3)
+    source = tmp_path / "gongwen.docx"
+    document.save(source)
+    original = source.read_bytes()
+
+    snapshot = ConfigLoader(user_dir=tmp_path / "config").config.as_dict()
+    settings = snapshot["numbering"]["add"]["settings"]
+    settings["order"] = [first_scheme, *(scheme for scheme in settings["order"] if scheme != first_scheme)]
+    features = read_paragraphs(Document(source), cleanup_rules=build_heading_cleanup_rules(snapshot))
+
+    assert [(feature.text, feature.heading_level) for feature in features] == [
+        ("实施安排", 2),
+        ("复核措施", 2),
+        ("标记编号", 2),
+        ("按 Word 层级", 3),
+    ]
+    assert source.read_bytes() == original
+
+
 def test_gongwen_attachment_renders_each_table_cell_once() -> None:
     from docx import Document
 
@@ -417,6 +448,28 @@ def test_gongwen_attachment_renders_each_table_cell_once() -> None:
     (attachment,) = result["attachment_documents"]
     assert "| 书面计划 | 说明资料提交方式 |" in attachment.markdown
     assert attachment.markdown.count("说明资料提交方式") == 1
+
+
+def test_unsigned_notice_reports_only_the_missing_issuer() -> None:
+    from docx import Document
+
+    from docwen_plugin_optimizer_gongwen.pipeline import convert_docx_to_md_gongwen
+
+    title = "关于设备检修的通知"
+    body = "有关安排如下。"
+    issue_date = "2036年2月29日"
+    document = Document()
+    for line in (title, body, issue_date):
+        document.add_paragraph(line)
+
+    result = convert_docx_to_md_gongwen(document, "notice.docx")
+
+    assert result["yaml_info"]["标题"] == title
+    assert result["yaml_info"]["成文日期"] == issue_date
+    assert result["yaml_info"]["发文机关署名"] == ""
+    assert result["metadata"]["missing_required"] == ["issuing_authority_signature"]
+    assert result["metadata"]["confidence"]["finding_count"] == 1
+    assert body in result["markdown"].split("---", 2)[2]
 
 
 @pytest.mark.parametrize("number_before_title", [False, True])

@@ -329,3 +329,41 @@ def test_xlsx_authored_empty_strings_remain_distinct_from_covered_blank_cells(tm
     assert empty_text is not None and (empty_text.text or "") == ""
     assert cells["E2"].find("m:f", namespace) is None
     assert "B3" not in cells or cells["B3"].find("m:is", namespace) is None
+
+
+def test_clipboard_export_stops_reading_its_selected_template_on_cancel(tmp_path, round_trip_runtime, monkeypatch):
+    from hashlib import sha256
+
+    from openpyxl import Workbook
+    from openpyxl.worksheet._reader import WorkSheetParser
+
+    from docwen_runtime.templates.state import user_templates_dir
+
+    template = user_templates_dir() / "cancelled-clipboard-prototype.xlsx"
+    template.parent.mkdir(parents=True, exist_ok=True)
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    rows = 1_000
+    for index in range(rows):
+        sheet.append([sha256(str(index).encode()).hexdigest()])
+    workbook.save(template)
+    workbook.close()
+    original = template.read_bytes()
+    request = _request(tmp_path, "xlsx", options={"template_name": _template_id("xlsx", template.name)})
+    parse_row = WorkSheetParser.parse_row
+    observed = 0
+
+    def cancel_on_first_row(parser, row):
+        nonlocal observed
+        observed += 1
+        if observed == 1:
+            round_trip_runtime.cancel(request.request_id)
+        return parse_row(parser, row)
+
+    monkeypatch.setattr(WorkSheetParser, "parse_row", cancel_on_first_row)
+    result = round_trip_runtime.execute(request)
+    assert 0 < observed < rows
+    assert not result.success and result.error is not None and result.error.error_type == "cancelled"
+    assert not result.artifacts and not list((tmp_path / "out-xlsx").glob("*"))
+    assert template.read_bytes() == original

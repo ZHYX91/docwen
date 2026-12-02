@@ -48,6 +48,28 @@ DocWen 支持 DOCX、XLSX、PDF 和一些旧版办公、图片格式，但**并�
 
 各版本提供的附件可能不同，请以所选发行版实际列出的系统包为准；旧版可能没有 macOS 包。
 
+### 快速入门指南
+
+1. **准备一个 Markdown 文件**：
+   ```markdown
+   ---
+   标题: 测试文档
+   ---
+
+   ## 测试标题
+
+   这是测试正文内容。
+   ```
+2. **拖拽转换**：
+   - 启动程序
+   - 将 .md 文件拖入窗口
+   - 本例选择 **简体中文通用模板**。YAML 字段名必须与所选模板的占位符名称完全一致，包括大小写。
+   - 将输出格式设为 DOCX，再点击“生成”。
+3. **获取结果**：
+   - 原 Markdown 文件会保留。新生成的 Word 文档保存在设置的输出位置。
+
+**提示**：新手可以使用 `samples/` 目录中的示例文件快速体验软件功能。
+
 ### 从源码运行
 
 需要开发或从源码安装时，先安装 **Python 3.12** 和 **uv 0.12.0**，再在仓库中运行：
@@ -83,28 +105,6 @@ Mac 包保留 ad-hoc 签名，未使用 Developer ID 签名或 Apple 公证。�
 - GUI 基于 PySide6（Qt6）；如启动时报缺少系统库，请按报错提示安装对应的 Qt 运行时依赖（常见为 OpenGL/X11 相关库）
 - 没有桌面环境时，在命令行包目录运行 `./DocWenCLI`；源码环境使用 `uv run --frozen docwen`。
 
-### 快速入门指南
-
-1. **准备一个 Markdown 文件**：
-   ```markdown
-   ---
-   标题: 测试文档
-   ---
-
-   ## 测试标题
-
-   这是测试正文内容。
-   ```
-2. **拖拽转换**：
-   - 启动程序
-   - 将 .md 文件拖入窗口
-   - 选择模板
-   - 点击"生成 DOCX"
-3. **获取结果**：
-   - 只生成一个 Word 文档时，直接保存在配置的输出位置；点击“打开输出”即可找到。输出位置可在“设置 → 文件保存”中更改。
-
-**提示**：新手可以使用 `samples/` 目录中的示例文件快速体验软件功能。
-
 ## 🖥️ 图形界面使用
 
 任务开始时会显示从实际请求生成的选项摘要。模板可按名称或用途搜索；“本次会话最近使用”列出已启动任务使用的模板，不会更改默认模板。表格汇总的范围、各模式和结果核对方法见[汇总指南](../guides/table-merge.zh-CN.md)。
@@ -127,8 +127,8 @@ Mac 包保留 ad-hoc 签名，未使用 Developer ID 签名或 Apple 公证。�
    - 方式二：点击拖拽区域的"添加"按钮选择文件
 3. **选择模板**（如需转换）：右侧模板面板自动展开，选择合适的模板
 4. **配置选项**：在操作面板中勾选需要的转换/导出选项
-5. **执行操作**：点击对应的功能按钮（如“导出 Markdown”、"生成 DOCX"等）
-6. **查看结果**：状态栏显示处理进度和结果，可点击右侧的“打开输出”操作打开输出位置
+5. **执行操作**：点击对应的功能按钮（如“导出 Markdown”、"生成"等）
+6. **查看结果**：点击结果文件名旁的文件夹图标（“定位输出文件”），即可打开所在位置。
 
 ### 单文件模式与批量模式
 
@@ -173,7 +173,7 @@ Mac 包保留 ad-hoc 签名，未使用 Developer ID 签名或 Apple 公证。�
 
 只有可用的优化同时适用于当前界面语言和实际检测到的输入格式，且所需转换工具齐备时，传入文件后才显示对应选项；设置中也只显示适用优化的页面。目前内置的公文、中文发票优化仅适用于简体中文界面（`zh_CN`）。其他语言下不显示这两项及其设置页，也不应用已保存的默认优化；原偏好会保留，切回适用语言后可继续使用。这项规则控制 GUI 的选项和默认选择，不改变 CLI 或 Machine 显式指定的任务。
 
-所有界面语言都可在**传入文本 → 小标题序号设置（Markdown转为文档）**中选择一种输出方式：**文本**将新增序号写入标题文字，**DOCX 原生**使用 Word 多级列表编号。**为新增标题序号添加批注**是独立开关，两种方式均可使用；文本方式的批注标记新增序号，原生方式的批注标记标题的第一个可见字符。仍需单独启用新增标题序号。
+所有界面语言都可在“传入文本 → 小标题序号设置（Markdown转为文档）”中选择一种输出方式：**文本**将新增序号写入标题文字，**DOCX 原生**使用 Word 多级列表编号。**为新增标题序号添加批注**是独立开关，两种方式均可使用；文本方式的批注标记新增序号，原生方式的批注标记标题的第一个可见字符。仍需单独启用新增标题序号。
 
 有适用优化时，**专项优化** 分组提供对应的 **公文** 或 **发票** 页面。公文页分为 **文档 → Markdown** 的公文识别默认选择，以及 **Markdown → 文档** 的模板字段格式化；字段开关旁的信息按钮说明附件说明、抄送机关、日期、附注的处理规则与支持的占位符位置。
 
@@ -186,7 +186,6 @@ Mac 包保留 ad-hoc 签名，未使用 Developer ID 签名或 Apple 公证。�
 ### 快捷操作
 
 - **拖拽外部文件**：直接拖入窗口即可导入
-- **打开输出**：点击状态栏右侧的“打开输出”操作打开输出位置
 - **右键模板项**：打开模板文件位置
 
 ***
@@ -421,7 +420,7 @@ Word/WPS 多级列表生成的标题序号在导出时会保留。勾选“清�
 
 1. 准备 .md 文件；如需填写标题或自定义字段，可在开头添加 YAML 信息
 2. 拖入程序窗口并选择对应的 Word 模板
-3. 将目标格式设为 DOCX，点击“生成 DOCX”，填充模板并保存文档
+3. 将目标格式设为 DOCX，点击“生成”，填充模板并保存文档
 
 **转换选项说明**：
 
@@ -623,7 +622,11 @@ DocWen Assistant 支持 Windows 和 Linux 桌面端；Windows Microsoft Store �
 
 ## 🔌 OpenClaw（插件 + Skill）
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw) 可以让 OpenClaw 调用本机 DocWen 转换及校对文件。需另外安装 DocWen，并从[已发布的插件版本](https://github.com/ZHYX91/docwen-openclaw/releases)核对兼容要求。开发集成请参阅 [Machine Protocol v2 与 Artifact Bundle v3](../specs/machine-protocol-v2.md)。
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.zh-CN.md) 可以让 OpenClaw 调用本机 DocWen 转换及校对文件。需另外安装 DocWen，并从[已发布的插件版本](https://github.com/ZHYX91/docwen-openclaw/releases)核对兼容要求。开发集成请参阅 [Machine Protocol v2 与 Artifact Bundle v3](../specs/machine-protocol-v2.md)。
+
+## DeepSeek Harness Web
+
+[DeepSeek Harness 的 DocWen 插件](https://github.com/ZHYX91/docwen-dsh/blob/main/README.zh-CN.md) 可以把 Harness Web 中已完成的回复导出为 Word，也可以把文档中选定的段落加入草稿。安装指南列出了所需的宿主版本和本机 DocWen 配置。
 
 ## ❓ 常见问题
 
@@ -642,6 +645,7 @@ DocWen Assistant 支持 Windows 和 Linux 桌面端；Windows Microsoft Store �
 ### 校对功能不工作？
 
 - CLI `validate` 可以直接校对 `.md` 和 `.docx`；也接受 `.doc`、`.wps`、`.rtf`、`.odt`，但会先通过本机可用的 Office 转换程序转成 DOCX。若不能处理旧格式，请检查转换依赖是否可用。
+- 默认只显示校对结果。加上 `--report` 后，Markdown 会生成 JSON 报告，Word 会另存为带批注的文档。
 - 检查文档是否包含可编辑文本
 - 在设置中确认校对规则已启用
 
@@ -672,11 +676,11 @@ DocWen 在本机处理文件，不提供文件上传、遥测、在线下载或�
 
 ## 📜 许可证
 
-本项目采用 **GNU Affero General Public License v3.0 (AGPL-3.0)** 许可证。
+本项目采用 **GNU Affero General Public License (AGPL-3.0-or-later)** 许可证。
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-- 本项目使用了 PyMuPDF（采用AGPL-3.0许可证），因此整个项目也采用AGPL-3.0许可证
+- 发行包使用 PyMuPDF、PyMuPDF4LLM 和 PyMuPDF Layout 的 AGPL 版本。各版本的[对应源代码](../../SOURCE_CODE.txt)可在此查阅。
 - 当前 GUI 在支持的宿主路径中可使用 `PySide6-Fluent-Widgets`（QFluentWidgets）；其采用 `GPLv3 / 商业授权` 双轨模式，当前仓库继续按 AGPL 开源分发
 - 您可以自由地使用、修改和分发本软件
 - 如果您修改本软件并通过网络提供服务，必须向用户提供修改后的源代码

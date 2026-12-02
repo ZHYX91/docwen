@@ -88,7 +88,6 @@ request_output = "الإخراج: {value}"
 merge_result_summary = "{source} / {sheet} · {mode}: المضاف {added}، المستبدل {replaced}، المتجاوز {skipped}، المدمج {combined}؛ القيم غير المعروفة 0. مواضع المصدر متاحة في تفاصيل المهمة."
 merge_formula_cache_missing = "توقف الدمج لأن صيغة لا تحتوي على نتيجة محفوظة. أعد حساب المصنف واحفظه في برنامج جداول بيانات، ثم حاول مجددًا. راجع تفاصيل الخطأ لمعرفة الملف ومواضع الخلايا."
 [common]
-type_warning = "تحذير"
 action_file_count = "{action} ({count} ملفات)"
 app_name = "DocWen"
 default = "افتراضي"
@@ -374,6 +373,8 @@ output_format_hint = "عند إضافة Markdown يختار البرنامج ق�
 md_to_docx_section = "ترقيم العناوين عند التحويل إلى Word"
 remove_numbering = "إزالة أرقام عناوين Markdown الموجودة افتراضيًا"
 remove_numbering_tooltip = "إزالة أرقام العناوين القديمة عند تحويل Markdown إلى Word."
+include_handwritten_numbering = "إزالة الترقيم الشائع المُدخل يدويًا أيضًا"
+include_handwritten_numbering_tooltip = "عند التفعيل، تزيل عملية التنظيف أيضًا البادئات الشائعة المُدخلة يدويًا، مثل 1) و一)، حتى إذا لم تطابق أي نمط ترقيم مفعّل."
 add_numbering = "إضافة أرقام للعناوين افتراضيًا"
 add_numbering_tooltip = "إضافة ترقيم متسلسل للعناوين في Word الناتج."
 scheme_label = "نمط الترقيم الافتراضي:"
@@ -389,7 +390,6 @@ render_mode_hint = "النص: تُضاف الأرقام إلى العناوين.
 numbering_settings_section = "إعدادات الترقيم"
 numbering_settings_desc = "تستخدم صفحات Markdown والمستندات إعدادات الترقيم نفسها. تُحفظ التغييرات فورًا، ولا يعيدها زر «إلغاء»."
 edit_numbering_add = "تعديل أنماط إضافة الترقيم"
-edit_numbering_clean = "تعديل قواعد إزالة الترقيم"
 
 # 模板设置
 
@@ -399,7 +399,6 @@ edit_numbering_clean = "تعديل قواعد إزالة الترقيم"
 
 # 错误消息
 save_numbering_schemes_failed = "تعذّر حفظ أنماط الترقيم. لم تُحفظ التغييرات."
-save_numbering_clean_rules_failed = "تعذّر حفظ قواعد إزالة الترقيم. لم تُحفظ التغييرات."
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡
@@ -1398,7 +1397,8 @@ decoration_chapter = "تنسيق الفصول"
 
 # 验证消息
 validation_ok = "صيغة الترقيم صالحة"
-validation_fixed_text = "لا يوجد عنصر بديل؛ سيعرض هذا المستوى نصًا ثابتًا فقط."
+validation_fixed_text = "يمكن لهذا القالب إضافة نص ثابت. تستخدم عملية التنظيف هذا القالب فقط عند وجود علامة ترقيم خاصة بـ DocWen."
+validation_cleanup_boundary = "أضف فاصلاً واضحًا بعد الرقم حتى تتمكن عملية التنظيف من التعرّف على هذه البادئة حتى دون علامة DocWen."
 validation_invalid_level = "القيمة «{level}» ليست رقم مستوى صالحًا."
 validation_level_out_of_range = "المستوى {level} خارج النطاق؛ اختر من 1 إلى 9."
 validation_unknown_style = "نمط غير معروف: «{style}»."
@@ -1429,8 +1429,6 @@ copy = "نسخ"
 delete = "حذف"
 move_up = "تحريك لأعلى"
 move_down = "تحريك لأسفل"
-save = "حفظ"
-cancel = "إلغاء"
 prompt = "معلومات"
 select_item_first = "اختر عنصرًا أولًا"
 cannot_delete = "لا يمكن الحذف"
@@ -1438,49 +1436,7 @@ system_item_hint = "لا يمكن حذف عناصر النظام، ولكن يم
 confirm_delete = "تأكيد الحذف"
 confirm_delete_message = "هل تريد حذف «{name}»؟"
 confirm_close = "تأكيد الإغلاق"
-unsaved_changes_hint = "تغييرات غير محفوظة"
 unsaved_close_message = "توجد تغييرات لم تُحفظ. هل تريد الإغلاق؟"
-
-# 序号清理编辑器
-[editors.numbering_clean]
-level = "مستوى العنوان:"
-disabled = "معطّل"
-window_title = "محرر قواعد إزالة الترقيم"
-rule_list = "قائمة القواعد"
-description = "الوصف:"
-enabled = "مفعّل"
-regex = "تعبير نمطي:"
-regex_test = "اختبار التعبير النمطي"
-input = "الإدخال:"
-result = "النتيجة:"
-new_rule = "قاعدة جديدة"
-copy_suffix = "(نسخة)"
-match_success = "تم العثور على تطابق"
-no_match = "لا يوجد تطابق"
-regex_error = "خطأ في التعبير النمطي"
-prompt = "معلومات"
-
-# 清理规则名称
-[editors.numbering_clean.names]
-chinese_unit_suffix = "صيغة صينية مع بادئة «第»"
-chinese_unit_prefix = "صيغة صينية يبدأ فيها اسم الوحدة"
-circled_numbers = "أرقام داخل دوائر"
-bracket_number = "أرقام بين أقواس"
-hierarchical = "أرقام متسلسلة"
-number_separator = "رقم يتبعه فاصل"
-legal_english = "ترقيم فصول باللغة الإنجليزية"
-letter_number = "ترقيم بالحروف"
-
-# 清理规则描述（用于编辑器中显示）
-[editors.numbering_clean.descriptions]
-chinese_unit_suffix_desc = "مطابقة الصيغة الصينية 第X回/篇/册/卷/部/集/期/编/章/节/条/款/项/目 يليها فراغ"
-chinese_unit_prefix_desc = "مطابقة وحدة صينية مثل 卷/篇/册/部/集/期/编/章/节/回 يتبعها رقم وفراغ"
-circled_numbers_desc = "مطابقة الأرقام المحاطة بدائرة مثل ①-㊿ و❶-⓴ و⓵-⓾ و㈠-㈩ مع فاصل اختياري"
-bracket_number_desc = "مطابقة الأرقام بين أقواس مثل (1) و（一） و1) و一） مع فاصل اختياري"
-hierarchical_desc = "مطابقة أرقام المستويات مثل 1.1 و1.1.1 و1.1.1.1 مع فاصل اختياري"
-number_separator_desc = "مطابقة رقم يتبعه فاصل مثل 1. أو 2、 أو 一、 أو 二, مع فراغ اختياري"
-legal_english_desc = "مطابقة كلمات Chapter وPart وVolume وBook وSection متبوعة برقم عادي أو روماني"
-letter_number_desc = "مطابقة ترقيم بالحروف مثل A. أو A) أو (A) أو a. أو a)"
 
 # 映射编辑器
 [editors.mapping]
