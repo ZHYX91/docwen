@@ -93,6 +93,7 @@ jobs:
       QA_SUITE: full
       QA_SHARD: apps-plugins
       QA_ARTIFACT: qa-windows-latest-apps-plugins
+      PYTEST_ADDOPTS: "-o faulthandler_timeout=120"
     outputs: &shard-outputs
       artifact-id: ${{ steps.reports.outputs.artifact-id }}
     steps: *platform-steps
@@ -105,6 +106,7 @@ jobs:
       QA_SUITE: full
       QA_SHARD: remaining
       QA_ARTIFACT: qa-windows-latest-remaining
+      PYTEST_ADDOPTS: "-o faulthandler_timeout=120"
     outputs: *shard-outputs
     steps: *platform-steps
 

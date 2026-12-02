@@ -54,7 +54,7 @@ Các tệp phát hành khác nhau tùy phiên bản. Hãy chọn tệp thực s�
 
     ```markdown
     ---
-    title: Tài liệu thử nghiệm
+    Tiêu đề: Tài liệu thử nghiệm
     ---
 
     ## Tiêu đề thử nghiệm
@@ -65,7 +65,7 @@ Các tệp phát hành khác nhau tùy phiên bản. Hãy chọn tệp thực s�
 2.  **Chuyển đổi bằng kéo thả**:
     - Khởi chạy chương trình.
     - Kéo file `.md` vào cửa sổ.
-    - Chọn template.
+    - Với ví dụ này, chọn **Mẫu Chung Tiếng Việt**. Tên trường YAML phải khớp chính xác, kể cả chữ hoa và chữ thường, với tên placeholder trong mẫu đã chọn.
     - Chọn DOCX làm định dạng đầu ra rồi nhấn **Tạo**.
 
 3.  **Nhận kết quả**:
@@ -521,15 +521,15 @@ Quản lý mẫu DOCX/XLSX trong **Cài đặt → Mẫu**: bật, tắt, sắp 
 
 | Placeholder | Mô tả |
 | :--- | :--- |
-| `{{Title}}` | Tiêu đề tài liệu (xem thứ tự ưu tiên bên dưới) |
-| `{{Body}}` | Vị trí chèn nội dung Markdown |
+| `{{Tiêu đề}}` | Tiêu đề tài liệu (xem thứ tự ưu tiên bên dưới) |
+| `{{Nội dung}}` | Vị trí chèn nội dung Markdown |
 | Khác | Hỗ trợ mọi trường tuỳ chỉnh |
 
 **Thứ tự ưu tiên lấy tiêu đề**:
 
 | Ưu tiên | Nguồn | Mô tả |
 | :--- | :--- | :--- |
-| 1 | YAML `Title` | Cao nhất |
+| 1 | YAML `Tiêu đề` | Cao nhất |
 | 2 | YAML `aliases` | Lấy phần tử đầu tiên của danh sách hoặc chuỗi |
 | 3 | Tên file | Tên file không gồm đuôi `.md` |
 

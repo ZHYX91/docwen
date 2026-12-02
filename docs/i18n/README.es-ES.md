@@ -54,7 +54,7 @@ Los archivos disponibles varían según la versión. Elija un archivo que aparez
 
     ```markdown
     ---
-    title: Documento de prueba
+    título: Documento de prueba
     ---
 
     ## Título de prueba
@@ -65,7 +65,7 @@ Los archivos disponibles varían según la versión. Elija un archivo que aparez
 2.  **Conversión con arrastrar y soltar**:
     - Inicia el programa.
     - Arrastra el archivo `.md` a la ventana.
-    - Selecciona una plantilla.
+    - Para este ejemplo, selecciona **Plantilla General Española**. Los nombres de los campos YAML deben coincidir exactamente con los marcadores de la plantilla elegida, incluidas las mayúsculas y minúsculas.
     - Selecciona DOCX como formato de salida y pulsa **Generar**.
 
 3.  **Obtén el resultado**:
@@ -520,15 +520,15 @@ Gestiona las plantillas DOCX/XLSX en **Configuración → Plantillas**: activar,
 
 | Marcador | Descripción |
 | :--- | :--- |
-| `{{Title}}` | Título del documento (prioridad abajo) |
-| `{{Body}}` | Posición donde se inserta el cuerpo Markdown |
+| `{{título}}` | Título del documento (prioridad abajo) |
+| `{{cuerpo}}` | Posición donde se inserta el cuerpo Markdown |
 | Otros | Admite cualquier campo personalizado |
 
 **Prioridad para obtener el título**:
 
 | Prioridad | Origen | Descripción |
 | :--- | :--- | :--- |
-| 1 | YAML `Title` | Prioridad más alta |
+| 1 | YAML `título` | Prioridad más alta |
 | 2 | YAML `aliases` | Toma el primer elemento de la lista o el valor de cadena |
 | 3 | Nombre de archivo | Nombre sin extensión `.md` |
 

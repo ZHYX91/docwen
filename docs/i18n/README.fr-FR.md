@@ -65,7 +65,7 @@ Les fichiers disponibles varient selon la version. Choisissez une archive réell
 2.  **Conversion par glisser-déposer** :
     - Lancez le programme.
     - Faites glisser le fichier `.md` dans la fenêtre.
-    - Sélectionnez un modèle.
+    - Pour cet exemple, choisissez **Modèle Général Français**. Les noms des champs YAML doivent correspondre exactement aux espaces réservés du modèle choisi, y compris la casse.
     - Choisissez DOCX comme format de sortie, puis cliquez sur **Générer**.
 
 3.  **Obtenir les résultats** :
@@ -529,7 +529,7 @@ Gérez les modèles DOCX/XLSX dans **Paramètres → Modèles** : activation, d�
 
 | Priorité | Source | Description |
 | :--- | :--- | :--- |
-| 1 | Champ YAML `Title` | Priorité la plus élevée |
+| 1 | Champ YAML `Titre` | Priorité la plus élevée |
 | 2 | Champ YAML `aliases` | Prend le premier élément de la liste, ou la valeur de chaîne |
 | 3 | Nom de fichier | Nom de fichier sans extension `.md` |
 

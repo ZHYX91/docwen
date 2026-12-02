@@ -65,7 +65,7 @@ Release assets vary by version; choose an archive actually listed for your syste
 2.  **Drag and Drop Conversion**:
     - Launch the program.
     - Drag the `.md` file into the window.
-    - Select a template.
+    - Select **English General Template** for this example. YAML field names must match the selected template’s placeholders exactly, including case.
     - Choose DOCX as the output format, then click **Generate**.
 
 3.  **Get Results**:
@@ -538,15 +538,15 @@ Manage DOCX/XLSX templates in **Settings → Templates**. Built-in templates are
 
 | Placeholder | Description |
 | :--- | :--- |
-| `{{Title}}` | Document title (Retrieval rules see below) |
-| `{{Body}}` | Markdown body content insertion position |
+| `{{title}}` | Document title (Retrieval rules see below) |
+| `{{body}}` | Markdown body content insertion position |
 | Others | Supports any custom field |
 
 **Title Retrieval Priority**:
 
 | Priority | Source | Description |
 | :--- | :--- | :--- |
-| 1 | YAML `Title` field | Highest priority |
+| 1 | YAML `title` field | Highest priority |
 | 2 | YAML `aliases` field | Takes the first element of the list, or string value |
 | 3 | Filename | Filename without `.md` extension |
 

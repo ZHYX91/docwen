@@ -23,19 +23,20 @@ files. See [external dependencies](external-dependencies.md).
 
 QA and source launchers keep generated data in an explicitly owned engineering
 directory. Existing maintainer workspaces are reused. For a standalone clone,
-initialize a new directory outside the repository:
+initialize a new sibling directory named `runtime` outside the repository:
 
 ```sh
-python tools/workspace_root.py --init ../docwen-workspace --repository .
-python tools/qa.py --workspace-root ../docwen-workspace
-python tools/run_source.py --workspace-root ../docwen-workspace gui
-python tools/run_source.py --workspace-root ../docwen-workspace cli -- --version
+python tools/workspace_root.py --init ../runtime --repository .
+python tools/qa.py --workspace-root ../runtime
+python tools/run_source.py --workspace-root ../runtime gui
+python tools/run_source.py --workspace-root ../runtime cli -- --version
 ```
 
 Alternatively, set `DOCWEN_WORKSPACE_ROOT` to that directory's absolute path. The
 standard `repos/docwen` layout and linked worktrees can discover a registered
-workspace. Initialization creates the selected directory or registers the repository
-with an existing root; it does not require private maintainer plans.
+workspace. Run initialization once for a new root; an existing registered root is
+reused without reinitializing it. The root must be named `runtime`, and its parent
+must also contain the registered checkout. No private maintainer plans are required.
 
 The launcher leases a run directory and passes `DOCWEN_RUNTIME_ROOT` to the product.
 Normal installed applications use their application cache. CI may provide explicit
