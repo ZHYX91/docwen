@@ -14,9 +14,9 @@ pytestmark = pytest.mark.gui
 class TestTextTabButtonLabels:
     """Verify the TextTab editor buttons are properly labeled and connected."""
 
-    def test_editor_buttons_have_i18n_labels(self, qapp: QApplication) -> None:
-        """Buttons on TextTab use i18n strings, not hardcoded English."""
-        from PySide6.QtWidgets import QPushButton
+    def test_editor_buttons_and_cleanup_toggle_have_i18n_labels(self, qapp: QApplication) -> None:
+        """Shared numbering controls use localized labels, not hardcoded English."""
+        from PySide6.QtWidgets import QCheckBox, QPushButton
 
         from docwen_gui.i18n import get_locale, set_locale, t
         from docwen_gui.models.settings_config import SettingsConfig
@@ -26,21 +26,20 @@ class TestTextTabButtonLabels:
         previous_locale = get_locale()
         set_locale("zh_CN")
         try:
-            vm = SettingsViewModel(config=SettingsConfig())
-            tab = TextTab(vm)
-
-            all_labels = {btn.text() for btn in tab.findChildren(QPushButton)}
+            tab = TextTab(SettingsViewModel(config=SettingsConfig()))
+            button_labels = {button.text() for button in tab.findChildren(QPushButton)}
+            checkbox_labels = {checkbox.text() for checkbox in tab.findChildren(QCheckBox)}
             add_label = t("settings.text.edit_numbering_add")
-            clean_label = t("settings.text.edit_numbering_clean")
+            handwritten_label = t("settings.text.include_handwritten_numbering")
 
             assert add_label == "编辑小标题序号新增方案"
-            assert clean_label == "编辑小标题序号清理规则"
-            assert add_label in all_labels, f"Add button label '{add_label}' not found in {sorted(all_labels)}"
-            assert clean_label in all_labels, f"Clean button label '{clean_label}' not found in {sorted(all_labels)}"
-            assert "Edit Numbering Addition Schemes" not in all_labels
-            assert "Edit Numbering Removal Rules" not in all_labels
+            assert add_label in button_labels
+            assert handwritten_label in checkbox_labels
+            assert "Edit Numbering Addition Schemes" not in button_labels
+            assert "Edit Numbering Removal Rules" not in button_labels
         finally:
             set_locale(previous_locale)
+
 
     def test_text_tab_scheme_combo_uses_view_model_ids(self, qapp: QApplication) -> None:
         """TextTab must project its injected ViewModel source, not a global loader."""

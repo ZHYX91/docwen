@@ -48,8 +48,8 @@ class TestNumberingEditorsUserPath:
             "schemes": {},
             "settings": {"default_scheme": "hierarchical_standard", "order": []},
         }
-        assert tab._include_handwritten_numbering.isChecked() is False
-        tab._include_handwritten_numbering.setChecked(True)
+        assert tab._numbering_editors.include_handwritten_checkbox.isChecked() is False
+        tab._numbering_editors.include_handwritten_checkbox.setChecked(True)
         assert vm.config.text.numbering_clean_rules["settings"]["include_handwritten"] is True
         tab._on_scheme_changed(0)
         assert tab._scheme_combo.count() == 0

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtWidgets import QCheckBox, QPushButton
 
 from ...i18n import t
 from ...view_models.settings_vm import SECTION_TEXT, SettingsViewModel
@@ -21,6 +22,8 @@ class NumberingEditors:
         self._vm = view_model
         self._on_changed = on_changed
         self._vm.config_reloaded.connect(on_changed)
+        self._vm.config_reloaded.connect(self._reload_handwritten_checkbox)
+        self._vm.config_changed.connect(self._on_config_changed)
         _card, form = tab.add_settings_card(
             t("settings.text.numbering_settings_section", "Numbering Settings"),
             t(
@@ -30,9 +33,46 @@ class NumberingEditors:
             ),
             object_name="numberingEditorsCard",
         )
-        self.add_button = QPushButton(t("settings.text.edit_numbering_add", "Edit Numbering Addition Schemes"), tab)
+        self.include_handwritten_checkbox = QCheckBox(
+            t("settings.text.include_handwritten_numbering", "Also remove common handwritten numbering"),
+            tab,
+        )
+        self.include_handwritten_checkbox.setObjectName("includeHandwrittenNumbering")
+        self.include_handwritten_checkbox.setToolTip(
+            t(
+                "settings.text.include_handwritten_numbering_tooltip",
+                "Also remove common manually typed numbering that does not match an enabled scheme.",
+            )
+        )
+        self.include_handwritten_checkbox.setChecked(self._include_handwritten_enabled())
+        self.include_handwritten_checkbox.toggled.connect(self._on_include_handwritten_toggled)
+        form.addRow(self.include_handwritten_checkbox)
+
+        self.add_button = QPushButton(
+            t("settings.text.edit_numbering_add", "Edit Numbering Addition Schemes"), tab
+        )
         self.add_button.clicked.connect(self._open_numbering_scheme_editor)
         form.addRow(self.add_button)
+
+    def _include_handwritten_enabled(self) -> bool:
+        cleanup = _draft_mapping(self._vm.config.text.numbering_clean_rules)
+        settings = _draft_mapping(cleanup.get("settings"))
+        return settings.get("include_handwritten") is True
+
+    def _reload_handwritten_checkbox(self) -> None:
+        with QSignalBlocker(self.include_handwritten_checkbox):
+            self.include_handwritten_checkbox.setChecked(self._include_handwritten_enabled())
+
+    def _on_config_changed(self, section: str, key: str, _value: object) -> None:
+        if section == SECTION_TEXT and key == "numbering_clean_rules":
+            self._reload_handwritten_checkbox()
+
+    def _on_include_handwritten_toggled(self, enabled: bool) -> None:
+        cleanup = _draft_mapping(self._vm.config.text.numbering_clean_rules)
+        settings = _draft_mapping(cleanup.get("settings"))
+        settings["include_handwritten"] = bool(enabled)
+        cleanup["settings"] = settings
+        self._vm.set_field(SECTION_TEXT, "numbering_clean_rules", cleanup)
 
     # ── Editor dialogs ──────────────────────────────────────────────────────
 
