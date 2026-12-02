@@ -73,7 +73,8 @@ class TestConfigLoadFromRealDirectory:
         assert isinstance(rules, tuple)
         assert not hasattr(heading_numbering, "_INJECTED_RULES")
 
-    def test_retired_cleanup_rule_override_is_quarantined(self, tmp_path) -> None:
+    @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+    def test_retired_cleanup_rule_override_is_quarantined(self, tmp_path, newline) -> None:
         from docwen_runtime.config.loader import ConfigLoader
 
         user_dir = tmp_path / "user"
@@ -92,7 +93,8 @@ level = 3
 """.strip()
             + "\n"
         )
-        user_cleanup.write_text(original, encoding="utf-8")
+        original_bytes = original.replace("\n", newline).encode("utf-8")
+        user_cleanup.write_bytes(original_bytes)
 
         loader = ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=user_dir)
         cleanup = loader.config.as_dict()["numbering"]["cleanup"]
@@ -102,10 +104,10 @@ level = 3
         assert not user_cleanup.exists()
         backups = list(user_cleanup.parent.glob("cleanup.toml.bak_schema_failed_*"))
         assert len(backups) == 1
-        assert backups[0].read_bytes() == original.encode("utf-8")
+        assert backups[0].read_bytes() == original_bytes
         loader.reload()
         assert list(user_cleanup.parent.glob("cleanup.toml.bak_schema_failed_*")) == backups
-        assert backups[0].read_bytes() == original.encode("utf-8")
+        assert backups[0].read_bytes() == original_bytes
 
     @pytest.mark.parametrize("saved_value", [True, False])
     def test_cleanup_recovery_requires_explicit_user_value_and_retains_backup(self, tmp_path, saved_value) -> None:

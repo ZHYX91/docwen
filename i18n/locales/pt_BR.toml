@@ -390,7 +390,6 @@ render_mode_hint = "Texto = gravar os números nos títulos; nativa do DOCX = us
 numbering_settings_section = "Configurações de numeração"
 numbering_settings_desc = "Texto de entrada e Documentos de entrada abrem a mesma configuração global de numeração. Salvar em qualquer editor tem efeito imediato e Cancelar esta janela de configurações não desfaz a alteração."
 edit_numbering_add = "Editar esquemas de adição"
-edit_numbering_clean = "Editar regras de limpeza"
 
 # 模板设置
 
@@ -400,7 +399,6 @@ edit_numbering_clean = "Editar regras de limpeza"
 
 # 错误消息
 save_numbering_schemes_failed = "Não foi possível salvar os esquemas de numeração. As alterações não foram salvas."
-save_numbering_clean_rules_failed = "Não foi possível salvar as regras de limpeza de numeração. As alterações não foram salvas."
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡

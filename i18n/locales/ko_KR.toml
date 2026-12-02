@@ -314,7 +314,6 @@ render_mode_hint = "텍스트 = 제목에 번호 기록; DOCX 기본 = DOCX 다�
 numbering_settings_section = "번호 매김 설정"
 numbering_settings_desc = "‘입력 텍스트’와 ‘입력 문서’는 같은 전역 번호 매기기 설정을 엽니다. 어느 편집기에서든 저장하면 즉시 적용되며 이 설정 창의 취소로 되돌릴 수 없습니다."
 edit_numbering_add = "제목 번호 추가 편집"
-edit_numbering_clean = "제목 번호 정리 규칙 편집"
 
 # 模板设置
 
@@ -324,7 +323,6 @@ edit_numbering_clean = "제목 번호 정리 규칙 편집"
 
 # 错误消息
 save_numbering_schemes_failed = "번호 매기기 스킴을 저장하지 못했습니다. 변경 사항은 저장되지 않았습니다."
-save_numbering_clean_rules_failed = "번호 정리 규칙을 저장하지 못했습니다. 변경 사항은 저장되지 않았습니다."
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡

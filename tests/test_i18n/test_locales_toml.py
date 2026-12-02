@@ -39,7 +39,6 @@ LOCALIZED_PROSE_KEYS = (
     "settings.text.render_mode_label",
     "settings.text.render_mode_hint",
     "settings.text.save_numbering_schemes_failed",
-    "settings.text.save_numbering_clean_rules_failed",
     "settings.proofread.validation_section",
     "settings.proofread.enable_symbol_pairing",
     "settings.proofread.enable_symbol_correction",

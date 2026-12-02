@@ -5,10 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QPushButton
 
 from ...i18n import t
 from ...view_models.settings_vm import SECTION_TEXT, SettingsViewModel
+from ..action_button import ActionButton
 from .base_tab import BaseSettingsTab
 
 
@@ -54,7 +54,7 @@ class NumberingEditors:
         self.include_handwritten_checkbox.toggled.connect(self._on_include_handwritten_toggled)
         form.addRow(self.include_handwritten_checkbox)
 
-        self.add_button = QPushButton(t("settings.text.edit_numbering_add", "Edit Numbering Addition Schemes"), tab)
+        self.add_button = ActionButton(t("settings.text.edit_numbering_add", "Edit Numbering Addition Schemes"), tab)
         self.add_button.clicked.connect(self._open_numbering_scheme_editor)
         form.addRow(self.add_button)
 

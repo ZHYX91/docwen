@@ -387,7 +387,6 @@ render_mode_hint = "Texte = inscrire les numéros dans les titres ; natif DOCX =
 numbering_settings_section = "Paramètres de numérotation"
 numbering_settings_desc = "Texte entrant et Documents entrants ouvrent la même configuration globale de numérotation. Enregistrer dans l’un des éditeurs prend effet immédiatement et Annuler dans cette fenêtre ne l’annule pas."
 edit_numbering_add = "Modifier les schémas d'ajout"
-edit_numbering_clean = "Modifier les règles de nettoyage"
 
 # 模板设置
 
@@ -397,7 +396,6 @@ edit_numbering_clean = "Modifier les règles de nettoyage"
 
 # 错误消息
 save_numbering_schemes_failed = "Impossible d’enregistrer les schémas de numérotation. Les modifications n’ont pas été enregistrées."
-save_numbering_clean_rules_failed = "Impossible d’enregistrer les règles de nettoyage de numérotation. Les modifications n’ont pas été enregistrées."
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡

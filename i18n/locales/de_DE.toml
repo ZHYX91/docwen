@@ -314,7 +314,6 @@ render_mode_hint = "Text = Nummern in Überschriften schreiben; DOCX-nativ = meh
 numbering_settings_section = "Nummerierungseinstellungen"
 numbering_settings_desc = "„Eingehender Text“ und „Eingehende Dokumente“ öffnen dieselbe globale Nummerierungskonfiguration. Speichern in einem Editor wirkt sofort und wird durch Abbrechen in diesem Einstellungsfenster nicht rückgängig gemacht."
 edit_numbering_add = "Hinzufügeschemata bearbeiten"
-edit_numbering_clean = "Bereinigungsregeln bearbeiten"
 
 # 模板设置
 
@@ -324,7 +323,6 @@ edit_numbering_clean = "Bereinigungsregeln bearbeiten"
 
 # 错误消息
 save_numbering_schemes_failed = "Die Nummerierungsschemata konnten nicht gespeichert werden. Die Änderungen wurden nicht gespeichert."
-save_numbering_clean_rules_failed = "Die Regeln zum Bereinigen der Nummerierung konnten nicht gespeichert werden. Die Änderungen wurden nicht gespeichert."
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡

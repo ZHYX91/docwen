@@ -314,7 +314,6 @@ render_mode_hint = "テキスト = 見出しに番号を書き込む；DOCX ネ�
 numbering_settings_section = "番号付け設定"
 numbering_settings_desc = "「入力テキスト」と「入力文書」は同じグローバル番号設定を開きます。どちらのエディターでも保存は直ちに反映され、この設定ウィンドウの［キャンセル］では取り消されません。"
 edit_numbering_add = "見出し番号追加を編集"
-edit_numbering_clean = "見出し番号削除ルールを編集"
 
 # 模板设置
 
@@ -324,7 +323,6 @@ edit_numbering_clean = "見出し番号削除ルールを編集"
 
 # 错误消息
 save_numbering_schemes_failed = "番号付けスキームを保存できませんでした。変更は保存されていません。"
-save_numbering_clean_rules_failed = "番号削除ルールを保存できませんでした。変更は保存されていません。"
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡

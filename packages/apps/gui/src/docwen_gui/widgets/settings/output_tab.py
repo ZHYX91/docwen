@@ -15,6 +15,7 @@ from docwen_gui.styles.ui_scale import set_metric
 from ...i18n import t
 from ...styles.design_tokens import Spacing
 from ...view_models.settings_vm import SECTION_OUTPUT, SettingsViewModel
+from ..action_button import ActionButton
 from .base_tab import BaseSettingsTab
 
 
@@ -72,7 +73,7 @@ class OutputTab(BaseSettingsTab):
         set_metric(path_layout, "setSpacing", Spacing.CONTROL_GAP)
         self._custom_path = QLineEdit()
         self._custom_path.setObjectName("outputCustomPathEdit")
-        self._browse_btn = QPushButton(t("common.browse", "Browse"))
+        self._browse_btn = ActionButton(t("common.browse", "Browse"))
         self._browse_btn.setObjectName("outputBrowseButton")
         self._browse_btn.clicked.connect(self._browse_path)
         self._custom_path.textChanged.connect(lambda t: self._vm.set_field(SECTION_OUTPUT, "custom_path", t))

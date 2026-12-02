@@ -60,24 +60,6 @@ class TestMdNumberingRemoval:
     """Tests for removing heading numbering from Markdown."""
 
     @pytest.mark.contract
-    def test_default_cleanup_distinguishes_exact_scheme_from_handwritten_spacing(self):
-        md_path = write_temp_md("## 第一条 手写条文\n\n## 第一条\u3000方案条文\n")
-        ctx, _workspace = make_context(
-            md_path,
-            target_format="md",
-            action_name="process_md_numbering",
-            options={"remove_numbering": True, "add_numbering": False},
-            heading_cleanup_rules=_DEFAULT_CLEANUP_RULES,
-        )
-
-        result = MdNumberingProcessor().convert(ctx)
-
-        assert result.success
-        assert Path(result.artifacts[0].staging_path).read_text(encoding="utf-8") == (
-            "## 第一条 手写条文\n\n## 方案条文\n"
-        )
-
-    @pytest.mark.contract
     def test_removes_hierarchical_numbering(self):
         """Hierarchical numbering (1. 1.1) is removed from headings."""
         md_content = "## 1. Introduction\n\n## 2. Background\n\nSome text.\n\n### 2.1 Details\n"

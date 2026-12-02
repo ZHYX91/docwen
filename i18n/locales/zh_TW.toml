@@ -314,7 +314,6 @@ render_mode_hint = "文字 = 將序號寫入標題文字；DOCX 原生 = 使用 
 numbering_settings_section = "序號設定"
 numbering_settings_desc = "「傳入文字」與「傳入文件」進入的是同一套全域序號設定。任一編輯器中按儲存都會立即生效，本設定視窗的「取消」不會復原。"
 edit_numbering_add = "編輯小標題序號新增方案"
-edit_numbering_clean = "編輯小標題序號清理規則"
 
 # 模板设置
 
@@ -324,7 +323,6 @@ edit_numbering_clean = "編輯小標題序號清理規則"
 
 # 错误消息
 save_numbering_schemes_failed = "無法將序號新增方案儲存到磁碟，更改未儲存。"
-save_numbering_clean_rules_failed = "無法將序號清理規則儲存到磁碟，更改未儲存。"
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡

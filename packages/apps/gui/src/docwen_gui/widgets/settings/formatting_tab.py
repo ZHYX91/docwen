@@ -5,12 +5,13 @@ from __future__ import annotations
 from typing import Literal
 from typing import cast as _cast
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QPushButton
+from PySide6.QtWidgets import QCheckBox, QComboBox
 
 from docwen_core.markdown_extensions import EXTENSION_NAMES
 
 from ...i18n import t
 from ...view_models.settings_vm import SECTION_FORMATTING, SettingsViewModel
+from ..action_button import ActionButton
 from .base_tab import BaseSettingsTab
 from .mermaid_controls import MermaidControls
 from .table_export_status import TableExportStatus
@@ -350,7 +351,7 @@ class FormattingTab(BaseSettingsTab):
                 status = self.add_form_description(form, "")
                 status.setObjectName("tableExportStatus")
                 self._table_export_status = TableExportStatus(status, self._vm)
-        preset = QPushButton(t("settings.markdown_extensions.obsidian_preset", "Use Obsidian extensions"))
+        preset = ActionButton(t("settings.markdown_extensions.obsidian_preset", "Use Obsidian extensions"))
         preset.setObjectName(f"markdownExtensions{direction.title()}Preset")
         preset.clicked.connect(lambda _checked=False, selected=direction: self._apply_extension_preset(selected))
         form.addRow(preset)

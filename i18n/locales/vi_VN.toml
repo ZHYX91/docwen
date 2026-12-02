@@ -391,7 +391,6 @@ render_mode_hint = "Văn bản = ghi số vào tiêu đề; gốc của DOCX = d
 numbering_settings_section = "Thiết lập đánh số"
 numbering_settings_desc = "“Văn bản đầu vào” và “Tài liệu đầu vào” mở cùng một cấu hình đánh số toàn cục. Lưu trong bất kỳ trình sửa nào có hiệu lực ngay và nút Hủy của cửa sổ Cài đặt này không hoàn tác."
 edit_numbering_add = "Sửa sơ đồ thêm số"
-edit_numbering_clean = "Sửa quy tắc xóa số"
 
 # 模板设置
 
@@ -401,7 +400,6 @@ edit_numbering_clean = "Sửa quy tắc xóa số"
 
 # 错误消息
 save_numbering_schemes_failed = "Không thể lưu sơ đồ đánh số. Các thay đổi chưa được lưu."
-save_numbering_clean_rules_failed = "Không thể lưu quy tắc làm sạch đánh số. Các thay đổi chưa được lưu."
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡

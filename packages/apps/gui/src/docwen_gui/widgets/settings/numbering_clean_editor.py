@@ -4,7 +4,9 @@ Port of the old ``NumberingCleanDialog`` — regex-based heading number
 removal rule CRUD, regex test playground with live match feedback,
 direct regex patterns (no placeholders), and TOML persistence.
 
-Placed in ``widgets/settings/``; opened from ``TextTab`` editor buttons.
+Retained as an internal legacy dialog with focused compatibility tests.
+It is not registered in public settings; current cleanup uses enabled schemes
+and the shared handwritten-numbering option, not this retired rules editor.
 """
 
 from __future__ import annotations

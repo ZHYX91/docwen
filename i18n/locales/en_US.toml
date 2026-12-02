@@ -391,7 +391,6 @@ render_mode_hint = "Text = write numbers into headings; DOCX native = use DOCX m
 numbering_settings_section = "Numbering Settings"
 numbering_settings_desc = "Incoming text and Incoming documents open the same global numbering configuration. Saving in either editor takes effect immediately and is not undone by Cancel in this Settings window."
 edit_numbering_add = "Edit heading numbering add schemes"
-edit_numbering_clean = "Edit heading numbering cleanup rules"
 
 # 模板设置
 
@@ -401,7 +400,6 @@ edit_numbering_clean = "Edit heading numbering cleanup rules"
 
 # 错误消息
 save_numbering_schemes_failed = "Failed to save numbering schemes to disk. Changes were not saved."
-save_numbering_clean_rules_failed = "Failed to save numbering cleanup rules to disk. Changes were not saved."
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡

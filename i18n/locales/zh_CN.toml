@@ -391,7 +391,6 @@ render_mode_hint = "文本 = 将序号写入标题文本；DOCX 原生 = 使用 
 numbering_settings_section = "序号设置"
 numbering_settings_desc = "“传入文本”和“传入文档”进入的是同一套全局序号配置。任一编辑器中点击保存都会立即生效，本设置窗口的“取消”不会撤销。"
 edit_numbering_add = "编辑小标题序号新增方案"
-edit_numbering_clean = "编辑小标题序号清理规则"
 
 # 模板设置
 
@@ -401,7 +400,6 @@ edit_numbering_clean = "编辑小标题序号清理规则"
 
 # 错误消息
 save_numbering_schemes_failed = "无法将序号新增方案保存到磁盘，更改未保存。"
-save_numbering_clean_rules_failed = "无法将序号清理规则保存到磁盘，更改未保存。"
 
 # -----------------------------------------------------------------------------
 # 文档设置选项卡

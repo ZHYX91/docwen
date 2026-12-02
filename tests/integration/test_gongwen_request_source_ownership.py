@@ -1,4 +1,4 @@
-"""Shipped request cleanup cannot consume copy IDs before metadata parsing."""
+"""Opted-in handwritten cleanup cannot consume copy IDs before metadata parsing."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from PIL import Image
 
 from docwen_bundle.config_port import ConfigPortAdapter
 from docwen_bundle.runtime_factory import create_runtime_port
+from docwen_core.text.heading_numbering import detect_heading_prefix
+from docwen_runtime.config import build_heading_cleanup_rules
 from docwen_runtime.config.loader import ConfigLoader
 from tests.integration.test_formula_and_gongwen_source_content import _body, _bundle, _math, _r, _title, _xml
 
@@ -30,10 +32,14 @@ def configured_ports(tmp_path: Path) -> tuple[Any, ConfigPortAdapter]:
     loader = ConfigLoader(
         base_dir=Path(__file__).resolve().parents[2] / "configs",
         user_dir=tmp_path / "user-config",
+        runtime_overrides={"numbering": {"cleanup": {"settings": {"include_handwritten": True}}}},
     )
     port = ConfigPortAdapter(loader)
-    rules = port.snapshot()["numbering"]["cleanup"]["rules"]
-    assert any(rule["id"] == "arabic_space" and rule["enabled"] for rule in rules)
+    # Keep the original consuming rule active through its current public opt-in.
+    # Otherwise the source-ownership assertions could pass without that risk.
+    rules = build_heading_cleanup_rules(port.snapshot())
+    prefix = detect_heading_prefix("001 工作范围", rules=rules)
+    assert prefix is not None and prefix.clean_text == "工作范围" and prefix.numbering_level == 3
     return create_runtime_port(config_loader=loader), port
 
 

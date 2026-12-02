@@ -41,6 +41,7 @@ from docwen_gui.widgets.value_controls import ScrollSafeComboBox, ScrollSafeDoub
 
 from ...resources import load_svg_icon
 from ...styles.design_tokens import Sizing, Spacing
+from ..action_button import ActionButton
 from ..panel_card import ChoiceGroup, FormRow, PanelCard, WrappingLabel
 from .check_box import SettingsCheckBox
 
@@ -402,7 +403,7 @@ class BaseSettingsTab(QWidget):
 
     def add_settings_link(self, form: QFormLayout, text: str, section: str, *, object_name: str) -> QPushButton:
         """Link to the page that owns a shared setting without duplicating it."""
-        button = QPushButton(text, self._scroll_container)
+        button = ActionButton(text, self._scroll_container)
         button.setObjectName(object_name)
         button.setAutoDefault(False)
         button.clicked.connect(lambda _checked=False: self.section_requested.emit(section))

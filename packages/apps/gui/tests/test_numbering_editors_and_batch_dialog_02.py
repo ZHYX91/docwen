@@ -16,7 +16,7 @@ pytestmark = pytest.mark.gui
 
 
 class TestNumberingCleanPersistence:
-    """Test TOML save/load round-trip."""
+    """Retained legacy serialization and current configuration write boundaries."""
 
     def test_build_toml_dict(self, qapp: QApplication) -> None:
         from docwen_gui.widgets.settings.numbering_clean_editor import (
@@ -53,50 +53,34 @@ class TestNumberingCleanPersistence:
         assert data["rules"][0]["is_system"] is True
         dlg.close()
 
-    def test_description_override_tombstone_survives_base_user_merge_and_reopen(
-        self, qapp: QApplication, tmp_path: Path
-    ) -> None:
+    def test_legacy_description_override_tombstone_survives_serialization_and_reopen(self, qapp: QApplication) -> None:
         from docwen_gui.widgets.settings.numbering_clean_editor import NumberingCleanDialog
-        from docwen_runtime.config.loader import ConfigLoader
 
-        base_dir = tmp_path / "base"
-        user_dir = tmp_path / "user"
-        _write_minimal_base_config_tree(base_dir)
-        cleanup_path = base_dir / "numbering" / "cleanup.toml"
-        cleanup_path.write_text(
-            """
-[settings]
-order = ["r1"]
-
-[[rules]]
-id = "r1"
-name_key = "number_separator"
-description = "Base fallback"
-description_key = "number_separator_desc"
-enabled = true
-is_system = true
-pattern = "^x"
-level = 1
-""".lstrip(),
-            encoding="utf-8",
-        )
-        loader = ConfigLoader(base_dir=base_dir, user_dir=user_dir)
-        current = loader.config.as_dict()["numbering"]["cleanup"]
-        dlg = NumberingCleanDialog(config_data=current)
+        # The internal dialog can still serialize its own data, but retired
+        # cleanup rules are no longer accepted by the public configuration store.
+        seed = {
+            "settings": {"order": ["r1"]},
+            "rules": [
+                {
+                    "id": "r1",
+                    "name_key": "number_separator",
+                    "description": "Base fallback",
+                    "description_key": "number_separator_desc",
+                    "enabled": True,
+                    "is_system": True,
+                    "pattern": "^x",
+                    "level": 1,
+                }
+            ],
+        }
+        dlg = NumberingCleanDialog(config_data=seed)
         dlg.desc_edit.setText("User override")
         update = dlg.get_rules_data()
 
         override = update["rules"][0]
         assert override["description"] == "User override"
         assert override["description_key"] == ""
-        assert loader.update_file_sections("numbering/cleanup.toml", update) is True
-
-        merged = loader.config.as_dict()["numbering"]["cleanup"]
-        merged_rule = merged["rules"][0]
-        assert merged_rule["description"] == "User override"
-        assert merged_rule["description_key"] == ""
-
-        reopened = NumberingCleanDialog(config_data=merged)
+        reopened = NumberingCleanDialog(config_data=update)
         assert reopened.rules["r1"].display_description() == "User override"
         assert reopened.desc_edit.text() == "User override"
         reopened.close()
@@ -123,13 +107,13 @@ level = 1
         dlg.close()
 
     def test_write_toml_file(self, tmp_path: Path) -> None:
-        """update_file_sections writes clean rules and preserves structure."""
+        """The current option persists; a legacy editor payload cannot replace it."""
         from docwen_runtime.config.loader import ConfigLoader
 
         config_dir = tmp_path / "configs"
         config_dir.mkdir()
         _write_minimal_base_config_tree(config_dir)
-        data = {
+        legacy_data = {
             "settings": {"order": ["r1"]},
             "rules": [
                 {
@@ -143,12 +127,16 @@ level = 1
             ],
         }
         loader = ConfigLoader(base_dir=config_dir, user_dir=config_dir)
-        ok = loader.update_file_sections("numbering/cleanup.toml", data)
-        assert ok
-        content = (config_dir / "numbering" / "cleanup.toml").read_text(encoding="utf-8")
-        assert "order" in content
-        assert "^test" in content or "test" in content
-        assert "is_system = true" in content
+        assert loader.update_file_sections("numbering/cleanup.toml", {"settings": {"include_handwritten": True}})
+        path = config_dir / "numbering" / "cleanup.toml"
+        before = path.read_bytes()
+        assert loader.config.numbering.cleanup.settings.include_handwritten is True
+        assert loader.update_file_sections("numbering/cleanup.toml", legacy_data) is False
+        assert path.read_bytes() == before
+        assert loader.config.numbering.cleanup.settings.include_handwritten is True
+        reopened = ConfigLoader(base_dir=config_dir, user_dir=config_dir)
+        assert reopened.config.numbering.cleanup.settings.include_handwritten is True
+        assert "rules" not in reopened.config.as_dict()["numbering"]["cleanup"]
 
     def test_write_toml_file_preserves_unrelated_sections(self, tmp_path: Path) -> None:
         """update_file_sections preserves sections not in updates."""
@@ -157,24 +145,12 @@ level = 1
         config_dir = tmp_path / "configs"
         config_dir.mkdir()
         _write_minimal_base_config_tree(config_dir)
-        # Pre-write heading_numbering_clean.toml with unrelated sections.
+        # The supported cleanup option still preserves unrelated TOML data.
         (config_dir / "numbering" / "cleanup.toml").write_text(
-            '# keep me\n[settings]\norder = ["old"]\n\n[meta]\nkeep = true\n',
+            "# keep me\n[settings]\ninclude_handwritten = false\n\n[meta]\nkeep = true\n",
             encoding="utf-8",
         )
-        data = {
-            "settings": {"order": ["r1"]},
-            "rules": [
-                {
-                    "id": "r1",
-                    "enabled": True,
-                    "pattern": "^test",
-                    "description": "",
-                    "level": 1,
-                    "is_system": True,
-                }
-            ],
-        }
+        data = {"settings": {"include_handwritten": True}}
         loader = ConfigLoader(base_dir=config_dir, user_dir=config_dir)
         ok = loader.update_file_sections("numbering/cleanup.toml", data)
         assert ok
@@ -182,6 +158,7 @@ level = 1
         assert "# keep me" in content
         assert "[meta]" in content
         assert "keep = true" in content
+        assert loader.config.numbering.cleanup.settings.include_handwritten is True
 
 
 class TestNumberingAddDialogConstruction:
