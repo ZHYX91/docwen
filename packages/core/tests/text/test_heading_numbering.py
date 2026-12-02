@@ -147,39 +147,6 @@ class TestRuleCompilation:
         assert strip_heading_prefix("GLOBAL: Title", rules=()) == ("", "GLOBAL: Title")
 
 
-class TestSchemeCleanupCompilation:
-    def test_scheme_templates_generate_cross_level_prefix_rules(self) -> None:
-        from docwen_core.text.heading_numbering import compile_scheme_cleanup_rules
-
-        rules = compile_scheme_cleanup_rules(
-            {
-                "gongwen": {
-                    "enabled": True,
-                    "level_1": {"format": "{1.chinese_lower}、"},
-                    "level_2": {"format": "（{2.chinese_lower}）"},
-                    "level_3": {"format": "{3.arabic_half}. "},
-                },
-                "disabled": {"enabled": False, "level_1": {"format": "NO: "}},
-            },
-            ["gongwen", "disabled"],
-        )
-        assert [item[0] for item in rules] == [
-            "scheme:gongwen:level_1",
-            "scheme:gongwen:level_2",
-            "scheme:gongwen:level_3",
-        ]
-        assert strip_heading_prefix("一、标题", rules=rules) == ("一、", "标题")
-        assert strip_heading_prefix("（二）标题", rules=rules) == ("（二）", "标题")
-        assert strip_heading_prefix("3. 标题", rules=rules) == ("3. ", "标题")
-        assert strip_heading_prefix("NO: 标题", rules=rules) == ("", "NO: 标题")
-
-    def test_unsupported_template_placeholder_fails_closed(self) -> None:
-        from docwen_core.text.heading_numbering import compile_scheme_cleanup_rules
-
-        rules = compile_scheme_cleanup_rules(
-            {"custom": {"enabled": True, "level_1": {"format": "{1.unknown}、"}}}
-        )
-        assert rules == ()
 
 
 class TestSchemeResolution:

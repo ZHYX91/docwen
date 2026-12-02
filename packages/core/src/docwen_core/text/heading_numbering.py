@@ -69,7 +69,7 @@ class HeadingPrefixInfo:
         prefix: The matched prefix text as it appears in the source
             (e.g. ``"一、"``, ``"（1）"``, ``"1.1 "``).
         clean_text: The remainder of the input after removing the prefix.
-        numbering_level: Implied heading level (1–5), or ``0`` when no
+        numbering_level: Implied heading level (1–9), or ``0`` when no
             prefix was detected.
         rule_id: Identifier of the rule that matched
             (e.g. ``"chinese_顿号"``, ``"circled"``, ``"hierarchical"``).
@@ -97,7 +97,7 @@ class NumberingSchemeResolutionError(ValueError):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Strip rules — immutable request data (ordered — first match wins)
+# Strip rules — immutable request data (longest match wins; order breaks ties)
 # ═══════════════════════════════════════════════════════════════════════════
 
 HeadingCleanupRule = tuple[str, re.Pattern[str], int]
@@ -124,15 +124,18 @@ def compile_clean_rules_from_data(
 
 
 _STYLE_MATCH_PATTERNS: dict[str, str] = {
-    "arabic_circled": r"[①-⑳⓪⓵-⓿❶-❿➀-➓㈠-㈩㉑-㉟㊀-㊿]",
+    # These patterns mirror the exact output alphabets of _STYLE_CONVERTERS.
+    # Numeric fallbacks are included for Chinese/Roman styles and values beyond
+    # the supported circled-number range.
+    "arabic_circled": r"(?:[①-⑳㉑-㊿]|\([0-9]+\))",
     "arabic_full": r"[０-９]+",
     "arabic_half": r"[0-9]+",
-    "chinese_lower": r"[零〇一二两三四五六七八九十百千万]+",
-    "chinese_upper": r"[零〇壹贰叁肆伍陆柒捌玖拾佰仟万]+",
+    "chinese_lower": r"(?:[一二三四五六七八九十]+|[0-9]+)",
+    "chinese_upper": r"(?:[壹贰叁肆伍陆柒捌玖拾]+|[0-9]+)",
     "letter_lower": r"[a-z]+",
     "letter_upper": r"[A-Z]+",
-    "roman_lower": r"[ivxlcdm]+",
-    "roman_upper": r"[IVXLCDM]+",
+    "roman_lower": r"(?:[ivxlcdm]+|[0-9]+)",
+    "roman_upper": r"(?:[IVXLCDM]+|[0-9]+)",
 }
 
 
@@ -192,17 +195,72 @@ def compile_scheme_cleanup_rules(
 
 
 DEFAULT_HANDWRITTEN_NUMBER_RULES: tuple[dict[str, Any], ...] = (
-    {"id": "handwritten_legal_unit", "enabled": True, "pattern": r"^[\s ]*第[\s ]*[一二三四五六七八九十百千万\d]+[\s ]*[编章节条回][\s ]+", "level": 1},
-    {"id": "handwritten_chinese_separator", "enabled": True, "pattern": r"^[一二三四五六七八九十百千万]+、", "level": 1},
-    {"id": "handwritten_chinese_bracket", "enabled": True, "pattern": r"^[（(][一二三四五六七八九十百千万]+[)）]", "level": 2},
-    {"id": "handwritten_arabic_separator", "enabled": True, "pattern": r"^[0-9０-９]+[.．、，,。](?![0-9０-９])", "level": 3},
-    {"id": "handwritten_arabic_space", "enabled": True, "pattern": r"^[0-9０-９]+[\s\u3000]+", "level": 3},
-    {"id": "handwritten_arabic_bracket", "enabled": True, "pattern": r"^[（(][0-9０-９]+[)）]", "level": 4},
-    {"id": "handwritten_circled", "enabled": True, "pattern": r"^[\u2460-\u249B\u24EA-\u24FF\u2776-\u2793\u3220-\u3229\u3251-\u325F\u3280-\u3289\u32B1-\u32BF]", "level": 5},
-    {"id": "handwritten_hierarchical", "enabled": True, "pattern": r"^[0-9０-９]+(?:[.．][0-9０-９]+)+[.．\s ]*", "level": 3},
-    {"id": "handwritten_chinese_unit", "enabled": True, "pattern": r"^[\s\u3000]*[卷篇册部集期编章节回][\s]*[一二三四五六七八九十百千万\d]+[\s]+", "level": 1},
-    {"id": "handwritten_legal_english", "enabled": True, "pattern": r"^[\s]*(?:Chapter|Part|Volume|Book|Section)\s+[0-9IVXLCDMivxlcdm]+[\s.:-]+", "level": 1},
-    {"id": "handwritten_letter", "enabled": True, "pattern": r"^[A-Z]+[.)]\s*", "level": 3},
+    {
+        "id": "handwritten_legal_unit",
+        "enabled": True,
+        "pattern": r"^[\s ]*第[\s ]*[一二三四五六七八九十百千万\d]+[\s ]*[编章节条回][\s ]+",
+        "level": 1,
+    },
+    {
+        "id": "handwritten_chinese_separator",
+        "enabled": True,
+        "pattern": r"^[一二三四五六七八九十百千万]+、",
+        "level": 1,
+    },
+    {
+        "id": "handwritten_chinese_bracket",
+        "enabled": True,
+        "pattern": r"^[（(][一二三四五六七八九十百千万]+[)）]",
+        "level": 2,
+    },
+    {
+        "id": "handwritten_arabic_separator",
+        "enabled": True,
+        "pattern": r"^[0-9０-９]+[.．、，,。](?![0-9０-９])",
+        "level": 3,
+    },
+    {
+        "id": "handwritten_arabic_space",
+        "enabled": True,
+        "pattern": r"^[0-9０-９]+[\s\u3000]+",
+        "level": 3,
+    },
+    {
+        "id": "handwritten_arabic_bracket",
+        "enabled": True,
+        "pattern": r"^[（(][0-9０-９]+[)）]",
+        "level": 4,
+    },
+    {
+        "id": "handwritten_circled",
+        "enabled": True,
+        "pattern": r"^[\u2460-\u249B\u24EA-\u24FF\u2776-\u2793\u3220-\u3229\u3251-\u325F\u3280-\u3289\u32B1-\u32BF]",
+        "level": 5,
+    },
+    {
+        "id": "handwritten_hierarchical",
+        "enabled": True,
+        "pattern": r"^[0-9０-９]+(?:[.．][0-9０-９]+)+[.．\s ]*",
+        "level": 3,
+    },
+    {
+        "id": "handwritten_chinese_unit",
+        "enabled": True,
+        "pattern": r"^[\s\u3000]*[卷篇册部集期编章节回][\s]*[一二三四五六七八九十百千万\d]+[\s]+",
+        "level": 1,
+    },
+    {
+        "id": "handwritten_legal_english",
+        "enabled": True,
+        "pattern": r"^[\s]*(?:Chapter|Part|Volume|Book|Section)\s+[0-9IVXLCDMivxlcdm]+[\s.:-]+",
+        "level": 1,
+    },
+    {
+        "id": "handwritten_letter",
+        "enabled": True,
+        "pattern": r"^[A-Z]+[.)]\s*",
+        "level": 3,
+    },
 )
 
 
@@ -213,6 +271,19 @@ DEFAULT_HANDWRITTEN_NUMBER_RULES: tuple[dict[str, Any], ...] = (
 
 WORD_JOINER = "\u2060"
 _MARKED_NUMBER_SEPARATORS = " \t\u00a0\u3000"
+
+
+def _is_calendar_year_prefix(prefix: str, clean_text: str) -> bool:
+    """Keep year-led titles such as 2026 年发展规划 intact.
+
+    Both scheme-derived and handwritten number-plus-space patterns can match
+    a year. A following Chinese year unit makes that token content, not a
+    removable heading label.
+    """
+    if re.fullmatch(r"[0-9０-９]+[ \t\u00a0\u3000]+", prefix) is None:
+        return False
+    remainder = clean_text.lstrip(_MARKED_NUMBER_SEPARATORS)
+    return remainder.startswith(("年", "年度", "年份", "年间", "年内", "年初", "年末", "年终"))
 
 
 def has_incomplete_numbering_marker(text: str) -> bool:
@@ -275,18 +346,24 @@ def detect_heading_prefix(
         return marked
     if has_incomplete_numbering_marker(text):
         return None
+    best: HeadingPrefixInfo | None = None
     for rule_id, pattern, level in rules:
-        m = pattern.match(text)
-        if m:
-            prefix = m.group(0)
-            clean_text = text[m.end() :]
-            return HeadingPrefixInfo(
-                prefix=prefix,
-                clean_text=clean_text,
-                numbering_level=level,
-                rule_id=rule_id,
-            )
-    return None
+        match = pattern.match(text)
+        if match is None:
+            continue
+        prefix = match.group(0)
+        clean_text = text[match.end() :]
+        if _is_calendar_year_prefix(prefix, clean_text):
+            continue
+        candidate = HeadingPrefixInfo(
+            prefix=prefix,
+            clean_text=clean_text,
+            numbering_level=level,
+            rule_id=rule_id,
+        )
+        if best is None or len(candidate.prefix) > len(best.prefix):
+            best = candidate
+    return best
 
 
 def strip_heading_prefix(
