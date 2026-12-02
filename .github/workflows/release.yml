@@ -261,11 +261,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
         with:
-          path: |
-            ${{ runner.temp }}/docwen-release-apt/lists/*InRelease
-            ${{ runner.temp }}/docwen-release-apt/lists/*Packages*
-            ${{ runner.temp }}/docwen-release-apt/archives/*.deb
-          key: docwen-release-apt-${{ runner.arch }}-24ea8d1abd543fb56208fa8f9468c9a684e65aa8c42d54f76e312127f1ed5cd9-${{ hashFiles('scripts/release/install_linux_build_dependencies.sh', 'scripts/release/fetch_linux_archives.py') }}
+          # Pass one path so the runner maps the entire cache directory into the container.
+          path: ${{ runner.temp }}/docwen-release-apt
+          key: docwen-release-apt-v2-${{ runner.arch }}-24ea8d1abd543fb56208fa8f9468c9a684e65aa8c42d54f76e312127f1ed5cd9-${{ hashFiles('scripts/release/install_linux_build_dependencies.sh', 'scripts/release/fetch_linux_archives.py') }}
       - name: Install Linux GUI dependencies
         shell: bash
         env:
@@ -276,10 +274,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
         with:
-          path: |
-            ${{ runner.temp }}/docwen-release-apt/lists/*InRelease
-            ${{ runner.temp }}/docwen-release-apt/lists/*Packages*
-            ${{ runner.temp }}/docwen-release-apt/archives/*.deb
+          path: ${{ runner.temp }}/docwen-release-apt
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
       - name: Install exact lockfile
         run: uv sync --frozen --extra dev
