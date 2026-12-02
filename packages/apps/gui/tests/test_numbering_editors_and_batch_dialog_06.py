@@ -20,8 +20,7 @@ class TestTextTabButtonLabels:
         self, qapp: QApplication, qtbot, locale: str, page_kind: str
     ) -> None:
         from PySide6.QtCore import Qt
-        from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import QCheckBox, QStyle
+        from PySide6.QtWidgets import QCheckBox, QStyle, QStyleOptionButton
 
         from docwen_gui.i18n import get_locale, set_locale
         from docwen_gui.models.settings_config import SettingsConfig
@@ -36,42 +35,55 @@ class TestTextTabButtonLabels:
             tab.setLayoutDirection(
                 Qt.LayoutDirection.RightToLeft if locale == "ar_SA" else Qt.LayoutDirection.LeftToRight
             )
-            tab.resize(320, 600)
             checkbox = tab._numbering_editors.include_handwritten_checkbox
-            # A prior composed-app test can leave its global font stylesheet
-            # active. Override only this stress-test font at the widget boundary
-            # so Qt polishing cannot silently reset 20 pt to the app default.
+            # Isolate the stress-test point size from any application stylesheet
+            # left by composed-app tests. The platform still chooses the actual glyphs.
             checkbox.setStyleSheet("font-size: 20pt;")
+            checkbox.ensurePolished()
+
+            def label_rect():
+                option = QStyleOptionButton()
+                checkbox.initStyleOption(option)
+                return checkbox.style().subElementRect(QStyle.SubElement.SE_CheckBoxContents, option, checkbox)
+
+            def assert_plain_label() -> None:
+                rect = label_rect()
+                assert rect.width() >= text_width
+                assert rect.height() >= metrics.height()
+                assert QCheckBox.text(checkbox) == label, (rect.width(), text_width, QCheckBox.text(checkbox))
+
+            label = checkbox.text()
+            metrics = checkbox.fontMetrics()
+            text_width = metrics.horizontalAdvance(label)
+            tab.resize(tab.sizeHint().width() + checkbox.sizeHint().width(), 600)
             tab.show()
-            QTest.qWait(50)
+            qapp.processEvents()
+            assert checkbox.font().pointSizeF() == 20
+            qtbot.waitUntil(assert_plain_label)
+
+            # Measure the surrounding form, scroll gutter and indicator in this layout.
+            wide_width = tab.width()
+            layout_overhead = wide_width - label_rect().width()
+            tab.resize(layout_overhead + text_width * 3 // 4, tab.height())
             tab._scroll_area.ensureWidgetVisible(checkbox)
             qapp.processEvents()
-            qtbot.waitUntil(
-                lambda: (
-                    checkbox.height()
-                    >= checkbox.fontMetrics().lineSpacing() * len(QCheckBox.text(checkbox).splitlines())
-                ),
-                timeout=3000,
-            )
 
-            rendered = QCheckBox.text(checkbox)
-            lines = rendered.splitlines()
-            assert checkbox.font().pointSizeF() == 20
-            assert len(lines) > 1, (
-                "a long translated label must wrap in the real layout; "
-                f"font={checkbox.font().toString()}, width={checkbox.width()}, "
-                f"text_width={checkbox.fontMetrics().horizontalAdvance(checkbox.text())}"
-            )
-            assert "".join(rendered.split()) == "".join(checkbox.text().split())
-            inset = checkbox.style().pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth, None, checkbox)
-            inset += checkbox.style().pixelMetric(QStyle.PixelMetric.PM_CheckBoxLabelSpacing, None, checkbox)
-            assert all(checkbox.fontMetrics().horizontalAdvance(line) <= checkbox.width() - inset for line in lines)
-            assert checkbox.height() >= checkbox.fontMetrics().lineSpacing() * len(lines)
-            assert checkbox.width() <= tab._scroll_area.viewport().width()
+            def assert_wrapped_label() -> None:
+                rect = label_rect()
+                rendered = QCheckBox.text(checkbox)
+                lines = rendered.splitlines()
+                assert 0 < rect.width() < text_width
+                assert len(lines) > 1
+                assert "".join(rendered.split()) == "".join(label.split())
+                assert all(metrics.horizontalAdvance(line) <= rect.width() for line in lines)
+                assert rect.height() >= metrics.height() + (len(lines) - 1) * metrics.lineSpacing()
+                assert checkbox.width() <= tab._scroll_area.viewport().width()
+
+            qtbot.waitUntil(assert_wrapped_label)
             narrow_height = checkbox.height()
-            tab.resize(1300, 600)
-            qtbot.waitUntil(lambda: QCheckBox.text(checkbox) == checkbox.text(), timeout=3000)
-            qtbot.waitUntil(lambda: checkbox.height() < narrow_height, timeout=3000)
+            tab.resize(wide_width, tab.height())
+            qtbot.waitUntil(assert_plain_label)
+            qtbot.waitUntil(lambda: checkbox.height() < narrow_height)
         finally:
             tab.close()
             set_locale(previous_locale)
