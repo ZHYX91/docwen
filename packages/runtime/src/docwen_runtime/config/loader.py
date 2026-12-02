@@ -27,7 +27,6 @@ from typing import Any
 
 import docwen_runtime.file_transactions as config_transaction
 from docwen_runtime.config.display_migration import migrate_display_preferences
-from docwen_runtime.config.heading_cleanup_migration import migrate_heading_cleanup_preferences
 from docwen_runtime.config.heading_numbering_migration import (
     MIGRATION_VERSION_KEY,
     migrate_heading_numbering_preferences,
@@ -508,8 +507,6 @@ class ConfigLoader:
             try:
                 user_data = _read_toml_file(user_path, missing_ok=True)
                 migrated = migrate_display_preferences(user_data) if spec.rel_path == "gui.toml" else user_data
-                if spec.rel_path == "numbering/cleanup.toml":
-                    migrated = migrate_heading_cleanup_preferences(user_data, base_data)
                 if spec.rel_path == "text.toml":
                     try:
                         legacy_template_fill = _read_toml_file(self._user_dir / "template_fill.toml", missing_ok=True)
@@ -523,7 +520,7 @@ class ConfigLoader:
                 file_data = validate_config_file(spec.rel_path, file_data, base_data)
                 if migrated != user_data:
                     # Only persist a validated sparse user layer; never backfill defaults.
-                    if spec.rel_path in {"text.toml", "numbering/cleanup.toml"}:
+                    if spec.rel_path == "text.toml":
                         pending_numbering_migrations.append((user_path, migrated))
                     else:
                         write_toml_file(user_path, migrated)

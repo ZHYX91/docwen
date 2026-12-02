@@ -68,12 +68,7 @@ CONFIG_FILES: tuple[ConfigFileSpec, ...] = (
     ConfigFileSpec("software.toml", ("software",), ("software",)),
     ConfigFileSpec("optimize.toml", ("optimize",), ()),
     ConfigFileSpec("numbering/add.toml", ("numbering", "add"), ("text",)),
-    ConfigFileSpec(
-        "numbering/cleanup.toml",
-        ("numbering", "cleanup"),
-        ("text",),
-        keyed_list_sections=frozenset({"rules"}),
-    ),
+    ConfigFileSpec("numbering/cleanup.toml", ("numbering", "cleanup"), ("text",)),
     ConfigFileSpec("proofread/engine.toml", ("proofread", "engine"), ("proofread",)),
     ConfigFileSpec("proofread/skip.toml", ("proofread", "skip"), ("proofread",)),
     ConfigFileSpec("proofread/pairs.toml", ("proofread", "pairs"), ("proofread",)),

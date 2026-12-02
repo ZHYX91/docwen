@@ -28,20 +28,9 @@ def _numbering_snapshot(scheme_id: str, prefix: str) -> dict[str, Any]:
                         "enabled": True,
                         "is_system": False,
                         "locales": ["*"],
-                        "level_1": {"format": f"{prefix}-{{1.arabic_half}} "},
+                        "level_1": {"format": f"{prefix}: "},
                     }
                 },
-            },
-            "cleanup": {
-                "settings": {"order": [f"{scheme_id}_cleanup"]},
-                "rules": [
-                    {
-                        "id": f"{scheme_id}_cleanup",
-                        "enabled": True,
-                        "pattern": rf"^{prefix}:\s*",
-                        "level": 1,
-                    }
-                ],
             },
         },
     }
@@ -69,12 +58,7 @@ def _write_minimal_config_root(root: Path, marker: str) -> tuple[Path, Path]:
         encoding="utf-8",
     )
     (configs_dir / "numbering" / "cleanup.toml").write_text(
-        '[settings]\norder = ["shared_cleanup"]\n'
-        "[[rules]]\n"
-        'id = "shared_cleanup"\n'
-        "enabled = true\n"
-        f"pattern = '^{marker}:\\s*'\n"
-        "level = 1\n",
+        "[settings]\ninclude_handwritten = false\n",
         encoding="utf-8",
     )
     return configs_dir, user_dir
@@ -212,22 +196,35 @@ def test_task_manager_rebuilds_numbering_and_cleanup_from_each_request_snapshot(
     }
 
 
-def test_cleanup_rule_builder_orders_rules_and_treats_empty_snapshot_as_explicit_empty() -> None:
+def test_cleanup_builder_uses_all_enabled_scheme_templates_in_declared_order() -> None:
+    from docwen_core.text.heading_numbering import strip_heading_prefix
     from docwen_runtime.config import build_heading_cleanup_rules
 
     snapshot = _numbering_snapshot("request", "REQ")
-    snapshot["numbering"]["cleanup"] = {
-        "settings": {"order": ["second", "first"]},
-        "rules": [
-            {"id": "first", "enabled": True, "pattern": "^ONE", "level": 1},
-            {"id": "second", "enabled": True, "pattern": "^TWO", "level": 2},
-        ],
+    snapshot["numbering"]["add"]["settings"]["order"] = ["second", "first", "disabled"]
+    snapshot["numbering"]["add"]["schemes"] = {
+        "first": {"enabled": True, "level_1": {"format": "ONE: "}},
+        "second": {"enabled": True, "level_2": {"format": "TWO-{2.arabic_half}) "}},
+        "disabled": {"enabled": False, "level_1": {"format": "NO: "}},
     }
-
     rules = build_heading_cleanup_rules(snapshot)
+    assert [rule[0] for rule in rules] == ["scheme:second:level_2", "scheme:first:level_1"]
+    assert strip_heading_prefix("ONE: Title", rules=rules) == ("ONE: ", "Title")
+    assert strip_heading_prefix("TWO-3) Title", rules=rules) == ("TWO-3) ", "Title")
+    assert strip_heading_prefix("NO: Title", rules=rules) == ("", "NO: Title")
 
-    assert [rule[0] for rule in rules] == ["second", "first"]
-    assert build_heading_cleanup_rules({"numbering": {"cleanup": {"rules": []}}}) == ()
+
+def test_handwritten_number_recognition_is_an_independent_opt_in() -> None:
+    from docwen_core.text.heading_numbering import strip_heading_prefix
+    from docwen_runtime.config import build_heading_cleanup_rules
+
+    snapshot = _numbering_snapshot("request", "REQ")
+    snapshot["numbering"]["cleanup"] = {"settings": {"include_handwritten": False}}
+    disabled = build_heading_cleanup_rules(snapshot)
+    assert strip_heading_prefix("① Manual title", rules=disabled) == ("", "① Manual title")
+    snapshot["numbering"]["cleanup"]["settings"]["include_handwritten"] = True
+    enabled = build_heading_cleanup_rules(snapshot)
+    assert strip_heading_prefix("① Manual title", rules=enabled) == ("①", " Manual title")
 
 
 def test_concurrent_requests_keep_numbering_and_cleanup_snapshots_isolated(tmp_path) -> None:

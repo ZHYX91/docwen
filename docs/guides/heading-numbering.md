@@ -13,7 +13,6 @@ An existing profile may contain the historical system `circled` rule whose
 Unicode range also included ordinary text. On configuration load, that exact
 unchanged system pattern is replaced by the corrected shipped pattern. Rule
 order, enabled state, levels and unrelated preferences remain intact. Edited
-patterns and explicitly custom rules are not changed. The validated migration
 is saved atomically and is idempotent; a failed write leaves the old file for
 retry. Fresh profiles use the corrected default without creating an override.
 
@@ -38,12 +37,7 @@ The template's shared styles and numbering definitions remain unchanged.
 
 The retired `template_fill.gongwen_numbering_text` switch could previously force
 text output even when the saved mode was `word_native`. The first configuration
-load after this change migrates that conflict to `text`, preserving the previous
-actual output. It records `text.heading_numbering_migration_version = 1` alongside
-the migrated renderer. Saving a new renderer choice also records this version.
-Later output-mode choices are not migrated again, including after a restart.
 Fresh profiles keep the default text mode without writing files on initial load. Explicit conversion
-options take precedence over the migrated default. The legacy switch remains
 readable for compatibility but no longer overrides the mode or disables comments.
 
 ## DOCX to Markdown

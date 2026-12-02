@@ -44,6 +44,36 @@ def test_word_numbering_failure_keeps_paragraph_and_reports_fallback(tmp_path) -
     )
 
 
+def test_gongwen_numbering_infers_heading_level_without_or_against_word_style(tmp_path):
+    from docx import Document
+
+    from docwen_core.text.heading_numbering import compile_scheme_cleanup_rules
+    from docwen_plugin_optimizer_gongwen.extraction.paragraph_reader import read_paragraphs
+
+    rules = compile_scheme_cleanup_rules({
+        "gongwen_standard": {
+            "enabled": True,
+            "level_1": {"format": "{1.chinese_lower}、"},
+            "level_2": {"format": "（{2.chinese_lower}）"},
+            "level_3": {"format": "{3.arabic_half}. "},
+        }
+    })
+    document = Document()
+    document.add_paragraph("一、总体要求", style="Normal")
+    document.add_paragraph("（一）指导思想", style="Heading 1")
+    document.add_paragraph("1. 工作目标", style="Heading 5")
+    source = tmp_path / "gongwen-number-levels.docx"
+    document.save(source)
+
+    features = read_paragraphs(Document(source), cleanup_rules=rules)
+
+    assert [(item.text, item.heading_level) for item in features] == [
+        ("总体要求", 1),
+        ("指导思想", 2),
+        ("工作目标", 3),
+    ]
+
+
 class TestParagraphReader:
     def test_extracts_paragraphs_from_docx(self, tmp_path):
         from docx import Document

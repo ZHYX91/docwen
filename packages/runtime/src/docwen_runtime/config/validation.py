@@ -493,46 +493,14 @@ def _validate_numbering_add(data: dict[str, Any]) -> None:
 
 
 def _validate_numbering_cleanup(data: dict[str, Any]) -> None:
-    _validate_string_list_at(
-        data,
-        "settings.order",
-        label="numbering.cleanup.settings.order",
-        unique=True,
-        strip_items=True,
-    )
-    rules = data.get("rules")
-    if rules is None:
+    settings = _mapping_at(data, "settings", label="numbering.cleanup.settings")
+    if settings is None:
         return
-    if not isinstance(rules, list):
-        raise ConfigSemanticError("numbering.cleanup.rules must be a list")
-
-    seen_ids: set[str] = set()
-    for index, rule in enumerate(rules):
-        label = f"numbering.cleanup.rules[{index}]"
-        if not isinstance(rule, Mapping):
-            raise ConfigSemanticError(f"{label} must be a table")
-        rule_id = rule.get("id")
-        if not isinstance(rule_id, str) or not rule_id.strip():
-            raise ConfigSemanticError(f"{label}.id must be a non-empty string")
-        if rule_id != rule_id.strip():
-            raise ConfigSemanticError(f"{label}.id must not have surrounding whitespace")
-        if rule_id in seen_ids:
-            raise ConfigSemanticError("numbering.cleanup.rules must not contain duplicate ids")
-        seen_ids.add(rule_id)
-        for key in ("name", "name_key", "description", "description_key"):
-            _validate_optional_string(rule, key, label=label)
-        for key in ("enabled", "is_system"):
-            _validate_optional_bool(rule, key, label=label)
-        pattern = rule.get("pattern")
-        if not isinstance(pattern, str) or not pattern:
-            raise ConfigSemanticError(f"{label}.pattern must be a non-empty string")
-        try:
-            re.compile(pattern)
-        except re.error as exc:
-            raise ConfigSemanticError(f"{label}.pattern must be a valid regular expression") from exc
-        level = rule.get("level")
-        if not isinstance(level, int) or isinstance(level, bool) or not 1 <= level <= 5:
-            raise ConfigSemanticError(f"{label}.level must be an integer from 1 to 5")
+    _validate_optional_bool(settings, "include_handwritten", label="numbering.cleanup.settings")
+    if "rules" in data:
+        raise ConfigSemanticError(
+            "numbering.cleanup.rules has been retired; recognition is derived from enabled schemes"
+        )
 
 
 def _validate_proofread_pairs(data: dict[str, Any]) -> None:
