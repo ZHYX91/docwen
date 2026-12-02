@@ -107,7 +107,7 @@ def test_all_conversion_time_heading_consumers_receive_explicit_request_rules() 
 
     assert 'cleanup_rules=getattr(context, "heading_cleanup_rules", ()) or ()' in gongwen_plugin
     assert gongwen_pipeline.count("cleanup_rules=cleanup_rules") == 2
-    assert "detect_heading_prefix(text, rules=cleanup_rules)" in gongwen_reader
+    _assert_explicit_rules(_calls(ast.parse(gongwen_reader), "detect_heading_prefix"), "cleanup_rules")
     assert "cleanup_rules=cleanup_rules" in gongwen_yaml
     assert "strip_heading_prefix(t, rules=cleanup_rules)" in gongwen_utils
 
