@@ -33,11 +33,6 @@ class NumberingEditors:
         self.add_button = QPushButton(t("settings.text.edit_numbering_add", "Edit Numbering Addition Schemes"), tab)
         self.add_button.clicked.connect(self._open_numbering_scheme_editor)
         form.addRow(self.add_button)
-        self.clean_button = QPushButton(
-            t("settings.text.edit_numbering_clean", "Edit common handwritten numbering rules"), tab
-        )
-        self.clean_button.clicked.connect(self._open_numbering_clean_editor)
-        form.addRow(self.clean_button)
 
     # ── Editor dialogs ──────────────────────────────────────────────────────
 
@@ -65,26 +60,6 @@ class NumberingEditors:
         )
         dlg.exec()
 
-    def _open_numbering_clean_editor(self) -> None:
-        """Open the numbering removal rule editor (NumberingCleanDialog)."""
-        from .numbering_clean_editor import NumberingCleanDialog
-
-        config = self._vm.config
-        cr = _draft_mapping(config.text.numbering_clean_rules)
-        settings = _draft_mapping(cr.get("settings"))
-        order = settings.get("order", [])
-        rules = cr.get("rules", [])
-        current_data = {
-            "settings": {"order": list(order) if isinstance(order, list) else []},
-            "rules": rules if isinstance(rules, (list, dict)) else [],
-        }
-        dlg = NumberingCleanDialog(
-            self._tab,
-            config_data=current_data,
-            on_save=self._on_numbering_clean_rules_saved,
-        )
-        dlg.exec()
-
     def _on_numbering_schemes_saved(self, schemes_data: dict) -> bool:
         ok = self._vm.persist_numbering_schemes_source(schemes_data)
         if not ok:
@@ -107,20 +82,3 @@ class NumberingEditors:
         self._on_changed()
         return True
 
-    def _on_numbering_clean_rules_saved(self, rules_data: dict) -> bool:
-        ok = self._vm.persist_numbering_clean_rules_source(rules_data)
-        if not ok:
-            from PySide6.QtWidgets import QMessageBox
-
-            QMessageBox.warning(
-                self._tab,
-                t("common.save_failed", "Save Failed"),
-                t(
-                    "settings.text.save_numbering_clean_rules_failed",
-                    "Failed to save numbering clean rules to disk. Changes were not persisted.",
-                ),
-            )
-            return False
-        self._vm.set_field(SECTION_TEXT, "numbering_clean_rules", rules_data)
-        self._on_changed()
-        return True

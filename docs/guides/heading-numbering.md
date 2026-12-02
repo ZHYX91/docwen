@@ -4,17 +4,9 @@
 
 ### Remove existing numbering
 
-The default cleanup rules recognize numeric labels such as `①`, `㊿`, `➓` and
-`㈩`. Ordinary kana, Bopomofo, enclosed letters and symbols are heading content:
-for example, `テストタイトル` keeps its initial `テ`. The same rules serve Markdown
-numbering operations and document export.
+Numbering cleanup derives its recognizers from every enabled numbering scheme, regardless of the selected generation scheme, interface locale or current heading level. This is the destructive cleanup scope: a recognized prefix is removed. The independent **Also remove common handwritten numbering** setting is off by default. When enabled, the built-in handwritten-number recognizers are added to the scope.
 
-An existing profile may contain the historical system `circled` rule whose
-Unicode range also included ordinary text. On configuration load, that exact
-unchanged system pattern is replaced by the corrected shipped pattern. Rule
-order, enabled state, levels and unrelated preferences remain intact. Edited
-is saved atomically and is idempotent; a failed write leaves the old file for
-retry. Fresh profiles use the corrected default without creating an override.
+The broad Unicode range formerly used for circled numbers is not retained. The circled-number recognizer uses explicit numeric Unicode blocks and excludes ordinary kana, Bopomofo, enclosed letters and unrelated symbols. Unsupported or ambiguous prefixes remain unchanged.
 
 ### Add numbering
 
