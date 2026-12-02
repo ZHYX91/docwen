@@ -727,7 +727,12 @@ class NumberingAddDialog(QDialog):
             label.setToolTip(t("editors.numbering_add.validation_ok"))
         else:
             label.setText("!")
-            label.setToolTip(t("editors.numbering_add.validation_cleanup_boundary"))
+            label.setToolTip(
+                t(
+                    "editors.numbering_add.validation_cleanup_boundary",
+                    "This format can generate numbering. Add a separator to remove it from unmarked headings.",
+                )
+            )
 
     def _validate_all_levels(self) -> None:
         scheme = self._current_scheme()
