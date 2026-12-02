@@ -21,9 +21,9 @@ def test_tall_merged_table_roles_are_written_once_and_survive_reopen(tmp_path: P
     table = add_tall_vertical_merge(document)
     apply_semantic_table_roles(table, header_rows=1, header_columns=1, repeat_header="always")
     path = tmp_path / "tall-roles.docx"
-    document.save(path)
+    document.save(str(path))
 
-    reopened = Document(path)
+    reopened = Document(str(path))
     actual = reopened.tables[0]._tbl
     assert len(actual.tr_lst) == 1024
     assert len(actual.findall(f".//{qn('w:tblHeader')}")) == 1
