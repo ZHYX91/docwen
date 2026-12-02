@@ -147,8 +147,6 @@ class TestRuleCompilation:
         assert strip_heading_prefix("GLOBAL: Title", rules=()) == ("", "GLOBAL: Title")
 
 
-
-
 class TestSchemeResolution:
     class _Registry:
         def __init__(self, *, enabled: bool = True, levels: dict[str, str] | None = None) -> None:

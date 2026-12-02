@@ -26,8 +26,12 @@ class TestCliEntry:
         _captured_machine_server_factory: object | None = None
         _captured_argv: object | None = None
         runtime_loaders: list[object] = []
-        pre_init_levels: list[str] = []
-        monkeypatch.setattr(runtime_logging, "pre_init_logging", pre_init_levels.append)
+        pre_init_levels: list[tuple[str, bool]] = []
+        monkeypatch.setattr(
+            runtime_logging,
+            "pre_init_logging",
+            lambda level, *, console_enable: pre_init_levels.append((level, console_enable)),
+        )
 
         def _fake_runtime(*, config_loader):
             runtime_loaders.append(config_loader)
@@ -77,7 +81,7 @@ class TestCliEntry:
         assert runtime_loaders == [config.loader]
         assert _captured_gui_control_factory is not None
         assert _captured_machine_server_factory is not None
-        assert pre_init_levels == ["WARNING"]
+        assert pre_init_levels == [("WARNING", True)]
 
     @pytest.mark.parametrize(
         ("args", "structured"),

@@ -123,19 +123,29 @@ def compile_clean_rules_from_data(
     return tuple(compiled)
 
 
+# Each branch requires a nonempty highest Roman place. An all-optional Roman
+# grammar can otherwise match an empty counter before a literal Roman suffix.
+_ROMAN_COUNTER_PATTERN = (
+    r"(?:m{1,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+    r"|(?:cm|cd|dc{0,3}|c{1,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+    r"|(?:xc|xl|lx{0,3}|x{1,3})(?:ix|iv|v?i{0,3})"
+    r"|ix|iv|vi{0,3}|i{1,3})"
+)
+
 _STYLE_MATCH_PATTERNS: dict[str, str] = {
-    # These patterns mirror the exact output alphabets of _STYLE_CONVERTERS.
-    # Numeric fallbacks are included for Chinese/Roman styles and values beyond
-    # the supported circled-number range.
-    "arabic_circled": r"(?:[①-⑳㉑-㊿]|\([0-9]+\))",
-    "arabic_full": r"[０-９]+",
-    "arabic_half": r"[0-9]+",
-    "chinese_lower": r"(?:[一二三四五六七八九十]+|[0-9]+)",
-    "chinese_upper": r"(?:[壹贰叁肆伍陆柒捌玖拾]+|[0-9]+)",
+    # These patterns mirror positive-counter output from _STYLE_CONVERTERS.
+    # Only positive counter values actually emitted as digits are fallbacks:
+    # Chinese >= 100, Roman >= 4000, circled >= 51. Otherwise a Chinese
+    # level can steal an Arabic level with the same surrounding punctuation.
+    "arabic_circled": r"(?:[①-⑳㉑-㉟㊱-㊿]|\((?:5[1-9]|[6-9][0-9]|[1-9][0-9]{2,})\))",
+    "arabic_full": r"[１-９][０-９]*",
+    "arabic_half": r"[1-9][0-9]*",
+    "chinese_lower": r"(?:[二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九]|[1-9][0-9]{2,})",
+    "chinese_upper": r"(?:[贰叁肆伍陆柒捌玖]?拾[壹贰叁肆伍陆柒捌玖]?|[壹贰叁肆伍陆柒捌玖]|[1-9][0-9]{2,})",
     "letter_lower": r"[a-z]+",
     "letter_upper": r"[A-Z]+",
-    "roman_lower": r"(?:[ivxlcdm]+|[0-9]+)",
-    "roman_upper": r"(?:[IVXLCDM]+|[0-9]+)",
+    "roman_lower": rf"(?:{_ROMAN_COUNTER_PATTERN}|[4-9][0-9]{{3}}|[1-9][0-9]{{4,}})",
+    "roman_upper": rf"(?:{_ROMAN_COUNTER_PATTERN.upper()}|[4-9][0-9]{{3}}|[1-9][0-9]{{4,}})",
 }
 
 
@@ -283,9 +293,7 @@ def _is_calendar_year_prefix(prefix: str, clean_text: str) -> bool:
     if re.fullmatch(r"[0-9０-９]+[ \t\u00a0\u3000]+", prefix) is None:
         return False
     remainder = clean_text.lstrip(_MARKED_NUMBER_SEPARATORS)
-    return remainder.startswith(
-        ("年", "年度", "年份", "年间", "年内", "年初", "年末", "年终")
-    )
+    return remainder.startswith(("年", "年度", "年份", "年间", "年内", "年初", "年末", "年终"))
 
 
 def has_incomplete_numbering_marker(text: str) -> bool:

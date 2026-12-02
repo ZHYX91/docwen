@@ -241,4 +241,3 @@ class TestTextTabEditorSaveFailure:
             assert vm.config.text.numbering_schemes == original_schemes
         finally:
             QMessageBox.warning = original_warning  # type: ignore[method-assign]
-

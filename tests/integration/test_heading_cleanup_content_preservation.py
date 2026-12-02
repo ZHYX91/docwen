@@ -18,7 +18,19 @@ from docwen_runtime.config import ConfigLoader
 from docwen_runtime.output.artifact_bundle import ArtifactBundleCommitter
 
 pytestmark = [pytest.mark.integration, pytest.mark.pr_gate]
-HEADINGS = ("テストタイトル", "あいうえお", "ㄅ注音", "㈱会社", "Ⓐ appendix", "✓確認", "⣿点字", "①番号", "㊿最終")
+HEADINGS = (
+    "テストタイトル",
+    "あいうえお",
+    "ㄅ注音",
+    "㈱会社",
+    "Ⓐ appendix",
+    "✓確認",
+    "⣿点字",
+    "㉠한글 제목",
+    "㊥中央",
+    "①番号",
+    "㊿最終",
+)
 EXPECTED = (*HEADINGS[:-2], "番号", "最終")
 
 

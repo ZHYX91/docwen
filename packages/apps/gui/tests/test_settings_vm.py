@@ -503,7 +503,7 @@ class TestReset:
         assert vm.config.text.numbering_clean_rules["settings"]["include_handwritten"] is False
         assert vm.config.text.gongwen_fields_enabled is False
         assert vm.config.dirty_sections == frozenset({SECTION_TEXT})
-    
+
 
 # ── Dirty state granularity ─────────────────────────────────────────────
 

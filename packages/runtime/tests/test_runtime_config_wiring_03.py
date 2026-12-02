@@ -213,14 +213,15 @@ class TestLoggingInit:
 
         assert runtime_logging.get_logging_runtime_state().active_directory_mode == "user"
 
+    @pytest.mark.parametrize("console_enable", [True, False])
     def test_pre_init_records_replay_to_file_without_console_duplication(
-        self, tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture[str]
+        self, tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture[str], console_enable: bool
     ) -> None:
         import docwen_runtime.logging as runtime_logging
 
         monkeypatch.delenv("DOCWEN_LOG_DIR", raising=False)
         monkeypatch.delenv("DOCWEN_LOG_TO_TEMP", raising=False)
-        logger = runtime_logging.pre_init_logging("INFO")
+        logger = runtime_logging.pre_init_logging("INFO", console_enable=console_enable)
         logger.warning("pre-init-lifecycle-sentinel")
 
         runtime_logging.init_logging(
@@ -238,7 +239,7 @@ class TestLoggingInit:
         stderr = capsys.readouterr().err
         log_path = tmp_path / "logs" / "lifecycle.log"
         log_text = log_path.read_text(encoding="utf-8")
-        assert stderr.count("pre-init-lifecycle-sentinel") == 1
+        assert stderr.count("pre-init-lifecycle-sentinel") == int(console_enable)
         assert log_text.count("pre-init-lifecycle-sentinel") == 1
         assert not runtime_logging._pre_init_buffer
 

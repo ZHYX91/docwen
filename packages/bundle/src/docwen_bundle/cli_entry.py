@@ -72,9 +72,10 @@ def main(argv: list[str] | None = None) -> int:
     from docwen_runtime.logging import pre_init_logging
     from docwen_runtime.profile_paths import ProfileSelectionError, bind_process_profile
 
-    # Keep successful machine-readable CLI runs silent on stderr while still
-    # surfacing and buffering warnings raised before ConfigLoader is available.
-    pre_init_logging("WARNING")
+    # Framed Machine startup may archive a retired profile before full logging
+    # exists. Buffer that warning for the file log; task diagnostics carry the
+    # persistent recovery notice without contaminating the stdio transport.
+    pre_init_logging("WARNING", console_enable="--stdio" not in arguments)
     # PDF dependencies may still import the legacy fitz shim, which emits a
     # PyMuPDF message when it loads. The upstream environment may itself
     # route those messages or debug logs to the protocol's stdout descriptor.

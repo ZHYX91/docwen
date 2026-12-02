@@ -23,9 +23,7 @@ _MD_NUMBERING_OLD_SYSTEM_FIXTURE = (
 _DEFAULT_CLEANUP_RULES = build_heading_cleanup_rules(
     {
         "numbering": {
-            "add": tomllib.loads(
-                (_PROJECT_ROOT / "configs" / "numbering" / "add.toml").read_text(encoding="utf-8")
-            ),
+            "add": tomllib.loads((_PROJECT_ROOT / "configs" / "numbering" / "add.toml").read_text(encoding="utf-8")),
             "cleanup": tomllib.loads(
                 (_PROJECT_ROOT / "configs" / "numbering" / "cleanup.toml").read_text(encoding="utf-8")
             ),
@@ -60,6 +58,24 @@ class _SingleSchemeRegistry:
 
 class TestMdNumberingRemoval:
     """Tests for removing heading numbering from Markdown."""
+
+    @pytest.mark.contract
+    def test_default_cleanup_distinguishes_exact_scheme_from_handwritten_spacing(self):
+        md_path = write_temp_md("## 第一条 手写条文\n\n## 第一条\u3000方案条文\n")
+        ctx, _workspace = make_context(
+            md_path,
+            target_format="md",
+            action_name="process_md_numbering",
+            options={"remove_numbering": True, "add_numbering": False},
+            heading_cleanup_rules=_DEFAULT_CLEANUP_RULES,
+        )
+
+        result = MdNumberingProcessor().convert(ctx)
+
+        assert result.success
+        assert Path(result.artifacts[0].staging_path).read_text(encoding="utf-8") == (
+            "## 第一条 手写条文\n\n## 方案条文\n"
+        )
 
     @pytest.mark.contract
     def test_removes_hierarchical_numbering(self):
@@ -434,9 +450,19 @@ class TestOldSystemMdNumberingFixture:
 
     @pytest.mark.contract
     def test_md_numbering_matches_old_system_semantic_fixture(self):
-        """Current processor matches old Tk/PySide6 remove/add numbering semantics."""
+        """Opt-in handwritten cleanup retains the frozen historical semantics."""
         fixture = _load_md_numbering_old_system_fixture()
         processor = MdNumberingProcessor()
+        historical_cleanup_rules = build_heading_cleanup_rules(
+            {
+                "numbering": {
+                    "add": tomllib.loads(
+                        (_PROJECT_ROOT / "configs" / "numbering" / "add.toml").read_text(encoding="utf-8")
+                    ),
+                    "cleanup": {"settings": {"include_handwritten": True}},
+                }
+            }
+        )
 
         for case_name, case in fixture["cases"].items():
             if case_name == "invalid_scheme_falls_back_gongwen":
@@ -453,7 +479,7 @@ class TestOldSystemMdNumberingFixture:
                     "numbering_scheme": options["numbering_scheme"],
                 },
                 numbering_registry=repository_numbering_registry(),
-                heading_cleanup_rules=_DEFAULT_CLEANUP_RULES,
+                heading_cleanup_rules=historical_cleanup_rules,
             )
 
             result = processor.convert(ctx)
@@ -653,6 +679,7 @@ class TestOldSystemMdNumberingFixture:
             config_snapshot=ConfigLoader(
                 base_dir=_PROJECT_ROOT / "configs",
                 user_dir=tmp_path / "request-config",
+                runtime_overrides={"numbering": {"cleanup": {"settings": {"include_handwritten": True}}}},
             ).config.as_dict(),
         )
 
