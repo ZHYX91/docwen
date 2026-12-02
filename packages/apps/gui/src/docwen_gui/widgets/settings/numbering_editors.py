@@ -33,7 +33,9 @@ class NumberingEditors:
         self.add_button = QPushButton(t("settings.text.edit_numbering_add", "Edit Numbering Addition Schemes"), tab)
         self.add_button.clicked.connect(self._open_numbering_scheme_editor)
         form.addRow(self.add_button)
-        self.clean_button = QPushButton(t("settings.text.edit_numbering_clean", "Edit Numbering Removal Rules"), tab)
+        self.clean_button = QPushButton(
+            t("settings.text.edit_numbering_clean", "Edit common handwritten numbering rules"), tab
+        )
         self.clean_button.clicked.connect(self._open_numbering_clean_editor)
         form.addRow(self.clean_button)
 

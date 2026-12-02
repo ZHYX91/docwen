@@ -72,7 +72,7 @@ class TextConfig:
     )
     numbering_clean_rules: dict = field(
         default_factory=lambda: {
-            "settings": {"order": []},
+            "settings": {"include_handwritten": False},
             "rules": [],
         }
     )

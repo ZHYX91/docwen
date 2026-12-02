@@ -36,6 +36,7 @@ class TextTab(BaseSettingsTab):
     def __init__(self, view_model: SettingsViewModel) -> None:
         self._vm = view_model
         self._remove_numbering: QCheckBox = _cast(QCheckBox, None)
+        self._include_handwritten_numbering: QCheckBox = _cast(QCheckBox, None)
         self._add_numbering: QCheckBox = _cast(QCheckBox, None)
         self._scheme_combo: QComboBox = _cast(QComboBox, None)
         super().__init__()
@@ -68,6 +69,16 @@ class TextTab(BaseSettingsTab):
             t("settings.text.remove_numbering_tooltip", "Strip heading numbers when converting MD to DOCX"),
         )
         self.add_form_row(form1, "", self._remove_numbering)
+        self._include_handwritten_numbering = self.create_settings_toggle(
+            t("settings.text.include_handwritten_numbering", "Also remove common handwritten numbering"),
+            t(
+                "settings.text.include_handwritten_numbering_tooltip",
+                "Also remove common manually typed numbering that does not match an enabled scheme.",
+            ),
+        )
+        self._include_handwritten_numbering.setObjectName("includeHandwrittenNumbering")
+        self.add_form_row(form1, "", self._include_handwritten_numbering)
+        self._include_handwritten_numbering.toggled.connect(self._on_include_handwritten_numbering_changed)
 
         self._add_numbering = self.create_settings_toggle(
             t("settings.text.add_numbering", "Add numbering to headings"),
@@ -132,6 +143,9 @@ class TextTab(BaseSettingsTab):
 
         with QSignalBlocker(self._remove_numbering):
             self._remove_numbering.setChecked(text.remove_numbering)
+        cleanup_settings = _draft_mapping(_draft_mapping(text.numbering_clean_rules).get("settings"))
+        with QSignalBlocker(self._include_handwritten_numbering):
+            self._include_handwritten_numbering.setChecked(cleanup_settings.get("include_handwritten") is True)
         with QSignalBlocker(self._add_numbering):
             self._add_numbering.setChecked(text.add_numbering)
         if self._scheme_combo is not None:
@@ -177,6 +191,14 @@ class TextTab(BaseSettingsTab):
 
     def _on_remove_numbering_changed(self, state: int) -> None:
         self._vm.set_field(SECTION_TEXT, "remove_numbering", bool(state))
+
+    def _on_include_handwritten_numbering_changed(self, enabled: bool) -> None:
+        config = self._vm.config
+        cleanup = _draft_mapping(config.text.numbering_clean_rules)
+        settings = _draft_mapping(cleanup.get("settings"))
+        settings["include_handwritten"] = bool(enabled)
+        cleanup["settings"] = settings
+        self._vm.set_field(SECTION_TEXT, "numbering_clean_rules", cleanup)
 
     def _on_add_numbering_changed(self, state: int) -> None:
         enabled = bool(state)

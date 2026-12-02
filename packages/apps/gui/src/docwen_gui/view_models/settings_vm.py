@@ -1007,12 +1007,20 @@ class SettingsViewModel(QObject):
         numbering_raw = raw.get("numbering", {}) if isinstance(raw.get("numbering"), dict) else {}
         numbering_add = numbering_raw.get("add", {}) if isinstance(numbering_raw, dict) else {}
         numbering_cleanup = numbering_raw.get("cleanup", {}) if isinstance(numbering_raw, dict) else {}
+        cleanup_settings = numbering_cleanup.get("settings", {}) if isinstance(numbering_cleanup, dict) else {}
+        cleanup_settings = cleanup_settings if isinstance(cleanup_settings, dict) else {}
+        numbering_clean_rules = {
+            "settings": {
+                "include_handwritten": cleanup_settings.get("include_handwritten", False) is True,
+            },
+            "rules": [],
+        }
         config.text = TextConfig(
             remove_numbering=text_raw.get("remove_numbering", True),
             add_numbering=text_raw.get("add_numbering", False),
             default_scheme=text_raw.get("numbering_scheme", "hierarchical_standard"),
             numbering_schemes=deepcopy(numbering_add) if isinstance(numbering_add, dict) else {},
-            numbering_clean_rules=deepcopy(numbering_cleanup) if isinstance(numbering_cleanup, dict) else {},
+            numbering_clean_rules=numbering_clean_rules,
             heading_numbering_render_mode=text_raw.get("heading_numbering_render_mode", "text"),
         )
 
@@ -1631,10 +1639,11 @@ class SettingsViewModel(QObject):
 
     @staticmethod
     def _collect_numbering_clean_values(values: dict[str, Any], data: dict[str, Any]) -> None:
-        if "settings" in data:
-            values["numbering.cleanup.settings"] = deepcopy(data["settings"])
-        if "rules" in data:
-            values["numbering.cleanup.rules"] = deepcopy(data["rules"])
+        settings = data.get("settings", {})
+        if isinstance(settings, Mapping):
+            values["numbering.cleanup.settings.include_handwritten"] = (
+                settings.get("include_handwritten", False) is True
+            )
 
     def _config_port(self) -> Any | None:
         controller = self._controller
