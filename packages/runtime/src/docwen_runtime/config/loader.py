@@ -299,6 +299,9 @@ def _latest_cleanup_recovery_backup(directory: Path) -> str | None:
             except OSError:
                 # A backup can disappear or lose access while a profile is read.
                 continue
+    except FileNotFoundError:
+        # Fresh profiles have no numbering directory until the first override.
+        return None
     except OSError:
         # Sparse overrides may be readable by known path even when the parent
         # cannot be listed. Recovery discovery must not block that valid read.
