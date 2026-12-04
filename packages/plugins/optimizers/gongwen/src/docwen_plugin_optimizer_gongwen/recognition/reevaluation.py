@@ -54,23 +54,24 @@ def maybe_reevaluate(
         dropped_type = result.candidates[idx].element_type
         modified = dict(result.candidates)
         del modified[idx]
+        remaining_required = REQUIRED_ELEMENTS - {
+            element for candidate in modified.values() for element in candidate.represented_elements
+        }
 
         pf = features[idx]
         all_candidates = scorer.score_round(pf, round_group="round1")
         for cand in all_candidates:
             represented = set(cand.represented_elements)
             if represented <= missing:
-                modified[idx] = cand
-                new_missing = missing - represented
+                new_missing = remaining_required - represented
                 if len(new_missing) < best_missing_count:
                     best_result = _build_result(
-                        modified,
+                        {**modified, idx: cand},
                         result,
                         new_missing,
                         f"Re-evaluated(drop): para_{idx} {dropped_type}->{cand.element_type}",
                     )
                     best_missing_count = len(new_missing)
-                break  # use first match
 
     # ── 2. SWITCH mode: replace with runner-up element
     unique_element_types = {
