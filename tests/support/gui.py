@@ -5,17 +5,21 @@ from typing import Any
 
 
 def wait_for_template_catalog(window: Any) -> None:
-    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
 
+    app = QApplication.instance()
+    assert app is not None, "Template catalog readiness requires its QApplication"
     deadline = time.monotonic() + 10.0
     while window._template_vm.busy and time.monotonic() < deadline:
-        QTest.qWait(5)
+        # Pump queued completions, then explicitly yield the GIL so the Python
+        # catalog worker can run even without interpreter thread preemption.
+        app.processEvents()
+        time.sleep(0.005)
     assert not window._template_vm.busy, "Template catalog did not finish loading"
 
 
 def shutdown_main_window(window: Any, *, timeout: float = 6.0) -> None:
     """Honor asynchronous close before a fixture may delete the window."""
-    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
     from shiboken6 import isValid
 
@@ -42,4 +46,4 @@ def shutdown_main_window(window: Any, *, timeout: float = 6.0) -> None:
             f"MainWindow did not accept close within {timeout:g}s; pending: {', '.join(pending) or 'close rejected'}"
         )
         app.processEvents()
-        QTest.qWait(5)
+        time.sleep(0.005)
