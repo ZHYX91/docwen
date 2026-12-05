@@ -7,8 +7,8 @@ from collections.abc import Iterator
 from threading import Event
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool, QTimer
-from shiboken6 import isValid
+from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QThreadPool, QTimer
+from shiboken6 import createdByPython, isValid
 
 from docwen_gui.main_window import MainWindow
 from docwen_gui.view_models.main_window_vm import MainWindowViewModel
@@ -16,7 +16,7 @@ from docwen_gui.view_models.template_vm import TemplateViewModel
 
 from . import conftest as gui_fixtures
 
-pytestmark = [pytest.mark.gui, pytest.mark.release_gate]
+pytestmark = [pytest.mark.gui_smoke, pytest.mark.release_gate]
 
 
 @pytest.fixture
@@ -92,3 +92,33 @@ def test_cleanup_deadline_fails_without_destroying_a_busy_owner(blocked_catalog_
     assert window._template_vm.busy
     assert not returned.is_set()
     assert not window.close()
+
+
+def test_cleanup_releases_python_created_clipboard_data(qapp) -> None:
+    clipboard = qapp.clipboard()
+    payload = QMimeData()
+    payload.setText("fixture-owned clipboard payload")
+    clipboard.setMimeData(payload)
+    try:
+        # Qt owns the payload now, but its Python-created binding must not
+        # survive into the platform clipboard's native static destructor.
+        assert createdByPython(payload)
+        _run_autouse_cleanup()
+        assert not isValid(payload)
+        assert clipboard.text() == ""
+    finally:
+        clipboard.clear()
+
+
+def test_cleanup_preserves_native_clipboard_data(qapp) -> None:
+    clipboard = qapp.clipboard()
+    clipboard.setText("native clipboard payload remains intact")
+    payload = clipboard.mimeData()
+    assert payload is not None
+    try:
+        assert not createdByPython(payload)
+        _run_autouse_cleanup()
+        assert isValid(payload)
+        assert clipboard.text() == "native clipboard payload remains intact"
+    finally:
+        clipboard.clear()
