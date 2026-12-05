@@ -43,15 +43,18 @@ def _save_screenshot(widget, name: str, screenshot_dir: Path) -> str | None:
 @pytest.fixture
 def window(qtbot, qapp):
     """Return an exposed MainWindow with a null controller."""
+    from tests.support.gui import shutdown_main_window, wait_for_template_catalog
+
     from docwen_gui.main_window import MainWindow
     from docwen_gui.view_models.main_window_vm import MainWindowViewModel
 
     vm = MainWindowViewModel(controller=None)
     w = MainWindow(view_model=vm)
     w.setup_ui()
-    qtbot.addWidget(w)
+    qtbot.addWidget(w, before_close_func=shutdown_main_window)
     with qtbot.waitExposed(w):
         w.show()
+    wait_for_template_catalog(w)
     return w
 
 

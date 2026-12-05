@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import time
 from typing import Any
 
@@ -14,30 +13,33 @@ def wait_for_template_catalog(window: Any) -> None:
     assert not window._template_vm.busy, "Template catalog did not finish loading"
 
 
-def shutdown_main_window(window: Any) -> None:
+def shutdown_main_window(window: Any, *, timeout: float = 6.0) -> None:
+    """Honor asynchronous close before a fixture may delete the window."""
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
+    from shiboken6 import isValid
 
-    with contextlib.suppress(Exception):
-        window.close()
-
+    if not isValid(window):
+        return
     app = QApplication.instance()
-    if app is not None:
-        with contextlib.suppress(Exception):
-            app.processEvents()
-
-    deadline = time.monotonic() + 6.0
-    while (
-        app is not None
-        and time.monotonic() < deadline
-        and (
-            getattr(window, "_execution_close_pending", False)
-            or getattr(getattr(window, "_template_vm", None), "busy", False)
+    assert app is not None, "MainWindow cleanup requires its QApplication"
+    deadline = time.monotonic() + timeout
+    accepted = window.close()
+    while isValid(window):
+        pending = [
+            name
+            for name, busy in (
+                ("execution", window._execution.busy),
+                ("inspection", window.view_model.inspection_busy),
+                ("paths", window._path_operation.busy),
+                ("templates", getattr(getattr(window, "_template_vm", None), "busy", False)),
+            )
+            if busy
+        ]
+        if not pending and (accepted or window.close()):
+            return
+        assert time.monotonic() < deadline, (
+            f"MainWindow did not accept close within {timeout:g}s; pending: {', '.join(pending) or 'close rejected'}"
         )
-    ):
-        with contextlib.suppress(Exception):
-            app.processEvents()
-        time.sleep(0.005)
-
-    if app is not None:
-        with contextlib.suppress(Exception):
-            app.processEvents()
+        app.processEvents()
+        QTest.qWait(5)

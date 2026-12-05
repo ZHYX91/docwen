@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from tests.support.gui import shutdown_main_window
 
 from docwen_application.controller import ApplicationController
 from docwen_core.detection import inspect_structured_clipboard_snapshot
@@ -99,7 +100,7 @@ def test_real_failed_history_retry_revalidates_resource_group(
     controller = ApplicationController(runtime_port=runtime)
     controller.start()
     window = create_main_window(controller=controller, clipboard_input_root=str(tmp_path / "clipboard-inputs"))
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=shutdown_main_window)
     window.show()
     output_dir = tmp_path / "outputs"
     output_dir.mkdir()

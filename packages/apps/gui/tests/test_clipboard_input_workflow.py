@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QMimeData, Qt, QUrl
 from PySide6.QtWidgets import QApplication
+from tests.support.gui import shutdown_main_window
 
 from docwen_core.models import FILE_INSPECTION_METADATA_KEY
 from docwen_core.models.request import OutputPolicy
@@ -25,7 +26,7 @@ def clipboard_window(qapp: QApplication, qtbot, tmp_path: Path):
         view_model=MainWindowViewModel(controller=None),
         clipboard_input_root=tmp_path / "clipboard-inputs",
     )
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=shutdown_main_window)
     window.resize(720, 620)
     window.show()
     qapp.processEvents()
