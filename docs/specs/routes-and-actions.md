@@ -5,7 +5,7 @@ Plugin manifests are the executable source of truth for routes, actions, sources
 插件 manifest 是 route、action、source、target 和 option 的可执行事实源。当前组合可通过以下命令检查：
 
 ```powershell
-docwen inspect --json
+docwen inspect document.docx --json
 docwen resources list formats --json
 ```
 

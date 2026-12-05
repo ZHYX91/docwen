@@ -39,6 +39,17 @@ square brackets. A rejected batch member contributes to the totals and nonzero e
 - `gui open [FILE]|open-settings --section proofread|activate|status`: stable GUI control surface. `gui open` starts or activates the GUI; an optional absolute `FILE` is opened after startup. `gui open-settings` opens or focuses the non-blocking singleton Settings dialog at the semantic proofread section, starting the GUI only when no instance is running. An already running GUI must advertise `open_settings` and `proofread` through `gui status`; an older running GUI fails with typed `capability_unavailable` instead of launching a second instance or falling back to the main window. `gui activate` only targets an already running GUI.
 - `config reset GROUP --yes`: reset one configuration group non-interactively.
 
+`number markdown --output DIR` selects the parent of a new result directory; read the actual Markdown path
+from `data.output` in JSON mode. This heading-numbering operation changes Markdown text and preserves authored
+image and link targets. It does not copy or relocate referenced files. To use a copy in another directory,
+keep the same relative attachment layout beside that copy. Review the result before choosing `--in-place`,
+which updates the source Markdown in its existing directory and leaves its attachments unchanged.
+
+`number markdown --output DIR` 选择新结果目录的父目录；JSON 模式下请读取 `data.output` 中实际的 Markdown 路径。
+标题编号操作只修改 Markdown 文本，保留原有图片和链接目标，不复制或重定位所引用的文件。
+在其他目录使用副本时，请同时保持相同的相对附件布局。先检查结果，再选择 `--in-place`；原位操作在原目录更新
+Markdown，附件保持不变。
+
 For templates, `resources list templates` is the source of truth. Pass its exact `resources[].id` value to
 `convert --template`; do not reconstruct an ID from the display name or path. Display names, filenames, paths,
 blank values, and differently cased IDs are rejected.
