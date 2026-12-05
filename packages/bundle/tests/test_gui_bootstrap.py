@@ -12,6 +12,7 @@ import time
 from collections.abc import Generator
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -250,6 +251,51 @@ class TestBootstrapGui:
         assert payload == {"_deadline_monotonic": 101.0}
         assert timeout == pytest.approx(0.1)
 
+    @pytest.mark.parametrize("with_files", [False, True])
+    def test_secondary_preserves_full_deadline_at_coarse_clock_tick(
+        self, with_files: bool, ipc_app_name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from docwen_bundle import gui_bootstrap
+        from docwen_runtime.control import ControlClient
+
+        # The Windows CI clock produced this value. Subtracting it from
+        # (started_at + 30.0) rounds above 30.0 even though the deadline is exact.
+        started_at = 503.046
+        now = started_at
+        received: list[tuple[str, dict[str, object]]] = []
+
+        def request(_client: ControlClient, action: str, payload: dict[str, object], *, timeout: float) -> None:
+            nonlocal now
+            assert timeout > 0
+            received.append((action, payload))
+            now += 0.5
+
+        monkeypatch.setattr(gui_bootstrap, "time", SimpleNamespace(monotonic=lambda: now))
+        monkeypatch.setattr(ControlClient, "request", request)
+        files: list[str] = []
+        if with_files:
+            extra_file = tmp_path / "second.md"
+            extra_file.write_text("# Second file", encoding="utf-8")
+            files = [str(Path(__file__).resolve()), str(extra_file.resolve())]
+        primary = bootstrap_gui(ipc_app_name, argv=["script.py"])
+        try:
+            secondary = bootstrap_gui(ipc_app_name, argv=["script.py", *files])
+            assert secondary.should_exit and not secondary.should_start_gui
+            assert secondary.exit_code == 0
+            assert secondary.instance_lock is None
+            # Keep the existing 30-second contract independent of the
+            # implementation constant so extending its budget fails here.
+            expected_deadline = 533.046
+            expected = (
+                [("open", {"file": file, "_deadline_monotonic": expected_deadline}) for file in files]
+                if files
+                else [("activate", {"_deadline_monotonic": expected_deadline})]
+            )
+            assert received == expected
+        finally:
+            if primary.instance_lock:
+                primary.instance_lock.release()
+
     def test_bootstrap_with_ipc_disabled(self) -> None:
         """When IPC is disabled, bootstrap should return start_gui=True."""
         os.environ[ENV_DISABLE_CONTROL] = "1"
@@ -282,7 +328,9 @@ class TestBootstrapGui:
         server.start()
         try:
             assert decision1.should_start_gui is True
+            started_at = time.monotonic()
             decision2 = bootstrap_gui(ipc_app_name, argv=["script.py"])
+            completed_at = time.monotonic()
             assert decision2.should_start_gui is False
             assert decision2.should_exit is True
             assert decision2.exit_code == 0
@@ -292,7 +340,8 @@ class TestBootstrapGui:
             assert action == "activate"
             deadline = payload.get("_deadline_monotonic")
             assert isinstance(deadline, float)
-            assert 0 < deadline - time.monotonic() <= GUI_FORWARD_TIMEOUT_SECONDS
+            assert completed_at < deadline
+            assert started_at + GUI_FORWARD_TIMEOUT_SECONDS <= deadline <= completed_at + GUI_FORWARD_TIMEOUT_SECONDS
         finally:
             server.stop()
             if decision1.instance_lock:
@@ -312,10 +361,12 @@ class TestBootstrapGui:
         server.start()
         try:
             assert decision1.should_start_gui is True
+            started_at = time.monotonic()
             decision2 = bootstrap_gui(
                 ipc_app_name,
                 argv=["script.py", test_file],
             )
+            completed_at = time.monotonic()
             assert decision2.should_start_gui is False
             assert decision2.should_exit is True
             assert decision2.exit_code == 0
@@ -325,7 +376,8 @@ class TestBootstrapGui:
             assert payload.get("file") == test_file
             deadline = payload.get("_deadline_monotonic")
             assert isinstance(deadline, float)
-            assert 0 < deadline - time.monotonic() <= GUI_FORWARD_TIMEOUT_SECONDS
+            assert completed_at < deadline
+            assert started_at + GUI_FORWARD_TIMEOUT_SECONDS <= deadline <= completed_at + GUI_FORWARD_TIMEOUT_SECONDS
         finally:
             server.stop()
             if decision1.instance_lock:
