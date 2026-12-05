@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QMimeData
+from tests.support.gui import shutdown_main_window
 
 from docwen_core.models.clipboard_document import (
     ClipboardImageRef,
@@ -76,7 +77,7 @@ def test_main_window_provider_metadata_and_raw_exception_privacy(qapp, qtbot, tm
         view_model=MainWindowViewModel(controller=None),
         clipboard_input_root=tmp_path / "clipboard-inputs",
     )
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=shutdown_main_window)
     caplog.set_level(logging.DEBUG)
     try:
         qapp.clipboard().setMimeData(mime)

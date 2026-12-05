@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QMimeData, Qt
+from tests.support.gui import shutdown_main_window
 
 from docwen_application.controller import ApplicationController
 from docwen_bundle.runtime_factory import create_runtime_port
@@ -20,7 +21,7 @@ def test_rich_paste_and_mixed_batch_refresh_visible_targets(qapp, qtbot, tmp_pat
     window = MainWindow(
         view_model=MainWindowViewModel(controller=controller), clipboard_input_root=tmp_path / "clipboard"
     )
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=shutdown_main_window)
     window.show()
     try:
         mime = QMimeData()
