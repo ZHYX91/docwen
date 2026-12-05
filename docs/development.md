@@ -8,7 +8,8 @@ plugins and bundle packages. Run these commands from the repository root.
 ## Prepare the environment
 
 CI and production builds pin **uv 0.12.0**. Dependency and lock maintenance may use
-compatible **uv 0.12.x** without changing the production toolchain.
+compatible **uv 0.12.x or 0.13.x**, as declared by `tool.uv.required-version` in
+`pyproject.toml`, without changing the production toolchain.
 
 ```sh
 uv sync --frozen --all-extras
@@ -76,7 +77,7 @@ include `resources.pri`.
 
 - Keep shared contracts and pure logic in core, orchestration in application/runtime,
   and format behavior in plugins. Declare direct library dependencies in
-  \`packages/core/pyproject.toml\`. Shared DOCX semantics use \`python-docx\` and \`lxml\`.
+  `packages/core/pyproject.toml`. Shared DOCX semantics use `python-docx` and `lxml`.
 - Update owning tests and documentation when behavior, configuration, output or release
   requirements change. Keep compatibility decisions explicit; new compatibility shims
   or secondary state sources need an explicit public contract.
