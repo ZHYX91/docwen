@@ -42,10 +42,15 @@ _MINIMAL_XPS_PARTS = {
 }
 
 
-def create_minimal_xps(path: Path) -> None:
-    """Create a two-page, font-free XPS package with distinct vector geometry."""
+def create_minimal_xps(path: Path, *, sequence_part: str = "FixedDocumentSequence.fdseq") -> None:
+    """Create a real two-page XPS, optionally placing its start part elsewhere."""
+    parts = dict(_MINIMAL_XPS_PARTS)
+    sequence = parts.pop("FixedDocumentSequence.fdseq")
+    parts[sequence_part] = sequence.replace('Source="Documents/', 'Source="/Documents/')
+    for name in ("[Content_Types].xml", "_rels/.rels"):
+        parts[name] = parts[name].replace("/FixedDocumentSequence.fdseq", f"/{sequence_part}")
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
-        for name, body in _MINIMAL_XPS_PARTS.items():
+        for name, body in parts.items():
             archive.writestr(name, body)
 
 

@@ -250,7 +250,7 @@ class TestDetectZipContainer:
             os.unlink(path)
 
     def test_detect_xps(self):
-        """Content Types and a parseable fixed sequence identify XPS."""
+        """The start relationship and its declared fixed sequence identify XPS."""
         fd, path = tempfile.mkstemp(suffix=".xps")
         os.close(fd)
         try:
@@ -263,12 +263,19 @@ class TestDetectZipContainer:
                         'ContentType="application/vnd.ms-package.xps-fixeddocumentsequence+xml"/>'
                         "</Types>"
                     ),
+                    "_rels/.rels": (
+                        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                        '<Relationship Id="R1" Type="http://schemas.microsoft.com/xps/2005/06/fixedrepresentation" '
+                        'Target="/FixedDocumentSequence.fdseq"/></Relationships>'
+                    ),
                     "FixedDocumentSequence.fdseq": (
                         '<FixedDocumentSequence xmlns="http://schemas.microsoft.com/xps/2005/06"/>'
                     ),
                 },
             )
-            assert detect_content_format(path).format == "xps"
+            detection = detect_content_format(path)
+            assert detection.format == "xps"
+            assert detection.structure_status is StructureStatus.VALID
         finally:
             os.unlink(path)
 
@@ -484,6 +491,11 @@ class TestDetectZipContainer:
                 path,
                 {
                     "[Content_Types].xml": "<Types/>",
+                    "_rels/.rels": (
+                        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                        '<Relationship Id="R1" Type="http://schemas.microsoft.com/xps/2005/06/fixedrepresentation" '
+                        'Target="/FixedDocumentSequence.fdseq"/></Relationships>'
+                    ),
                     "FixedDocumentSequence.fdseq": "<FixedDocumentSequence/>",
                 },
             )
@@ -505,6 +517,11 @@ class TestDetectZipContainer:
                         '<Default Extension="fdseq" '
                         'ContentType="application/vnd.ms-package.xps-fixeddocumentsequence+xml"/>'
                         "</Types>"
+                    ),
+                    "_rels/.rels": (
+                        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                        '<Relationship Id="R1" Type="http://schemas.microsoft.com/xps/2005/06/fixedrepresentation" '
+                        'Target="/FixedDocumentSequence.fdseq"/></Relationships>'
                     ),
                     "FixedDocumentSequence.fdseq": (
                         '<FixedDocumentSequence xmlns="http://schemas.openxps.org/oxps/v1.0"/>'

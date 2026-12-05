@@ -107,6 +107,8 @@ _MAX_PACKAGE_XML_BYTES = 32 * 1024 * 1024
 _MAX_PACKAGE_MIMETYPE_BYTES = 256
 _XPS_FIXED_DOCUMENT_SEQUENCE_CONTENT_TYPE = "application/vnd.ms-package.xps-fixeddocumentsequence+xml"
 _XPS_FIXED_DOCUMENT_SEQUENCE_NAMESPACE = "http://schemas.microsoft.com/xps/2005/06"
+_XPS_START_RELATIONSHIP = f"{_XPS_FIXED_DOCUMENT_SEQUENCE_NAMESPACE}/fixedrepresentation"
+_OPC_RELATIONSHIPS_NAMESPACE = "http://schemas.openxmlformats.org/package/2006/relationships"
 
 # ── OLE2 stream-based detection ───────────────────────────────────────
 
@@ -725,6 +727,10 @@ def _zip_candidate_format(
         return _ZIP_MIMETYPE_MAP[mime]
     if "FixedDocumentSequence.fdseq" in index:
         return "xps"
+    if "_rels/.rels" in index:
+        relationships = _read_xml_part(package, index, "_rels/.rels")
+        if _xps_start_relationships(relationships):
+            return "xps"
     return ""
 
 
@@ -864,35 +870,55 @@ def _validate_ofd_package(
         _require_xml_root(document, "Document", document_root)
 
 
+def _xps_start_relationships(relationships: ElementTree.Element) -> list[ElementTree.Element]:
+    return [
+        node
+        for node in relationships
+        if node.tag == f"{{{_OPC_RELATIONSHIPS_NAMESPACE}}}Relationship"
+        and _xml_attribute(node, "Type") == _XPS_START_RELATIONSHIP
+    ]
+
+
 def _validate_xps_package(
     package: zipfile.ZipFile,
     index: dict[str, tuple[zipfile.ZipInfo, ...]],
 ) -> None:
+    # XPS 2005/06 section 9.1: the package StartPart relationship selects the
+    # fixed payload root. Its filename and directory are not fixed by XPS.
+    relationships = _read_xml_part(package, index, "_rels/.rels")
+    if relationships.tag != f"{{{_OPC_RELATIONSHIPS_NAMESPACE}}}Relationships":
+        raise ValueError("_rels/.rels must use the OPC Relationships root")
+    start_relationships = _xps_start_relationships(relationships)
+    if len(start_relationships) != 1:
+        raise ValueError("_rels/.rels must reference exactly one XPS StartPart")
+    start = start_relationships[0]
+    if _xml_attribute(start, "TargetMode") not in {"", "Internal"}:
+        raise ValueError("the XPS StartPart relationship must be internal")
+    sequence_part = _resolve_package_reference(_xml_attribute(start, "Target"), allow_package_absolute=True)
     content_types = _read_xml_part(package, index, "[Content_Types].xml")
-    sequence = _read_xml_part(package, index, "FixedDocumentSequence.fdseq")
+    sequence = _read_xml_part(package, index, sequence_part)
     _require_xml_root(content_types, "Types", "[Content_Types].xml")
-    _require_xml_root(sequence, "FixedDocumentSequence", "FixedDocumentSequence.fdseq")
+    _require_xml_root(sequence, "FixedDocumentSequence", sequence_part)
 
-    declarations = [
+    matching_overrides = [
         node
         for node in content_types.iter()
-        if (
-            _xml_local_name(node.tag) == "Override"
-            and _xml_attribute(node, "PartName") == "/FixedDocumentSequence.fdseq"
-            and _xml_attribute(node, "ContentType") == _XPS_FIXED_DOCUMENT_SEQUENCE_CONTENT_TYPE
-        )
-        or (
-            _xml_local_name(node.tag) == "Default"
-            and _xml_attribute(node, "Extension").lower() == "fdseq"
-            and _xml_attribute(node, "ContentType") == _XPS_FIXED_DOCUMENT_SEQUENCE_CONTENT_TYPE
-        )
+        if _xml_local_name(node.tag) == "Override"
+        and _xml_attribute(node, "PartName").lower() == f"/{sequence_part}".lower()
     ]
-    if len(declarations) != 1:
-        raise ValueError("[Content_Types].xml must declare FixedDocumentSequence.fdseq exactly once")
+    extension = sequence_part.rsplit("/", 1)[-1].rpartition(".")[2].lower()
+    matching_defaults = [
+        node
+        for node in content_types.iter()
+        if _xml_local_name(node.tag) == "Default" and _xml_attribute(node, "Extension").lower() == extension
+    ]
+    declarations = matching_overrides or matching_defaults
+    if len(matching_overrides) > 1 or len(matching_defaults) > 1 or len(declarations) != 1:
+        raise ValueError(f"[Content_Types].xml must declare exactly one content type for {sequence_part}")
+    if _xml_attribute(declarations[0], "ContentType") != _XPS_FIXED_DOCUMENT_SEQUENCE_CONTENT_TYPE:
+        raise ValueError(f"[Content_Types].xml declares an unexpected content type for {sequence_part}")
     if _xml_namespace(sequence.tag) != _XPS_FIXED_DOCUMENT_SEQUENCE_NAMESPACE:
-        raise ValueError(
-            "FixedDocumentSequence.fdseq must use the Microsoft XPS 2005/06 namespace; OpenXPS is unsupported"
-        )
+        raise ValueError(f"{sequence_part} must use the Microsoft XPS 2005/06 namespace; OpenXPS is unsupported")
 
 
 def _optional_mimetype(

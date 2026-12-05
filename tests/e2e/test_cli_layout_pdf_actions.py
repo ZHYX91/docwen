@@ -16,10 +16,11 @@ from tests.support.xps import create_minimal_xps, pdf_visual_projection
 pytestmark = [pytest.mark.e2e, pytest.mark.pr_gate, pytest.mark.release_gate]
 
 
+@pytest.mark.parametrize("sequence_part", ["FixedDocumentSequence.fdseq", "FixedDocSeq.fdseq", "Payload/Root.sequence"])
 @pytest.mark.parametrize("operation", ["split", "merge-before", "merge-after"])
-def test_cli_composes_real_xps_with_pdf_action(tmp_path: Path, operation: str) -> None:
+def test_cli_composes_real_xps_with_pdf_action(tmp_path: Path, operation: str, sequence_part: str) -> None:
     source = tmp_path / "layout 输入.xps"
-    create_minimal_xps(source)
+    create_minimal_xps(source, sequence_part=sequence_part)
     normalized = tmp_path / "expected.pdf"
     with fitz.open(source) as document:
         normalized.write_bytes(document.convert_to_pdf())
