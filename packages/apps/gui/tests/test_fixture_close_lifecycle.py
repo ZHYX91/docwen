@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import sys
 from collections.abc import Iterator
 from threading import Event
 
@@ -92,6 +93,42 @@ def test_cleanup_deadline_fails_without_destroying_a_busy_owner(blocked_catalog_
     assert window._template_vm.busy
     assert not returned.is_set()
     assert not window.close()
+
+
+@pytest.mark.parametrize("operation", ["catalog", "shutdown"])
+def test_window_wait_allows_catalog_worker_to_finish(blocked_catalog_window, qapp, operation) -> None:
+    from tests.support.gui import shutdown_main_window, wait_for_template_catalog
+
+    window, release, returned = blocked_catalog_window
+    window.show()
+    qapp.processEvents()
+    # Use the same public refresh entry as ActivationChange without depending
+    # on an offscreen platform's window-activation timing. The first worker is
+    # still gated; waiting must deliver completion and settle the latest work.
+    window._template_vm.refresh_async()
+    assert window._template_vm._refresh_operation._pending is not None
+    assert not returned.is_set()
+    previous_interval = sys.getswitchinterval()
+    try:
+        # Isolate whether the helper itself allows a Python worker to run,
+        # independently of periodic interpreter thread switching.
+        sys.setswitchinterval(60.0)
+        QTimer.singleShot(0, release.set)
+        if operation == "catalog":
+            wait_for_template_catalog(window)
+        else:
+            shutdown_main_window(window)
+
+        assert returned.is_set()
+        assert not window._template_vm.busy
+        assert isValid(window)
+    finally:
+        sys.setswitchinterval(previous_interval)
+        release.set()
+        if isValid(window):
+            # A failed wait must not start another refresh during fixture
+            # cleanup and obscure the original scheduling failure.
+            window._template_vm.cancel_refresh()
 
 
 def test_cleanup_releases_python_created_clipboard_data(qapp) -> None:
