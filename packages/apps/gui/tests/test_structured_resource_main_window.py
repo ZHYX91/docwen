@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import pytest
+from tests.support.gui import shutdown_main_window
 
 from docwen_core.detection import inspect_structured_clipboard_snapshot
 from docwen_core.models import FILE_INSPECTION_METADATA_KEY
@@ -63,7 +64,7 @@ def resource_window(qapp, qtbot, tmp_path: Path):
         view_model=MainWindowViewModel(controller=None),
         clipboard_input_root=tmp_path / "clipboard-inputs",
     )
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=shutdown_main_window)
     window.show()
     qapp.processEvents()
     qtbot.waitUntil(lambda: not window._template_vm.busy)
@@ -265,7 +266,7 @@ def test_main_window_grouped_batch_reaches_runtime_with_isolated_resource_bytes(
         controller=controller,
         clipboard_input_root=str(tmp_path / "clipboard-inputs"),
     )
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=shutdown_main_window)
     window.show()
     qapp.processEvents()
     output_dir = tmp_path / "outputs"

@@ -12,6 +12,7 @@ from PIL import Image
 from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
+from tests.support.gui import shutdown_main_window
 
 from docwen_application.controller import ApplicationController
 from docwen_bundle.runtime_factory import create_runtime_port
@@ -111,7 +112,7 @@ def window(qapp: QApplication, qtbot, tmp_path: Path):
         view_model=MainWindowViewModel(controller=controller),
         clipboard_input_root=tmp_path / "clipboard-inputs",
     )
-    qtbot.addWidget(value)
+    qtbot.addWidget(value, before_close_func=shutdown_main_window)
     value.resize(720, 620)
     value.show()
     qapp.processEvents()
