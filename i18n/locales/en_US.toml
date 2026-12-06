@@ -1268,6 +1268,8 @@ no_table_selected = "No table selected"
 # =============================================================================
 merge_scope = "1 reference + {count} collection files in the current category. Merge active worksheets only; retain other reference sheets and ignore other collection sheets. Merged cells are expanded with their top-left value."
 [action_area]
+numbering_scheme_unavailable = "Unavailable selection"
+numbering_scheme_unavailable_hint = "The selected numbering scheme ({scheme}) is unavailable. Choose another scheme or turn off heading numbering."
 recognize_tables = "Recognize table structure"
 table_model_unavailable = "Table models unavailable; plain OCR text will be retained."
 route_options_unavailable = "Generation options could not be loaded. File generation is unavailable."

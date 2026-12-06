@@ -148,7 +148,11 @@ class DocumentTab(DynamicSettingsTab):
                 selected = self._vm.config.conversion_defaults.document.get(
                     "to_md_default_scheme", "hierarchical_standard"
                 )
-                self.set_combo_data(scheme, selected)
+                numbering_schemes.select_numbering_scheme(
+                    scheme,
+                    str(selected),
+                    config_data=self._vm.config.text.numbering_schemes,
+                )
 
     def reload_from_config(self) -> None:
         self._content_controls.reload_from_config()

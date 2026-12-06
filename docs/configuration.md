@@ -168,6 +168,20 @@ Settings are grouped into Basics, Input types, Content and applicable Specialize
 设置按基本设置、输入类型、内容处理以及适用的专项优化分组。“OCR 与图片”管理共享识别与 Markdown 图文输出，各输入页仍管理本类文件的 OCR 默认开关。Markdown 输出规则不按来源拆成重复配置；读取规则独立，Word 专用映射另行标注。当前覆盖范围见页面说明与上述设计复查。“传入文本”统一由 `text.heading_numbering_render_mode` 选择文本序号（默认 `text`）或 Word 原生序号（`word_native`），并独立保存 `template_fill.gongwen_numbering_comments` 批注偏好；它们作用于所选方案的新增标题序号，在所有界面语言下均可设置。旧 `template_fill.gongwen_numbering_text` 开关仅用于一次性迁移：旧配置中原生模式与文本开关冲突时，按过去实际输出迁移为文本模式。持久化迁移版本可避免用户后来选择的原生模式在重启后被重置；显式请求选项优先。详见[标题序号指南](guides/heading-numbering.md)。
 
 
+## Unavailable numbering choices / 编号方案失效后的恢复
+
+If a selected custom numbering scheme is deleted while a document is open, the operation panel shows
+**Unavailable selection** and keeps the original choice. Generation remains disabled while heading numbering
+is enabled. Choose another scheme, or turn off **Add heading numbers**, to continue. If the same scheme
+ID becomes available again after saving numbering settings, the original selection is restored. The Incoming text and Incoming documents settings
+pickers also show missing saved choices explicitly. An existing saved scheme remains usable when it belongs
+to a different interface language; changing the interface language does not delete or replace its ID.
+
+文档打开期间删除了已选自定义编号方案时，操作面板会显示“已选方案不可用”并保留原选择。标题编号仍开启时，
+生成按钮不可用。请选择其他方案，或关闭“新增小标题序号”后继续；保存编号设置后，若相同 ID 的方案重新可用，原选择会恢复。
+“传入文本”和“传入文档”设置中的方案列表也会明确显示失效的已存选择。已存方案仅因所属界面语言不同而未列在
+常规列表中时，仍可继续使用；切换界面语言不会删除或替换其 ID。
+
 ## Heading-number cleanup / 标题编号清理
 
 `numbering/add.toml` is the single source of truth for scheme formats. Enabled schemes contribute cross-level cleanup recognition independently of the selected generation scheme and UI locale. Fixed-text levels and formats with ambiguous counter boundaries require a provenance marker for cleanup. `numbering/cleanup.toml` contains the independent `settings.include_handwritten` switch (default `false`), which adds fixed patterns such as `1)` and `一)`. The former `rules` array and cleanup-rule editor are retired. See the [heading numbering guide](guides/heading-numbering.md#remove-existing-numbering) for the separator and content-preservation rules.
