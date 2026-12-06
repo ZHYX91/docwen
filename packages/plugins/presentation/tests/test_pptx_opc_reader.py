@@ -29,6 +29,15 @@ from docwen_plugin_presentation.pptx_md.reader import load_presentation
 pytestmark = pytest.mark.unit
 
 
+def _titles(presentation: PresentationObject) -> list[str]:
+    titles = []
+    for slide in presentation.slides:
+        title = slide.shapes.title
+        assert title is not None
+        titles.append(title.text)
+    return titles
+
+
 @pytest.mark.parametrize("as_stream", [False, True])
 @pytest.mark.parametrize("physical_case", [False, True])
 def test_pptx_loader_keeps_graph_images_order_and_input(
@@ -54,7 +63,7 @@ def test_pptx_loader_keeps_graph_images_order_and_input(
     assert len(parsed_types) == 1
     assert not stream.closed
     stream.close()
-    assert [slide.shapes.title.text for slide in presentation.slides] == [
+    assert _titles(presentation) == [
         "OPC SLIDE 1 WITNESS",
         "OPC SLIDE 2 WITNESS",
     ]
@@ -68,8 +77,8 @@ def test_pptx_loader_keeps_graph_images_order_and_input(
     assert len(parts) == len({opc_part_key(str(part.partname)) for part in parts})
     assert [item.blob for item in parts if item.content_type == "image/png"] == [witness_png()]
     output = tmp_path / "roundtrip.pptx"
-    presentation.save(output)
-    assert [slide.shapes.title.text for slide in Presentation(output).slides] == [
+    presentation.save(str(output))
+    assert _titles(Presentation(str(output))) == [
         "OPC SLIDE 1 WITNESS",
         "OPC SLIDE 2 WITNESS",
     ]
@@ -94,7 +103,7 @@ def test_pptx_factory_matches_real_nonzip_path_behavior(tmp_path: Path, director
             package.extractall(target)
         expected = Presentation(str(target))
         actual = load_presentation(target)
-        assert actual.slides[0].shapes.title.text == expected.slides[0].shapes.title.text
+        assert _titles(actual) == _titles(expected)
     else:
         target.write_text("not a ZIP", encoding="utf-8")
         with pytest.raises(PackageNotFoundError):
@@ -114,12 +123,12 @@ def test_unprojected_pptx_alias_does_not_gain_acceptance_or_duplicate_parts(
     before = source.read_bytes()
     if unknown_mode and varied_case:
         with pytest.raises(KeyError):
-            Presentation(source)
+            Presentation(str(source))
         with pytest.raises(KeyError):
             load_presentation(source)
         assert source.read_bytes() == before
         return
-    expected = Presentation(source)
+    expected = Presentation(str(source))
     actual = load_presentation(source)
     expected_parts = list(expected.part.package.iter_parts())
     actual_parts = list(actual.part.package.iter_parts())

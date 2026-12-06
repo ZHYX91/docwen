@@ -51,6 +51,7 @@ def test_docx_loader_keeps_graph_images_comments_and_input(
     assert document.sections[0].footer.paragraphs[0].text == "FOOTER WITNESS"
     assert [comment.text for comment in document.comments] == ["EXISTING COMMENT WITNESS"]
     package = document.part.package
+    assert package is not None
     assert package.rels[ALIAS_ID].target_part is document.part
     assert document.part.rels[CYCLE_ID].target_part is document.part
     assert package.rels[EXTERNAL_ID].target_ref == EXTERNAL_TARGET
@@ -58,13 +59,13 @@ def test_docx_loader_keeps_graph_images_comments_and_input(
     assert len(parts) == len({opc_part_key(str(part.partname)) for part in parts})
     assert [part.blob for part in parts if part.content_type == "image/png"] == [witness_png()]
     output = tmp_path / "roundtrip.docx"
-    document.save(output)
-    reopened = Document(output)
+    document.save(str(output))
+    reopened = Document(str(output))
     assert reopened.paragraphs[1].text == "OPC BODY WITNESS １"
     assert [comment.text for comment in reopened.comments] == ["EXISTING COMMENT WITNESS"]
     assert hashlib.sha256(source.read_bytes()).digest() == hashlib.sha256(before).digest()
-    with ZipFile(source) as package:
-        roles = DocxPackageParts.from_package(package)
+    with ZipFile(source) as archive:
+        roles = DocxPackageParts.from_package(archive)
         assert roles.document().name == ("WORD/DOCUMENT.XML" if physical_case else "word/document.xml")
         assert [opc_part_key(item.name) for item in roles.stories()] == [
             "word/document.xml",
@@ -111,12 +112,14 @@ def test_unprojected_docx_alias_does_not_gain_acceptance_or_duplicate_parts(
     before = source.read_bytes()
     if varied_case:
         with pytest.raises(KeyError):
-            Document(source)
+            Document(str(source))
         with pytest.raises(KeyError):
             load_docx_document(source)
     else:
-        expected = Document(source)
+        expected = Document(str(source))
         actual = load_docx_document(source)
-        assert actual.part.package.rels[ALIAS_ID].target_part is actual.part
-        assert len(list(actual.part.package.iter_parts())) == len(list(expected.part.package.iter_parts()))
+        expected_package, actual_package = expected.part.package, actual.part.package
+        assert expected_package is not None and actual_package is not None
+        assert actual_package.rels[ALIAS_ID].target_part is actual.part
+        assert len(list(actual_package.iter_parts())) == len(list(expected_package.iter_parts()))
     assert source.read_bytes() == before
