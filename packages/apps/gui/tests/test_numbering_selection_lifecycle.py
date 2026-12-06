@@ -22,7 +22,7 @@ from docwen_gui.widgets.settings.document_tab import DocumentTab
 from docwen_gui.widgets.settings.numbering_add_editor import NumberingAddDialog
 from docwen_runtime.config import ConfigLoader
 
-pytestmark = [pytest.mark.gui, pytest.mark.pr_gate]
+pytestmark = pytest.mark.gui
 _PROJECT = Path(__file__).resolve().parents[4]
 _CUSTOM = "selected_custom"
 
@@ -61,6 +61,9 @@ def _delete_selected_scheme(settings: SettingsViewModel, catalog: dict, monkeypa
     editor.close()
 
 
+@pytest.mark.integration
+@pytest.mark.pr_gate
+@pytest.mark.release_gate
 @pytest.mark.parametrize("route", ["document", "markdown"])
 def test_removed_numbering_blocks_requests_and_preserves_recovery(
     numbering_context, qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
@@ -128,6 +131,9 @@ def test_removed_numbering_blocks_requests_and_preserves_recovery(
     assert len(requested) == 3 and requested[-1][2]["numbering_scheme"] == combo.currentData()
 
 
+@pytest.mark.integration
+@pytest.mark.pr_gate
+@pytest.mark.release_gate
 def test_document_default_picker_exposes_a_removed_custom_scheme(numbering_context, qtbot, monkeypatch) -> None:
     settings, _actions, catalog = numbering_context
     settings.set_conversion_default("document", "to_md_default_scheme", _CUSTOM)
@@ -145,6 +151,9 @@ def test_document_default_picker_exposes_a_removed_custom_scheme(numbering_conte
     assert settings.config.conversion_defaults.document["to_md_default_scheme"] == combo.currentData()
 
 
+@pytest.mark.integration
+@pytest.mark.pr_gate
+@pytest.mark.release_gate
 @pytest.mark.parametrize("padded", [False, True])
 def test_existing_explicit_scheme_outside_picker_locale_remains_valid(numbering_context, qtbot, padded: bool) -> None:
     settings, actions, catalog = numbering_context
