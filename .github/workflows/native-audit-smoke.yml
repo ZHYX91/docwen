@@ -1,0 +1,292 @@
+name: Unattested native smoke
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/native-audit-smoke.yml
+      - scripts/release/native_audit_*.py
+      - scripts/release/native_source_gate.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-smoke-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  DOCWEN_GUI_DISABLE_STATE_SAVE: "1"
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  source-gate:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.12.0"
+          python-version: "3.12.13"
+      - name: Bind the ordinary full source gate to this exact checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          uv run --no-project python scripts/release/native_source_gate.py
+          --head "$PR_HEAD" --receipt "$RUNNER_TEMP/native-evidence/source-gate.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: native-source-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+
+  windows:
+    needs: source-gate
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.12.0"
+          python-version: "3.12.13"
+          enable-cache: true
+      - name: Build and exercise the manifest-bound native payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $evidence = Join-Path $env:RUNNER_TEMP "native-evidence"
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          uv sync --frozen --extra dev
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = uv run python -c "import sys; print(sys.executable)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uv = (Get-Command uv).Source
+          $output = Join-Path $env:RUNNER_TEMP "native-windows"
+          & $python scripts/release/build_production_candidate.py `
+            --repo (Resolve-Path ".").Path --manifest (Resolve-Path "release/windows-production-manifest.v1.json").Path `
+            --python $python --uv $uv --output-root $output --work-root "$env:RUNNER_TEMP/native-build-work" `
+            2>&1 | Tee-Object "$evidence/build.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv run python scripts/release/native_audit_smoke.py --windows-builder-output $output `
+            --extract-dir "$env:RUNNER_TEMP/native-windows-extracted" --evidence-dir "$evidence/windows-archive"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $payload = Join-Path $env:RUNNER_TEMP "native-windows-extracted"
+          uv run python scripts/release/verify_packaged_cli.py --binary-dir $payload --proofread-report-smoke --gongwen-fields-smoke `
+            2>&1 | Tee-Object "$evidence/cli.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv run python scripts/release/verify_packaged_gui.py --binary-dir $payload --settings-smoke --evidence-dir "$evidence/settings" `
+            2>&1 | Tee-Object "$evidence/gui.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv run python scripts/release/native_audit_smoke.py --binary-dir $payload --gui --evidence-dir "$evidence/new-behavior" `
+            2>&1 | Tee-Object "$evidence/new-behavior.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise the existing unsigned local-payload MSIX path
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          uv run --frozen python scripts/release/build_msix.py `
+            --payload-root "$env:RUNNER_TEMP/native-windows-extracted" `
+            --config release/windows-store-msix.v1.json --source-version 0.24.2 `
+            --output-root "$env:RUNNER_TEMP/native-msix" --work-root "$env:RUNNER_TEMP/native-msix-work" `
+            --metadata-output "$env:RUNNER_TEMP/native-msix/DocWen-windows-x64.msix.json" --packaging-commit "$env:GITHUB_SHA" `
+            2>&1 | Tee-Object "$env:RUNNER_TEMP/native-evidence/msix.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $metadata = Get-Content "$env:RUNNER_TEMP/native-msix/DocWen-windows-x64.msix.json" -Raw | ConvertFrom-Json
+          if ($metadata.PSObject.Properties.Name -contains "sourceCandidate") { throw "Local smoke must not claim an attested producer" }
+      - name: Retain only compact build identities alongside the smoke evidence
+        if: always()
+        shell: pwsh
+        env:
+          NATIVE_JOB_STATUS: ${{ job.status }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $evidence = Join-Path $env:RUNNER_TEMP "native-evidence"
+          New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+          foreach ($name in @("resolved-build-inputs.json", "payload-manifest.json", "primitive-build.log")) {
+            $file = Join-Path "$env:RUNNER_TEMP/native-windows/evidence" $name
+            if (Test-Path $file) { Copy-Item $file $evidence }
+          }
+          if (Test-Path "$env:RUNNER_TEMP/native-msix/DocWen-windows-x64.msix.json") {
+            Copy-Item "$env:RUNNER_TEMP/native-msix/DocWen-windows-x64.msix.json" $evidence
+          }
+          uv run --no-project python scripts/release/native_audit_inventory.py `
+            --artifact-dir "$env:RUNNER_TEMP/native-windows" --artifact-dir "$env:RUNNER_TEMP/native-msix" --output "$evidence/inventory.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: native-evidence-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: UNATTESTED_NATIVE_SMOKE-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/native-windows/DocWen-windows-x64.zip
+            ${{ runner.temp }}/native-msix/*.msix
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 30
+
+  linux:
+    needs: source-gate
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/devcontainers/base:noble@sha256:24ea8d1abd543fb56208fa8f9468c9a684e65aa8c42d54f76e312127f1ed5cd9
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.12.0"
+          python-version: "3.12.13"
+          enable-cache: true
+      - name: Build once in the pinned production container and verify both extracted archives
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/native-evidence"
+          mkdir "$evidence"
+          bash scripts/release/install_linux_build_dependencies.sh 2>&1 | tee "$evidence/dependencies.log"
+          uv sync --frozen --extra dev
+          xvfb-run -a uv run python scripts/build/build.py --skip-cython --version 0.24.2 2>&1 | tee "$evidence/build.log"
+          mkdir "$RUNNER_TEMP/native-linux"
+          uv run python scripts/release/linux_archive.py --contract release/linux-production-manifest.v1.json --artifact cli-only \
+            --payload-root dist/DocWenCLI_v0.24.2_linux-x64 --output "$RUNNER_TEMP/native-linux/DocWenCLI-0.24.2-linux-x64.tar.gz"
+          uv run python scripts/release/linux_archive.py --contract release/linux-production-manifest.v1.json --artifact gui-cli \
+            --payload-root dist/DocWen_v0.24.2_linux-x64 --output "$RUNNER_TEMP/native-linux/DocWen-0.24.2-linux-x64.tar.gz"
+          mkdir "$RUNNER_TEMP/native-extracted-cli" "$RUNNER_TEMP/native-extracted-gui"
+          tar -xzf "$RUNNER_TEMP/native-linux/DocWenCLI-0.24.2-linux-x64.tar.gz" -C "$RUNNER_TEMP/native-extracted-cli" --no-same-owner
+          tar -xzf "$RUNNER_TEMP/native-linux/DocWen-0.24.2-linux-x64.tar.gz" -C "$RUNNER_TEMP/native-extracted-gui" --no-same-owner
+          cli="$RUNNER_TEMP/native-extracted-cli/DocWenCLI-0.24.2-linux-x64"
+          gui="$RUNNER_TEMP/native-extracted-gui/DocWen-0.24.2-linux-x64"
+          (cd "$cli" && sha256sum --check SHA256SUMS.txt) > "$evidence/cli-checksums.log"
+          (cd "$gui" && sha256sum --check SHA256SUMS.txt) > "$evidence/gui-checksums.log"
+          uv run python scripts/release/verify_packaged_cli.py --binary-dir "$cli" --proofread-report-smoke --gongwen-fields-smoke 2>&1 | tee "$evidence/cli.log"
+          xvfb-run -a uv run python scripts/release/verify_packaged_gui.py --binary-dir "$gui" --settings-smoke --evidence-dir "$evidence/settings" 2>&1 | tee "$evidence/gui.log"
+          uv run python scripts/release/native_audit_smoke.py --binary-dir "$cli" --evidence-dir "$evidence/new-cli" 2>&1 | tee "$evidence/new-cli.log"
+          xvfb-run -a uv run python scripts/release/native_audit_smoke.py --binary-dir "$gui" --gui --evidence-dir "$evidence/new-gui" 2>&1 | tee "$evidence/new-gui.log"
+      - name: Record unqualified archive identity even on failure
+        if: always()
+        env:
+          NATIVE_JOB_STATUS: ${{ job.status }}
+        run: >-
+          uv run --no-project python scripts/release/native_audit_inventory.py
+          --artifact-dir "$RUNNER_TEMP/native-linux" --output "$RUNNER_TEMP/native-evidence/inventory.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: native-evidence-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: UNATTESTED_NATIVE_SMOKE-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-linux/
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 30
+
+  macos:
+    needs: source-gate
+    runs-on: macos-15
+    timeout-minutes: 100
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.12.0"
+          python-version: "3.12.13"
+          enable-cache: true
+      - name: Use the same native host and verified Office archive as production
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          mkdir "$RUNNER_TEMP/native-evidence"
+          brew install libheif
+          version=26.8.2.2
+          dmg="$RUNNER_TEMP/LibreOffice_${version}_MacOS_aarch64.dmg"
+          mount="$RUNNER_TEMP/native-libreoffice"
+          curl --fail --location --retry 3 "https://downloadarchive.documentfoundation.org/libreoffice/old/${version}/mac/aarch64/LibreOffice_${version}_MacOS_aarch64.dmg" --output "$dmg"
+          printf '%s  %s\n' 9f24fe83ab1ed5c95eb3df580119f32932f713e577feeac02bf619fb00749b55 "$dmg" | shasum -a 256 --check -
+          test ! -e /Applications/LibreOffice.app
+          mkdir "$mount"
+          hdiutil attach "$dmg" -mountpoint "$mount" -nobrowse -readonly
+          trap 'hdiutil detach "$mount"' EXIT
+          sudo ditto "$mount/LibreOffice.app" /Applications/LibreOffice.app
+          hdiutil detach "$mount"
+          trap - EXIT
+          office_version=$(/Applications/LibreOffice.app/Contents/MacOS/soffice --version)
+          printf '%s\n' "$office_version" | tee "$RUNNER_TEMP/native-evidence/office-version.log"
+          case "$office_version" in
+            "LibreOffice ${version} "*) ;;
+            *) echo "Unexpected LibreOffice host version" >&2; exit 1 ;;
+          esac
+          uv sync --frozen --extra dev
+      - name: Build and verify the existing ad-hoc app and CLI archive contracts
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/native-evidence"
+          uv run python scripts/build/build.py --skip-cython --version 0.24.2 2>&1 | tee "$evidence/build.log"
+          uv run python scripts/release/macos_package.py --output "$RUNNER_TEMP/native-macos" --report "$evidence/macos-checks.json" 2>&1 | tee "$evidence/macos-package.log"
+          mkdir "$RUNNER_TEMP/native-macos-extracted"
+          for archive in "$RUNNER_TEMP/native-macos"/*.tar.gz; do
+            tar -xzf "$archive" -C "$RUNNER_TEMP/native-macos-extracted"
+          done
+          cli="$RUNNER_TEMP/native-macos-extracted/DocWenCLI-0.24.2-macos-arm64"
+          gui="$RUNNER_TEMP/native-macos-extracted/DocWen-0.24.2-macos-arm64/DocWen.app/Contents/Resources/payload"
+          uv run python scripts/release/native_audit_smoke.py --binary-dir "$cli" --evidence-dir "$evidence/new-cli" 2>&1 | tee "$evidence/new-cli.log"
+          uv run python scripts/release/native_audit_smoke.py --binary-dir "$gui" --gui --evidence-dir "$evidence/new-gui" 2>&1 | tee "$evidence/new-gui.log"
+      - name: Record unqualified archive identity even on failure
+        if: always()
+        env:
+          NATIVE_JOB_STATUS: ${{ job.status }}
+        run: >-
+          uv run --no-project python scripts/release/native_audit_inventory.py
+          --artifact-dir "$RUNNER_TEMP/native-macos" --output "$RUNNER_TEMP/native-evidence/inventory.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: native-evidence-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: UNATTESTED_NATIVE_SMOKE-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-macos/
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 30
