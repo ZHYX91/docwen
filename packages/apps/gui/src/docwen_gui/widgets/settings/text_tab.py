@@ -136,7 +136,11 @@ class TextTab(BaseSettingsTab):
         if self._scheme_combo is not None:
             with QSignalBlocker(self._scheme_combo):
                 self._scheme_combo.setEnabled(text.add_numbering)
-                self.set_combo_data(self._scheme_combo, text.default_scheme)
+                numbering_schemes.select_numbering_scheme(
+                    self._scheme_combo,
+                    text.default_scheme,
+                    config_data=text.numbering_schemes,
+                )
         if hasattr(self, "_render_mode_combo") and self._render_mode_combo is not None:
             with QSignalBlocker(self._render_mode_combo):
                 self._render_mode_combo.setEnabled(text.add_numbering)
@@ -166,8 +170,11 @@ class TextTab(BaseSettingsTab):
             self._scheme_combo.clear()
             for label, scheme_id in items:
                 self._scheme_combo.addItem(label, scheme_id)
-            if selected_scheme:
-                self.set_combo_data(self._scheme_combo, selected_scheme)
+            numbering_schemes.select_numbering_scheme(
+                self._scheme_combo,
+                selected_scheme,
+                config_data=self._vm.config.text.numbering_schemes,
+            )
 
     # ── Signal handlers ─────────────────────────────────────────────────────
 

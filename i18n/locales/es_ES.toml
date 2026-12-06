@@ -1275,6 +1275,8 @@ no_table_selected = "No hay tabla seleccionada"
 # =============================================================================
 merge_scope = "1 archivo base y {count} archivos para incorporar en la categoría actual. Solo se combinan las hojas activas; se conservan las demás hojas del archivo base y se omiten las demás hojas de los archivos entrantes. Las celdas combinadas se separan y se rellenan con el valor superior izquierdo."
 [action_area]
+numbering_scheme_unavailable = "Selección no disponible"
+numbering_scheme_unavailable_hint = "El esquema de numeración seleccionado ({scheme}) no está disponible. Elija otro esquema o desactive la numeración de títulos."
 recognize_tables = "Reconocer estructura de tablas"
 table_model_unavailable = "Modelos de tablas no disponibles; se conservará el texto OCR."
 route_options_unavailable = "No se pudieron cargar las operaciones disponibles; la generación está desactivada para evitar una solicitud incorrecta."

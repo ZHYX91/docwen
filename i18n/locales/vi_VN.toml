@@ -1271,6 +1271,8 @@ no_table_selected = "Chưa chọn bảng"
 # =============================================================================
 merge_scope = "1 tệp gốc và {count} tệp thu thập trong nhóm hiện tại. Chỉ gộp các trang tính đang hoạt động; giữ các trang khác của tệp gốc và bỏ qua các trang khác của tệp thu thập. Ô đã gộp được tách và điền bằng giá trị ở góc trên trái."
 [action_area]
+numbering_scheme_unavailable = "Lựa chọn không khả dụng"
+numbering_scheme_unavailable_hint = "Kiểu đánh số đã chọn ({scheme}) không khả dụng. Hãy chọn kiểu khác hoặc tắt đánh số tiêu đề."
 recognize_tables = "Nhận dạng cấu trúc bảng"
 table_model_unavailable = "Không có mô hình bảng; văn bản OCR thông thường sẽ được giữ lại."
 route_options_unavailable = "Không thể tải các thao tác khả dụng; chức năng tạo đã bị tắt để tránh yêu cầu sai."
