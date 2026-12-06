@@ -324,7 +324,7 @@ def main() -> None:
             varied.write_bytes(control.read_bytes())
             vary_relationship_case(varied, graph_witnesses=True)
             duplicate = fixtures / f"duplicate.{kind}"
-            duplicate.write_bytes(varied.read_bytes())
+            duplicate.write_bytes(control.read_bytes())
             with ZipFile(duplicate, "a") as archive:
                 member = next(name for name in archive.namelist() if name.endswith(".png"))
                 archive.writestr(member.swapcase(), archive.read(member))
