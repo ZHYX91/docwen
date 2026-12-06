@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from io import BytesIO
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 from lxml import etree
@@ -20,7 +20,12 @@ def _zip(parts: dict[str, bytes]) -> BytesIO:
     stream = BytesIO()
     with ZipFile(stream, "w", ZIP_DEFLATED) as package:
         for name, payload in parts.items():
-            package.writestr(name, payload)
+            member = ZipInfo(name)
+            # ZipInfo normalizes backslashes on Windows. These fixtures must
+            # contain the supplied physical name, including deliberately bad names.
+            member.filename = name
+            member.compress_type = ZIP_DEFLATED
+            package.writestr(member, payload)
     return stream
 
 
@@ -36,8 +41,11 @@ def test_ascii_equivalent_physical_members_are_rejected(name: str) -> None:
 
 @pytest.mark.parametrize("name", ["/absolute.xml", "a/../b.xml", "a//b.xml", "a\\b.xml", "a/./b.xml"])
 def test_ambiguous_physical_paths_are_not_repaired(name: str) -> None:
+    stream = _zip({name: b"payload"})
+    with ZipFile(stream) as package:
+        assert package.infolist()[0].orig_filename == name
     with pytest.raises(ValueError, match="ambiguous part name"):
-        OpcPackageView(_zip({name: b"payload"}))
+        OpcPackageView(stream)
 
 
 def test_names_are_ascii_only_and_uri_escapes_remain_literal() -> None:
