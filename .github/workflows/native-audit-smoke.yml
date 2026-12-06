@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/native-audit-smoke.yml
+      - .github/workflows/tests.yml
       - scripts/release/native_audit_*.py
       - scripts/release/native_source_gate.py
       - scripts/release/smoke_isolation.py
