@@ -5,10 +5,10 @@ from copy import deepcopy
 from dataclasses import dataclass
 from io import BytesIO
 
-from docx import Document
 from lxml import etree
 
 from docwen_core.docx_bookmarks import build_docx_bookmark_inventory
+from docwen_core.docx_reader import load_docx_document as Document
 from docwen_core.text.numbering import (
     number_to_chinese,
     number_to_circled,

@@ -53,8 +53,7 @@ class GongwenOptimizerPlugin:
 
     def convert(self, context: PluginExecutionContext) -> ConversionResult:
         """Dispatch to the gongwen pipeline."""
-        from docx import Document
-
+        from docwen_core.docx_reader import load_docx_document as Document
         from docwen_core.export_semantics import resolve_markdown_request_policy
         from docwen_core.models.result import (
             ConversionDiagnostic,

@@ -15,6 +15,8 @@ from zipfile import ZipFile
 
 from lxml import etree
 
+from docwen_core.opc_identity import opc_part_key
+
 WML_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 CONTENT_TYPES_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
@@ -129,9 +131,16 @@ class DocxPackageParts:
 
     def __init__(self, members: Mapping[str, bytes]) -> None:
         self.members = members
-        if "[Content_Types].xml" not in members:
+        self._names: dict[str, str] = {}
+        for name in members:
+            key = opc_part_key(name)
+            if key in self._names:
+                raise DocxPartError("DOCX contains duplicate OPC members")
+            self._names[key] = name
+        types_name = self._names.get(opc_part_key("[Content_Types].xml"))
+        if types_name is None:
             raise DocxPartError("DOCX lacks content types")
-        self._types = _parse(members["[Content_Types].xml"], f"{{{CONTENT_TYPES_NS}}}Types", "content types")
+        self._types = _parse(members[types_name], f"{{{CONTENT_TYPES_NS}}}Types", "content types")
 
     @classmethod
     def from_package(cls, package: ZipFile) -> DocxPackageParts:
@@ -144,7 +153,7 @@ class DocxPackageParts:
         overrides = [
             item
             for item in self._types.findall(f"{{{CONTENT_TYPES_NS}}}Override")
-            if item.get("PartName") == f"/{name}"
+            if opc_part_key(item.get("PartName", "")) == opc_part_key(f"/{name}")
         ]
         if len(overrides) > 1:
             raise DocxPartError("Part has duplicate content-type overrides")
@@ -154,15 +163,16 @@ class DocxPackageParts:
         defaults = [
             item
             for item in self._types.findall(f"{{{CONTENT_TYPES_NS}}}Default")
-            if item.get("Extension", "").casefold() == extension.casefold()
+            if opc_part_key(item.get("Extension", "")) == opc_part_key(extension)
         ]
         if len(defaults) > 1:
             raise DocxPartError("Part has ambiguous default content types")
         return defaults[0].get("ContentType") if defaults else None
 
     def relationships(self, owner: str) -> etree._Element:
-        name = relationship_part_name(owner)
-        if name not in self.members:
+        owner = self._names.get(opc_part_key(owner), owner)
+        name = self._names.get(opc_part_key(relationship_part_name(owner)))
+        if name is None:
             return etree.Element(f"{{{RELS_NS}}}Relationships", nsmap={"pr": RELS_NS})
         root = _parse(self.members[name], f"{{{RELS_NS}}}Relationships", "relationships")
         elements = [item for item in root if isinstance(item.tag, str)]
@@ -181,8 +191,9 @@ class DocxPackageParts:
         for relation in relations:
             if relation.get("TargetMode", "Internal") != "Internal":
                 raise DocxPartError(f"{role.name} relationship is external")
-            name = resolve_part_target(owner, relation.get("Target", ""))
-            if name not in self.members:
+            resolved = resolve_part_target(owner, relation.get("Target", ""))
+            name = self._names.get(opc_part_key(resolved))
+            if name is None:
                 raise DocxPartError(f"{role.name} relationship targets a missing part")
             if self.content_type(name) != role.content_type:
                 raise DocxPartError(f"{role.name} relationship has the wrong content type")

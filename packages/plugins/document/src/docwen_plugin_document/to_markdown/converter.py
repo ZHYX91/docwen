@@ -286,9 +286,9 @@ class DocxToMarkdownConverter:
         context.progress.report_progress(10.0, "Parsing DOCX structure...")
 
         try:
-            from docx import Document as _StandardDocument
+            from docwen_core.docx_reader import load_docx_document as _StandardDocument
 
-            _doc = _StandardDocument(input_path)
+            _doc = _StandardDocument(input_path, cancel_check=context.cancellation.check)
             metadata, skip_indices = extract_title_metadata(_doc, f"{self._source_stem}.docx")
             locale = str(options.get("locale", "en"))
             yaml_header = build_yaml_header(
@@ -521,9 +521,9 @@ class DocxToMarkdownConverter:
 
         skip = skip_indices or set()
 
-        from docx import Document
+        from docwen_core.docx_reader import load_docx_document as Document
 
-        doc = Document(input_path)
+        doc = Document(input_path, cancel_check=context.cancellation.check)
         from docwen_core.docx_table_roles import recover_table_roles
 
         self._resolved_v4_recovery = ResolvedNumberingV4Recovery.load_if_present(input_path, doc)

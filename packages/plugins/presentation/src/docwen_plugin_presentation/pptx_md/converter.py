@@ -315,9 +315,9 @@ class PptxToMarkdownConverter:
         - Tables (converted to Markdown tables)
         - Images (extracted to staging)
         """
-        from pptx import Presentation
+        from docwen_plugin_presentation.pptx_md.reader import load_presentation
 
-        pres = Presentation(input_path)
+        pres = load_presentation(input_path, cancel_check=context.cancellation.check)
 
         # Extract options from request context
         opts: dict[str, Any] = context.request.options or {}
