@@ -6,6 +6,7 @@ on:
       - .github/workflows/native-audit-smoke.yml
       - scripts/release/native_audit_*.py
       - scripts/release/native_source_gate.py
+      - scripts/release/smoke_isolation.py
 
 permissions:
   contents: read
@@ -74,6 +75,8 @@ jobs:
           $evidence = Join-Path $env:RUNNER_TEMP "native-evidence"
           New-Item -ItemType Directory -Path $evidence | Out-Null
           uv sync --frozen --extra dev
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv run python scripts/release/native_audit_smoke.py --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $python = uv run python -c "import sys; print(sys.executable)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -173,6 +176,7 @@ jobs:
           mkdir "$evidence"
           bash scripts/release/install_linux_build_dependencies.sh 2>&1 | tee "$evidence/dependencies.log"
           uv sync --frozen --extra dev
+          uv run python scripts/release/native_audit_smoke.py --help
           xvfb-run -a uv run python scripts/build/build.py --skip-cython --version 0.24.2 2>&1 | tee "$evidence/build.log"
           mkdir "$RUNNER_TEMP/native-linux"
           uv run python scripts/release/linux_archive.py --contract release/linux-production-manifest.v1.json --artifact cli-only \
@@ -254,6 +258,7 @@ jobs:
             *) echo "Unexpected LibreOffice host version" >&2; exit 1 ;;
           esac
           uv sync --frozen --extra dev
+          uv run python scripts/release/native_audit_smoke.py --help
       - name: Build and verify the existing ad-hoc app and CLI archive contracts
         run: |
           set -euo pipefail

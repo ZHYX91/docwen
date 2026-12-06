@@ -20,7 +20,7 @@ from zipfile import ZipFile
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.release.conversion_fidelity_smoke import isolated_environment, require
+from scripts.release.smoke_isolation import isolated_environment, require
 from tests.support.opc import create_office_package, vary_relationship_case, witness_png
 
 REPO = Path(__file__).resolve().parents[2]
@@ -297,8 +297,12 @@ def main() -> None:
     record: dict[str, Any] = {
         "classification": "UNATTESTED_NATIVE_SMOKE",
         "success": False,
-        "sourceCommit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
-        "sourceTree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=REPO, text=True).strip(),
+        "sourceCommit": subprocess.check_output(
+            ["git", "-c", f"safe.directory={REPO}", "rev-parse", "HEAD"], cwd=REPO, text=True
+        ).strip(),
+        "sourceTree": subprocess.check_output(
+            ["git", "-c", f"safe.directory={REPO}", "rev-parse", "HEAD^{tree}"], cwd=REPO, text=True
+        ).strip(),
         "host": {"platform": platform.platform(), "machine": platform.machine(), "python": platform.python_version()},
         "lock": identity(REPO / "uv.lock"),
         "cliCases": [],

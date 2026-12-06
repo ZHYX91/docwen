@@ -30,8 +30,12 @@ def main() -> None:
         json.dumps(
             {
                 "classification": "UNATTESTED_NATIVE_SMOKE",
-                "sourceCommit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
-                "sourceTree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=repo, text=True).strip(),
+                "sourceCommit": subprocess.check_output(
+                    ["git", "-c", f"safe.directory={repo}", "rev-parse", "HEAD"], cwd=repo, text=True
+                ).strip(),
+                "sourceTree": subprocess.check_output(
+                    ["git", "-c", f"safe.directory={repo}", "rev-parse", "HEAD^{tree}"], cwd=repo, text=True
+                ).strip(),
                 "lockSha256": hashlib.sha256((repo / "uv.lock").read_bytes()).hexdigest(),
                 "host": {
                     "platform": platform.platform(),

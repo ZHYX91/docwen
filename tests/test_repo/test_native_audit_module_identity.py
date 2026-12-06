@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,41 @@ from PyInstaller.archive.writers import CArchiveWriter, ZlibArchiveWriter
 from scripts.release.native_audit_smoke import inspect_modules
 
 pytestmark = pytest.mark.contract
+
+
+def test_native_smoke_entrypoint_loads_without_lint_only_markdown_dependency() -> None:
+    script = Path(__file__).resolve().parents[2] / "scripts/release/native_audit_smoke.py"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            """
+import importlib.abc
+import runpy
+import sys
+
+class MissingLintDependency(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] == 'markdown_it':
+            raise ModuleNotFoundError('markdown_it is not a declared build dependency')
+        return None
+
+sys.meta_path.insert(0, MissingLintDependency())
+script = sys.argv[1]
+sys.argv = [script, '--help']
+runpy.run_path(script, run_name='__main__')
+""",
+            str(script),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--windows-builder-output" in result.stdout
+    assert "--binary-dir" in result.stdout
 
 
 @pytest.mark.parametrize("future", ["", "from __future__ import annotations\n"])
