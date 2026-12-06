@@ -22,7 +22,6 @@ from docwen_gui.widgets.settings.document_tab import DocumentTab
 from docwen_gui.widgets.settings.numbering_add_editor import NumberingAddDialog
 from docwen_runtime.config import ConfigLoader
 
-pytestmark = pytest.mark.gui
 _PROJECT = Path(__file__).resolve().parents[4]
 _CUSTOM = "selected_custom"
 
@@ -177,6 +176,7 @@ def test_existing_explicit_scheme_outside_picker_locale_remains_valid(numbering_
         set_locale(previous)
 
 
+@pytest.mark.gui
 @pytest.mark.parametrize("locale", sorted(path.stem for path in (_PROJECT / "i18n/locales").glob("*.toml")))
 def test_unavailable_selection_has_localized_feedback(qapp, locale: str) -> None:
     from docwen_gui.numbering_schemes import select_numbering_scheme
