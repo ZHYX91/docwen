@@ -14,6 +14,7 @@ from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn
+from tests.support.opc import vary_relationship_case
 
 from docwen_core._docx_semantics_v3_model import CaptionStyleBindingV3, CaptionStyleKeyV3
 from docwen_core._docx_semantics_v3_package import read_owned_map_parts
@@ -418,7 +419,8 @@ def test_map_record_source_cache_and_item_order_mutations_fail_closed() -> None:
         parse_citation_occurrence_map(occurrence_root)
 
 
-def test_session_writes_two_independent_maps_and_proof_only_roundtrip(tmp_path: Path) -> None:
+@pytest.mark.parametrize("root_case", [False, True])
+def test_session_writes_two_independent_maps_and_proof_only_roundtrip(tmp_path: Path, root_case: bool) -> None:
     source = "@fig-legacy and [@smith; @wang]\n"
     port = _port(source)
     document = Document()
@@ -444,6 +446,9 @@ def test_session_writes_two_independent_maps_and_proof_only_roundtrip(tmp_path: 
     output = tmp_path / "citations.docx"
     document.save(str(output))
     session.write_package(output)
+    if root_case:
+        vary_relationship_case(output, root_only=True)
+    before = output.read_bytes()
 
     assert read_proven_resolved_citations(output) == port.document.citations
     with ZipFile(output) as package:
@@ -460,6 +465,7 @@ def test_session_writes_two_independent_maps_and_proof_only_roundtrip(tmp_path: 
     ]
     begins = [item for item in document_xml.iter(qn("w:fldChar")) if item.get(qn("w:fldCharType")) == "begin"]
     assert all(item.get(qn("w:fldLock")) == "true" and item.get(qn("w:dirty")) is None for item in begins)
+    assert output.read_bytes() == before
 
 
 @pytest.mark.parametrize(

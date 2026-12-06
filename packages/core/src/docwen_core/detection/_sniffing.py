@@ -28,6 +28,8 @@ from docwen_core.models.file_inspection import (
     DetectionMethod,
     StructureStatus,
 )
+from docwen_core.opc_identity import MAX_PACKAGE_XML_BYTES as _MAX_PACKAGE_XML_BYTES
+from docwen_core.opc_identity import opc_part_key as _opc_part_name
 from docwen_core.yaml_tools import yaml_front_matter_end
 
 # ── Magic-byte signatures ─────────────────────────────────────────────
@@ -103,13 +105,11 @@ _ZIP_MIMETYPE_MAP: dict[str, str] = {
 # a forged ZIP member from turning content sniffing into an unbounded
 # decompression or XML-allocation path.  Admission fails closed above the
 # centralized limit instead of attempting an unsafe partial parse.
-_MAX_PACKAGE_XML_BYTES = 32 * 1024 * 1024
 _MAX_PACKAGE_MIMETYPE_BYTES = 256
 _XPS_FIXED_DOCUMENT_SEQUENCE_CONTENT_TYPE = "application/vnd.ms-package.xps-fixeddocumentsequence+xml"
 _XPS_FIXED_DOCUMENT_SEQUENCE_NAMESPACE = "http://schemas.microsoft.com/xps/2005/06"
 _XPS_START_RELATIONSHIP = f"{_XPS_FIXED_DOCUMENT_SEQUENCE_NAMESPACE}/fixedrepresentation"
 _OPC_RELATIONSHIPS_NAMESPACE = "http://schemas.openxmlformats.org/package/2006/relationships"
-_ASCII_CASE_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 # ── OLE2 stream-based detection ───────────────────────────────────────
 
@@ -714,12 +714,6 @@ def _zip_part_index(package: zipfile.ZipFile) -> dict[str, tuple[zipfile.ZipInfo
             continue
         parts.setdefault(info.filename, []).append(info)
     return {name: tuple(entries) for name, entries in parts.items()}
-
-
-def _opc_part_name(name: str) -> str:
-    # ECMA-376 Part 2 §7.2.3.5 defines ASCII case-insensitive part equivalence.
-    # Do not apply Unicode folding or decode URI escapes into ZIP member names.
-    return name.lower() if name.isascii() else name.translate(_ASCII_CASE_FOLD)
 
 
 def _opc_part_index(index: dict[str, tuple[zipfile.ZipInfo, ...]]) -> dict[str, tuple[zipfile.ZipInfo, ...]]:

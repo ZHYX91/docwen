@@ -145,7 +145,7 @@ class ResolvedNumberingProofMixin:
 
         if not self._finalized:
             raise ResolvedNumberingDocxError("session must be finalized before package proof")
-        from docx import Document
+        from docwen_core.docx_reader import load_docx_document as Document
 
         package_path = Path(path)
         with ZipFile(package_path) as package:

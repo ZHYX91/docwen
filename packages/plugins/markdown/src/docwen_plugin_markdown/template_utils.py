@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any, cast
 from zipfile import BadZipFile, ZipFile
 
-from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.section import Section
@@ -26,6 +25,7 @@ from docx.text.run import Run
 from lxml import etree
 
 from docwen_core.docx_package_parts import DocxPackageParts, DocxPartError
+from docwen_core.docx_reader import load_docx_document as Document
 from docwen_plugin_markdown.template_errors import BodyPlaceholderPlacementError, TemplatePackageError
 from docwen_plugin_markdown.template_parts import template_story_parts
 from docwen_plugin_markdown.to_docx.sections import section_properties_at

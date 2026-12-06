@@ -263,9 +263,8 @@ def recover_resolved_citations(
 def read_proven_resolved_citations(path: str | Path) -> tuple[ResolvedCitation, ...]:
     """Read Citations only when both maps, OPC trios, and physical fields prove them."""
 
-    from docx import Document
-
     from docwen_core._docx_semantics_v3_package import read_owned_map_parts, verify_custom_xml_support
+    from docwen_core.docx_reader import load_docx_document as Document
 
     package_path = Path(path)
     try:

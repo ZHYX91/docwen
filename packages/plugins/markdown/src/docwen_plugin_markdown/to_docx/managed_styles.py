@@ -16,12 +16,12 @@ from typing import TYPE_CHECKING, Any, Final, Never, cast
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 import lxml.etree as etree
-from docx import Document
 from docx.opc.part import Part
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.styles.style import BaseStyle
 
+from docwen_core.docx_reader import load_docx_document as Document
 from docwen_core.docx_styles import (
     MANAGED_DOCUMENT_STYLES,
     DocumentStyleCatalog,
