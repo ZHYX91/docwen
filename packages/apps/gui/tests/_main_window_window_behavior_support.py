@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtCore import QPoint, QRect
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QGridLayout, QWidget
+from tests.support.gui import wait_for_template_catalog
 
 from docwen_gui.view_models.interaction import (
     ConversionContext,
@@ -63,6 +64,7 @@ def _make_window(qapp, values: dict[str, object]):
     controller = _Controller(values)
     window = MainWindow(view_model=MainWindowViewModel(controller=controller))  # type: ignore[arg-type]
     qapp.processEvents()
+    wait_for_template_catalog(window)
     return window, controller
 
 

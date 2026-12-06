@@ -19,12 +19,14 @@ pytestmark = pytest.mark.gui
 def test_queued_execution_close_is_cancelled_when_window_is_destroyed(qapp):
     """A drained worker may queue close just before the owner is deleted."""
     from PySide6.QtCore import QCoreApplication, QEvent
+    from tests.support.gui import wait_for_template_catalog
 
     from docwen_gui.main_window import MainWindow
     from docwen_gui.view_models.main_window_vm import MainWindowViewModel
 
     window = MainWindow(view_model=MainWindowViewModel(controller=None))
     window.setup_ui()
+    wait_for_template_catalog(window)
     window._execution_close_pending = True
     window._poll_execution_close()
     window.deleteLater()

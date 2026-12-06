@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 
 import pytest
@@ -57,10 +58,17 @@ def test_cli_docs_link_the_machine_readable_schema() -> None:
 
 
 def test_route_docs_delegate_exact_inventory_to_executable_manifests() -> None:
+    from docwen_cli.main import _build_parser
+
     routes = (PROJECT_ROOT / "docs" / "specs" / "routes-and-actions.md").read_text(encoding="utf-8")
 
     assert "Plugin manifests are the executable source of truth" in routes
-    assert "docwen inspect --json" in routes
+    examples = [shlex.split(line)[1:] for line in routes.splitlines() if line.startswith("docwen ")]
+    assert {example[0] for example in examples} == {"inspect", "resources"}
+    parser = _build_parser()
+    for example in examples:
+        parsed = parser.parse_args(example)
+        assert parsed.json is True
     assert "docwen resources list formats --json" in routes
     assert "../capabilities.md" in routes
 

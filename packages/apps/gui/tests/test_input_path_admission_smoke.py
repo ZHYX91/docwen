@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QMimeData, Qt, QUrl
+from tests.support.gui import shutdown_main_window
 
 from docwen_gui.main_window import MainWindow
 from docwen_gui.view_models.main_window_vm import MainWindowViewModel
@@ -25,7 +26,7 @@ def test_batch_preserves_distinct_casefold_colliding_files(qapp, qtbot, tmp_path
         view_model=MainWindowViewModel(controller=None),
         clipboard_input_root=tmp_path / "clipboard-inputs",
     )
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=shutdown_main_window)
     window.show()
     vm = window._input_area_vm
     vm.set_mode("batch")
