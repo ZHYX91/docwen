@@ -28,6 +28,11 @@ from PIL import Image
 from pptx import Presentation
 from pptx.util import Inches
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.release.smoke_isolation import isolated_environment, require
+
 XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 LITERAL = "<b>literal</b> [manual](https://example.com) *not italic* &copy;"
 BLOCK_TEXT = "# literal heading\n- not a bullet\n1. not ordered\n---\n$$price$$"
@@ -35,11 +40,6 @@ NONFINITE_TEXT = ("NaN", "nan", "Infinity", "-Infinity", "1e309")
 FRAME_COLORS = ((255, 0, 0, 0), (0, 255, 0, 96), (0, 0, 255, 255), (10, 20, 30, 255))
 TERMINALS = {"task/completed", "task/failed", "task/cancelled"}
 MAX_FRAME_BYTES = 16 * 1024 * 1024
-
-
-def require(condition: bool, message: str) -> None:
-    if not condition:
-        raise RuntimeError(message)
 
 
 def identity(path: Path) -> dict[str, Any]:
@@ -53,30 +53,6 @@ def packaged_binary(directory: Path) -> Path:
         magic = stream.read(4)
     require(magic[:2] == b"MZ" if os.name == "nt" else magic == b"\x7fELF", "expected_native_packaged_cli")
     return binary
-
-
-def isolated_environment(work: Path) -> dict[str, str]:
-    env = os.environ.copy()
-    for name in ("PYTHONPATH", "PYTHONHOME", "DOCWEN_WORKSPACE_ROOT", "DOCWEN_RUNTIME_ROOT"):
-        env.pop(name, None)
-    env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8", DOCWEN_LOG_TO_TEMP="")
-    for key, directory in (("CONFIG", "config"), ("DATA", "data"), ("LOG", "logs")):
-        path = work / directory
-        path.mkdir()
-        env[f"DOCWEN_{key}_DIR"] = str(path)
-    # Same internal isolation hooks as the native packaged verifier; no user's
-    # saved compression mode, config, logs or workspace can affect these cases.
-    (work / "config" / "image.toml").write_text('compress_mode = "lossless"\n', encoding="utf-8")
-    governed = work / "workspace"
-    governed.mkdir()
-    (governed / "README.md").write_text("# DocWen 本地工作区\n", encoding="utf-8")
-    for name in ("runtime", "system"):
-        (governed / "temp" / name).mkdir(parents=True)
-    env["DOCWEN_WORKSPACE_ROOT"] = str(governed)
-    env["DOCWEN_RUNTIME_ROOT"] = str(governed / "temp" / "runtime")
-    for key in ("TEMP", "TMP", "TMPDIR"):
-        env[key] = str(governed / "temp" / "system")
-    return env
 
 
 def _exact(stream: IO[bytes], length: int) -> bytes:
@@ -372,7 +348,7 @@ def write_fixtures(directory: Path) -> dict[str, list[Path]]:
     slide.shapes.add_textbox(Inches(1), Inches(2), Inches(8), Inches(1)).text_frame.text = LITERAL
     slide.shapes.add_textbox(Inches(1), Inches(3), Inches(8), Inches(2)).text_frame.text = BLOCK_TEXT
     path = directory / "literal-title.pptx"
-    presentation.save(path)
+    presentation.save(str(path))
     fixtures["presentation"] = [path]
     return fixtures
 

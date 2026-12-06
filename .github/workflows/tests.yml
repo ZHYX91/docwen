@@ -50,6 +50,7 @@ jobs:
     env:
       QA_SUITE: platform
       QA_ARTIFACT: qa-${{ matrix.os }}
+      PYTEST_ADDOPTS: "-o faulthandler_timeout=120"
     steps: &platform-steps
       - *checkout
       - *setup-uv
