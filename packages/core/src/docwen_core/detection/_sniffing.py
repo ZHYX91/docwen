@@ -109,6 +109,7 @@ _XPS_FIXED_DOCUMENT_SEQUENCE_CONTENT_TYPE = "application/vnd.ms-package.xps-fixe
 _XPS_FIXED_DOCUMENT_SEQUENCE_NAMESPACE = "http://schemas.microsoft.com/xps/2005/06"
 _XPS_START_RELATIONSHIP = f"{_XPS_FIXED_DOCUMENT_SEQUENCE_NAMESPACE}/fixedrepresentation"
 _OPC_RELATIONSHIPS_NAMESPACE = "http://schemas.openxmlformats.org/package/2006/relationships"
+_ASCII_CASE_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 # ── OLE2 stream-based detection ───────────────────────────────────────
 
@@ -658,9 +659,17 @@ def _inspect_zip_container(file_path: str) -> ContentDetection:
     try:
         with zipfile.ZipFile(file_path, "r") as package:
             index = _zip_part_index(package)
-            candidate_format = _zip_candidate_format(package, index)
+            opc_index = _opc_part_index(index)
+            candidate_format = _zip_candidate_format(package, index, opc_index)
             if candidate_format:
+                is_opc = candidate_format in _OOXML_MAIN_PARTS or candidate_format == "xps"
+                if is_opc:
+                    index = opc_index
                 _validate_zip_document_package(package, index, candidate_format)
+                if is_opc:
+                    for name, entries in index.items():
+                        if len(entries) != 1:
+                            raise ValueError(f"duplicate OPC part: {name}")
                 return ContentDetection(
                     format=candidate_format,
                     method=DetectionMethod.CONTAINER,
@@ -707,9 +716,29 @@ def _zip_part_index(package: zipfile.ZipFile) -> dict[str, tuple[zipfile.ZipInfo
     return {name: tuple(entries) for name, entries in parts.items()}
 
 
+def _opc_part_name(name: str) -> str:
+    # ECMA-376 Part 2 §7.2.3.5 defines ASCII case-insensitive part equivalence.
+    # Do not apply Unicode folding or decode URI escapes into ZIP member names.
+    return name.lower() if name.isascii() else name.translate(_ASCII_CASE_FOLD)
+
+
+def _opc_part_index(index: dict[str, tuple[zipfile.ZipInfo, ...]]) -> dict[str, tuple[zipfile.ZipInfo, ...]]:
+    parts: dict[str, tuple[zipfile.ZipInfo, ...]] = {}
+    for name, entries in index.items():
+        key = _opc_part_name(name)
+        if key not in parts:
+            parts[key] = entries[:2]
+        elif len(parts[key]) == 1:
+            # Every read rejects a non-singleton bucket. Two witnesses suffice;
+            # retaining all aliases would repeatedly copy attacker-sized tuples.
+            parts[key] += entries[:1]
+    return parts
+
+
 def _zip_candidate_format(
     package: zipfile.ZipFile,
     index: dict[str, tuple[zipfile.ZipInfo, ...]],
+    opc_index: dict[str, tuple[zipfile.ZipInfo, ...]],
 ) -> str:
     """Return the format whose identifying package marker must be validated."""
 
@@ -717,7 +746,7 @@ def _zip_candidate_format(
         return "ofd"
 
     for file_format, (main_part, _content_type, _root_name) in _OOXML_MAIN_PARTS.items():
-        if main_part in index:
+        if main_part in opc_index:
             return file_format
 
     mime = _optional_mimetype(package, index)
@@ -725,10 +754,10 @@ def _zip_candidate_format(
         return "epub"
     if mime in _ZIP_MIMETYPE_MAP:
         return _ZIP_MIMETYPE_MAP[mime]
-    if "FixedDocumentSequence.fdseq" in index:
+    if "fixeddocumentsequence.fdseq" in opc_index:
         return "xps"
-    if "_rels/.rels" in index:
-        relationships = _read_xml_part(package, index, "_rels/.rels")
+    if "_rels/.rels" in opc_index:
+        relationships = _read_xml_part(package, opc_index, "_rels/.rels")
         if _xps_start_relationships(relationships):
             return "xps"
     return ""
@@ -759,7 +788,7 @@ def _validate_ooxml_package(
     file_format: str,
 ) -> None:
     main_part, expected_content_type, expected_root_name = _OOXML_MAIN_PARTS[file_format]
-    content_types = _read_xml_part(package, index, "[Content_Types].xml")
+    content_types = _read_xml_part(package, index, "[content_types].xml")
     relationships = _read_xml_part(package, index, "_rels/.rels")
     main_root = _read_xml_part(package, index, main_part)
 
@@ -771,13 +800,13 @@ def _validate_ooxml_package(
         node
         for node in content_types.iter()
         if _xml_local_name(node.tag) == "Override"
-        and _xml_attribute(node, "PartName").lower() == f"/{main_part}".lower()
+        and _opc_part_name(_xml_attribute(node, "PartName")) == f"/{main_part}"
     ]
     matching_defaults = [
         node
         for node in content_types.iter()
         if _xml_local_name(node.tag) == "Default"
-        and _xml_attribute(node, "Extension").lower() == main_part.rsplit(".", 1)[-1].lower()
+        and _opc_part_name(_xml_attribute(node, "Extension")) == main_part.rsplit(".", 1)[-1]
     ]
     # OPC resolves a part-specific Override before its extension's Default.
     declarations = matching_overrides or matching_defaults
@@ -796,7 +825,7 @@ def _validate_ooxml_package(
         if _xml_attribute(node, "TargetMode").lower() == "external":
             raise ValueError("the officeDocument relationship must not be external")
         target = _resolve_package_reference(_xml_attribute(node, "Target"), allow_package_absolute=True)
-        office_targets.append(target)
+        office_targets.append(_opc_part_name(target))
 
     if office_targets != [main_part]:
         raise ValueError(f"_rels/.rels must reference exactly one {main_part} officeDocument part")
@@ -894,8 +923,10 @@ def _validate_xps_package(
     start = start_relationships[0]
     if _xml_attribute(start, "TargetMode") not in {"", "Internal"}:
         raise ValueError("the XPS StartPart relationship must be internal")
-    sequence_part = _resolve_package_reference(_xml_attribute(start, "Target"), allow_package_absolute=True)
-    content_types = _read_xml_part(package, index, "[Content_Types].xml")
+    sequence_part = _opc_part_name(
+        _resolve_package_reference(_xml_attribute(start, "Target"), allow_package_absolute=True)
+    )
+    content_types = _read_xml_part(package, index, "[content_types].xml")
     sequence = _read_xml_part(package, index, sequence_part)
     _require_xml_root(content_types, "Types", "[Content_Types].xml")
     _require_xml_root(sequence, "FixedDocumentSequence", sequence_part)
@@ -904,13 +935,13 @@ def _validate_xps_package(
         node
         for node in content_types.iter()
         if _xml_local_name(node.tag) == "Override"
-        and _xml_attribute(node, "PartName").lower() == f"/{sequence_part}".lower()
+        and _opc_part_name(_xml_attribute(node, "PartName")) == f"/{sequence_part}"
     ]
-    extension = sequence_part.rsplit("/", 1)[-1].rpartition(".")[2].lower()
+    extension = sequence_part.rsplit("/", 1)[-1].rpartition(".")[2]
     matching_defaults = [
         node
         for node in content_types.iter()
-        if _xml_local_name(node.tag) == "Default" and _xml_attribute(node, "Extension").lower() == extension
+        if _xml_local_name(node.tag) == "Default" and _opc_part_name(_xml_attribute(node, "Extension")) == extension
     ]
     declarations = matching_overrides or matching_defaults
     if len(matching_overrides) > 1 or len(matching_defaults) > 1 or len(declarations) != 1:
