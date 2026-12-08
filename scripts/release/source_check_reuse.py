@@ -105,10 +105,10 @@ def verify_receipt(
     require(all(receipt[name] == value for name, value in expected.items()), "source tree, lock or workflow changed")
 
 
-def authorize(api: GitHub, run_id: int) -> None:
+def authorize(api: GitHub, run_id: int, *, run_snapshot: dict[str, Any] | None = None) -> None:
     prefix = f"/repos/{api.repository}"
     run_path = f"{prefix}/actions/runs/{run_id}"
-    run = api.request("GET", run_path, timeout=6)
+    run = api.request("GET", run_path, timeout=6) if run_snapshot is None else run_snapshot
     attempt = run["run_attempt"]
     require(type(attempt) is int and attempt > 0, "invalid source-check attempt")
     jobs = api.request("GET", f"{run_path}/attempts/{attempt}/jobs", timeout=6)["jobs"]

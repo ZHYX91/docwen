@@ -25,6 +25,11 @@ from tests.support.opc import create_office_package, vary_relationship_case, wit
 
 REPO = Path(__file__).resolve().parents[2]
 COMMON_MODULES = {
+    "docwen_core.links._wiki": "packages/core/src/docwen_core/links/_wiki.py",
+    "docwen_core.links._non_embed": "packages/core/src/docwen_core/links/_non_embed.py",
+    "docwen_core.links._markdown_orchestrator": "packages/core/src/docwen_core/links/_markdown_orchestrator.py",
+    "docwen_core.links._embed_dispatch": "packages/core/src/docwen_core/links/_embed_dispatch.py",
+    "docwen_core.links.declared_resources": "packages/core/src/docwen_core/links/declared_resources.py",
     "docwen_core.opc_identity": "packages/core/src/docwen_core/opc_identity.py",
     "docwen_core.opc_reader": "packages/core/src/docwen_core/opc_reader.py",
     "docwen_core.docx_reader": "packages/core/src/docwen_core/docx_reader.py",
@@ -241,6 +246,63 @@ def gui_case(binary: Path, fixture: Path, work: Path) -> dict[str, Any]:
     }
 
 
+def cli_wiki_case(binary: Path, work: Path) -> dict[str, Any]:
+    """Read a real native CLI export independently through python-docx."""
+    from docx import Document
+    from docx.oxml.ns import qn
+
+    work.mkdir()
+    source, target, output = (work / name for name in ("source.md", "Note.md", "result.docx"))
+    source.write_text(
+        "\n\n".join(
+            [
+                "Plain: [[Note]]",
+                r"Escaped one: \![[Note]]",
+                r"Escaped three: \\\![[Note]]",
+                r"Even two embed: \\![[Note]]",
+                "Real embed: ![[Note]]",
+                r"Escaped bracket: \[[Note]]",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    target.write_text("EMBEDDED SENTINEL\n", encoding="utf-8")
+    before = [identity(path) for path in (source, target)]
+    arguments = ["convert", str(source), "--to", "docx", "--output", str(output), "--json"]
+    process = run_process(binary, arguments, work, isolated_environment(work))
+    payload = json.loads(process.stdout.decode("utf-8"))
+    require(process.returncode == 0 and payload.get("success") is True, f"native_wiki_export_failed:{payload}")
+    document = Document(output)
+    paragraphs = [paragraph.text for paragraph in document.paragraphs]
+    require(
+        paragraphs
+        == [
+            "Plain: Note",
+            "Escaped one: !Note",
+            r"Escaped three: \!Note",
+            r"Even two embed: \EMBEDDED SENTINEL",
+            "Real embed: EMBEDDED SENTINEL",
+            "Escaped bracket: [[Note]]",
+        ],
+        f"native_wiki_escape_semantics_changed:{paragraphs}",
+    )
+    links = list(document.element.body.iter(qn("w:hyperlink")))
+    require(len(links) == 3, "native_wiki_navigation_link_count_changed")
+    targets = [document.part.rels[link.get(qn("r:id"))].target_ref for link in links]
+    require(targets == [target.resolve().as_uri()] * 3, "native_wiki_navigation_target_changed")
+    require(before == [identity(path) for path in (source, target)], "native_wiki_source_changed")
+    return {
+        "command": [str(binary), *arguments],
+        "exitCode": process.returncode,
+        "inputs": before,
+        "inputsUnchanged": True,
+        "response": payload,
+        "output": identity(output),
+        "paragraphs": paragraphs,
+        "hyperlinkTargets": targets,
+    }
+
+
 def extract_windows(builder: Path, destination: Path, evidence: Path) -> None:
     """Read the actual ZIP back and match every extracted byte to its build manifest."""
     from scripts.release.build_production_candidate import capture_payload
@@ -319,6 +381,7 @@ def main() -> None:
         record["cliBinary"] = identity(binary)
         record["locales"] = inspect_locales(directory)
         record["cliModules"] = inspect_modules(binary, COMMON_MODULES)
+        record["wikiCase"] = cli_wiki_case(binary, work / "wiki-escape")
         fixtures = work / "fixtures"
         fixtures.mkdir()
         for kind in ("docx", "pptx"):
