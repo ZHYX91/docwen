@@ -31,15 +31,13 @@ from docwen_core.links._non_embed import (
     _split_fenced_code_blocks,
     split_markdown_inline_segments,
 )
-from docwen_core.links._patterns import WIKI_EMBED_PATTERN
+from docwen_core.links._wiki import match_wiki_embed, match_wiki_link
 from docwen_core.yaml_tools import yaml_front_matter_end
 
 logger = logging.getLogger(__name__)
 
 _MARKDOWN_IMAGE_SIZE_RE = re.compile(r"^=\s*(\d*)x(\d*)$")
 _IMAGE_PLACEHOLDER_RE = re.compile(r"\{\{IMAGE:([^{}\r\n]+)\}\}")
-_WIKI_EMBED_RE = re.compile(WIKI_EMBED_PATTERN)
-_WIKI_LINK_RE = re.compile(r"(?<!!)" + WIKI_EMBED_PATTERN[1:])
 
 
 def _image_placeholder_re(image_scope: str | None) -> re.Pattern[str]:
@@ -324,9 +322,9 @@ def _cross_boundary_construct_spans(
                 construct = parse_inline_link(text, index, image=False)
             end = construct.end if construct is not None else None
             if end is None:
-                wiki_match = _WIKI_EMBED_RE.match(text, index)
+                wiki_match = match_wiki_embed(text, index)
                 if wiki_match is None:
-                    wiki_match = _WIKI_LINK_RE.match(text, index)
+                    wiki_match = match_wiki_link(text, index)
                 end = wiki_match.end() if wiki_match is not None else None
             if end is None and auto_link_bare_url:
                 end = _bare_url_end(text, index)
@@ -465,7 +463,7 @@ def process_markdown_links(
             if construct is not None:
                 index = construct.end
                 continue
-            match = _WIKI_EMBED_RE.match(segment, index)
+            match = match_wiki_embed(segment, index)
             if match is None:
                 index += 1
                 continue

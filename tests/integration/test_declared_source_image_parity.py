@@ -119,12 +119,15 @@ def test_declared_source_images_match_raw_source_with_tables_and_captions(
 
 
 @pytest.mark.parametrize("line_ending", ["\n", "\r\n"])
+@pytest.mark.parametrize("prefix,visible_prefix", [("", ""), (r"\!", "!"), (r"\\\!", r"\!")])
 def test_declared_source_wikilink_uses_authenticated_navigation_uri(
     round_trip_runtime: Any,
     tmp_path: Path,
     line_ending: str,
+    prefix: str,
+    visible_prefix: str,
 ) -> None:
-    source = "See [[Other#Section|Other note]]." + line_ending
+    source = f"See {prefix}[[Other#Section|Other note]]." + line_ending
     snapshot = tmp_path / "source.md"
     snapshot.write_bytes(source.encode("utf-8"))
     href = "obsidian://open?vault=Knowledge&file=Notes%2FOther.md%23Section"
@@ -168,5 +171,7 @@ def test_declared_source_wikilink_uses_authenticated_navigation_uri(
         if relationship.reltype.endswith("/hyperlink")
     }
     assert href in hyperlink_targets
-    assert "Other note" in "\n".join(paragraph.text for paragraph in document.paragraphs)
+    assert [paragraph.text for paragraph in document.paragraphs] == [f"See {visible_prefix}Other note."]
+    [hyperlink] = document.element.body.iter(qn("w:hyperlink"))
+    assert document.part.rels[hyperlink.get(qn("r:id"))].target_ref == href
     assert snapshot.read_bytes() == source.encode("utf-8")
