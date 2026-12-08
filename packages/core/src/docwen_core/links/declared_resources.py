@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -11,6 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 from docwen_core.links._markdown_references import parse_markdown_image
 from docwen_core.links._non_embed import _map_visible_markdown
+from docwen_core.links._wiki import match_wiki_embed, match_wiki_link
 
 MARKDOWN_RESOURCE_BINDINGS_SCHEMA = {
     "type": "object",
@@ -45,7 +45,6 @@ MARKDOWN_RESOURCE_BINDINGS_SCHEMA = {
     },
 }
 
-_WIKI_LINK_RE = re.compile(r"!?\[\[(?:[^\]\\]|\\.)+\]\]")
 _REMOTE_LINK_SCHEMES = frozenset({"ftp", "http", "https", "mailto"})
 _DECLARED_WIKI_SCHEMES = frozenset({"http", "https", "mailto", "obsidian"})
 
@@ -82,7 +81,6 @@ class DeclaredResourceResolver:
 
         def collect(segment: str) -> str:
             from docwen_core.links._markdown_inline import parse_inline_link
-            from docwen_core.links._patterns import WIKI_EMBED_PATTERN
 
             index = 0
             while index < len(segment):
@@ -95,13 +93,13 @@ class DeclaredResourceResolver:
                 if link is not None:
                     index = link.end
                     continue
-                wiki = re.compile(WIKI_EMBED_PATTERN).match(segment, index)
+                wiki = match_wiki_embed(segment, index)
                 if wiki is not None:
                     visible_tokens.add(wiki.group(0))
                     index = wiki.end()
                     continue
-                navigation = _WIKI_LINK_RE.match(segment, index)
-                if navigation is not None and not navigation.group(0).startswith("!"):
+                navigation = match_wiki_link(segment, index)
+                if navigation is not None:
                     visible_wiki_links.add(navigation.group(0))
                     index = navigation.end()
                     continue
@@ -228,15 +226,17 @@ def reject_declared_input_link_lookups(
             if construct is not None:
                 index = construct.end
                 continue
-            match = _WIKI_LINK_RE.match(segment, index)
+            embed = match_wiki_embed(segment, index)
+            if embed is not None:
+                index = embed.end()
+                continue
+            match = match_wiki_link(segment, index)
             if match is None:
                 index += 1
                 continue
             index = match.end()
-            if match.group(0).startswith("!"):
-                continue
             authored_token = match.group(0)
-            target = authored_token[2:-2].split("|", 1)[0]
+            target = match.group(1)
             if target.startswith("#") or urlsplit(target).scheme.lower() in _REMOTE_LINK_SCHEMES:
                 continue
             if declared_wiki_link is not None and declared_wiki_link(authored_token, target) is not None:
