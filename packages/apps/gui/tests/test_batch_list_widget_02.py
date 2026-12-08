@@ -326,7 +326,9 @@ class TestBatchEntryItemWidget:
             # than merely checking the card's larger outer size hint.
             assert card.width() == listing.viewport().width() - 2 * listing.spacing()
             assert badge.height() >= badge.heightForWidth(badge.width())
-            assert badge.parentWidget().rect().contains(badge.geometry())
+            parent = badge.parentWidget()
+            assert parent is not None
+            assert parent.rect().contains(badge.geometry())
             assert _t(f"components.file_drop.status.{status}") in badge.text()
 
         try:
