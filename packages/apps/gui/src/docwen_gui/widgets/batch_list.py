@@ -407,7 +407,8 @@ class BatchEntryItemWidget(QWidget):
         self._header_layout = QGridLayout(header_row)
         self._header_layout.setContentsMargins(0, 0, 0, 0)
         set_metric(self._header_layout, "setSpacing", _SPACING_XS)
-        self._header_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        # Let the grid use its height-for-width allocation; top-align its
+        # individual items without capping the layout at its flat size hint.
 
         self.status_button = QToolButton(header_row)
         self.status_button.setObjectName("batchEntryStatusIcon")
