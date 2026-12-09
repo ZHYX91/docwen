@@ -26,7 +26,14 @@ _OCR_LINES = ("First synthesized OCR line", "Second synthesized OCR line")
 
 
 def _export_with_ocr(
-    runtime: Any, source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, placement: str = "main_md"
+    runtime: Any,
+    source: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    placement: str = "main_md",
+    preserve_resources: bool = True,
+    image_mode: str = "file",
 ):
     monkeypatch.setattr(
         "docwen_core.text.ocr.run_ocr_outcome",
@@ -39,7 +46,12 @@ def _export_with_ocr(
         source_format="docx",
         target_format="md",
         output_dir=tmp_path / "markdown",
-        options={"to_md_enable_ocr": True, "ocr_placement": placement},
+        options={
+            "to_md_enable_ocr": True,
+            "ocr_placement": placement,
+            "to_md_keep_images": preserve_resources,
+            "image_mode": image_mode,
+        },
     )
 
 
@@ -166,3 +178,73 @@ def test_linked_image_ocr_keeps_bullet_item_with_lazy_continuation(
     _assert_native_linked_picture(reopened)
     [first, second] = reopened.element.xpath("//w:p[w:pPr/w:numPr/w:numId/@w:val > 0]")
     assert first.xpath("./w:pPr/w:numPr/w:numId/@w:val") == second.xpath("./w:pPr/w:numPr/w:numId/@w:val")
+
+
+@pytest.mark.parametrize(
+    ("preserve_resources", "image_mode"), [(False, "file"), (True, "omit")], ids=["no-resources", "no-reference"]
+)
+@pytest.mark.parametrize("container", ["paragraph", "quote", "list", "quoted-list"])
+def test_ocr_only_linked_picture_keeps_its_native_container(
+    round_trip_runtime: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    container: str,
+    preserve_resources: bool,
+    image_mode: str,
+) -> None:
+    (tmp_path / "badge.png").write_bytes(_PNG)
+    image = f"[![Badge](badge.png)]({_TARGET})"
+    authored_body = f"9. First.\n10. {image}\n11. Third.\n" if "list" in container else image + "\n"
+    if "quote" in container:
+        authored_body = "\n".join(f"> {line}" for line in authored_body.splitlines()) + "\n\n^authored-quote\n"
+    authored = tmp_path / "photo.md"
+    authored.write_text(authored_body, encoding="utf-8")
+    native = md_to_docx(round_trip_runtime, authored, tmp_path / "initial-word")
+
+    exported = _export_with_ocr(
+        round_trip_runtime, native, tmp_path, monkeypatch, preserve_resources=preserve_resources, image_mode=image_mode
+    )
+    markdown = _primary_path(exported)
+    body = markdown.read_text(encoding="utf-8").split("\n---\n", 1)[-1]
+    assert "![" not in body and _TARGET not in body
+    assert all(body.count(line) == 1 for line in _OCR_LINES)
+    assert sum(artifact.kind == "image" for artifact in exported.artifacts) == int(preserve_resources)
+    tokens = MarkdownIt("commonmark").parse(body)
+    if "quote" in container:
+        assert body.count("^authored-quote") == 1
+        assert sum(token.type == "blockquote_open" for token in tokens) == 2
+    if "list" in container:
+        assert "11. Third." in body
+        assert sum(token.type == "ordered_list_open" for token in tokens) == 1
+        assert sum(token.type == "list_item_open" for token in tokens) == 3
+    reopened = Document(md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again"))
+    assert not reopened.element.xpath("//w:drawing|//w:hyperlink")
+    if "list" in container:
+        native_ids = reopened.element.xpath("//w:pPr/w:numPr/w:numId/@w:val")
+        assert len([num_id for num_id in native_ids if num_id != "0"]) == 3
+        assert len(set(native_ids) - {"0"}) == 1
+
+
+@pytest.mark.parametrize("placement", ["main_md", "image_md"])
+@pytest.mark.parametrize("mixed", [False, True], ids=["image-only", "mixed-label"])
+def test_omitted_linked_picture_keeps_ocr_placement_and_visible_label(
+    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, placement: str, mixed: bool
+) -> None:
+    (tmp_path / "badge.png").write_bytes(_PNG)
+    label = "Open ![Badge](badge.png)" if mixed else "![Badge](badge.png)"
+    authored = tmp_path / "photo.md"
+    authored.write_text(f"1. First.\n2. [{label}]({_TARGET})\n3. Third.\n", encoding="utf-8")
+    native = md_to_docx(round_trip_runtime, authored, tmp_path / "initial-word")
+    exported = _export_with_ocr(
+        round_trip_runtime, native, tmp_path, monkeypatch, preserve_resources=False, placement=placement
+    )
+    body = _primary_path(exported).read_text(encoding="utf-8").split("\n---\n", 1)[-1]
+    main = placement == "main_md"
+    assert (_TARGET in body) is mixed
+    assert ("3. Third." in body) is (mixed or main)
+    assert all((line in body) is main for line in _OCR_LINES)
+    fragments = [artifact for artifact in exported.artifacts if artifact.metadata.get("ocr") is True]
+    assert len(fragments) == int(not main)
+    if fragments:
+        companion = Path(fragments[0].staging_path).read_text(encoding="utf-8")
+        assert all(line in companion for line in _OCR_LINES)

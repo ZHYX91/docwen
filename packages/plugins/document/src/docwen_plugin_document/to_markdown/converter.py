@@ -139,6 +139,20 @@ def _append_ocr_blocks(lines: list[str], blocks: list[str], *, owner_lines: list
         lines.extend((rendered, ""))
 
 
+def _take_ocr_only_content(visible_text: str, blocks: list[str] | None) -> str:
+    if visible_text or not blocks:
+        return ""
+    content = "\n\n".join(blocks)
+    blocks.clear()
+    return content
+
+
+def _prefix_ocr_only_content(content: str, first_prefix: str) -> str:
+    first, *continuation = content.splitlines()
+    prefix = _ocr_container_prefix([first_prefix]) if first_prefix.strip() else first_prefix
+    return "\n".join([first_prefix + first, *(prefix + line if line else "" for line in continuation)])
+
+
 def _authenticated_fenced_closing_prefix(authored: str) -> str:
     """Recover a present closer's exact container prefix from proven bytes."""
 
@@ -942,6 +956,7 @@ class DocxToMarkdownConverter:
                     diagnostic_sink=context.progress,
                     diagnostic_location=f"document.xml body element {idx}",
                     post_anchor_separators=trailing_separators if closes_container else None,
+                    deferred_image_ocr=deferred_ocr,
                 )
                 if anchor_group is not None and anchor_group.anchor.block_kind == "image":
                     if not img_refs:
@@ -1351,6 +1366,7 @@ class DocxToMarkdownConverter:
         diagnostic_sink: Any = None,
         diagnostic_location: str = "",
         post_anchor_separators: list[str] | None = None,
+        deferred_image_ocr: list[str] | None = None,
     ) -> tuple[list[str], dict[str, int]]:
         """Process a single ``<w:p>`` element.
 
@@ -1607,6 +1623,10 @@ class DocxToMarkdownConverter:
                     ("text", semantic_reference_text.strip() if semantic_reference_text is not None else paragraph_text)
                 ]
             )
+            visible_quote = next((part for kind, part in quote_parts if kind == "text" and part.strip()), "")
+            quote_ocr = _take_ocr_only_content(visible_quote, deferred_image_ocr)
+            if quote_ocr:
+                quote_parts = [("text", quote_ocr), *(part for part in quote_parts if part[0] == "separator")]
             if inline_anchor_id is not None:
                 # Keep the paragraph/item ID on prose, before any trailing
                 # page or section separator. Whole-container IDs are emitted
@@ -1679,19 +1699,24 @@ class DocxToMarkdownConverter:
                     continue
                 if not part:
                     continue
+                continuation_indent = "  "
                 for line_index, qline in enumerate(part.splitlines()):
                     if list_inside_quote:
                         marker = _nested_list_prefix() if line_index == 0 and nested_list_type is not None else ""
                         list_indent = " " * self._list_indent_spaces * nested_level
-                        list_prefix = f"{list_indent}{marker}" if marker else f"{list_indent}  "
+                        if marker and quote_ocr:
+                            continuation_indent = " " * len(marker.expandtabs(4))
+                        list_prefix = f"{list_indent}{marker or continuation_indent}"
                         lines.append(f"{prefix} {list_prefix}{qline}".rstrip())
                     elif quote_inside_list:
                         if nested_list_type is not None and line_index == 0:
                             marker = _nested_list_prefix()
                             list_indent = " " * self._list_indent_spaces * nested_level
+                            if quote_ocr:
+                                continuation_indent = list_indent + " " * len(marker.expandtabs(4))
                             lines.append(f"{list_indent}{marker}{prefix} {qline}".rstrip())
                         else:
-                            lines.append(f"  {prefix} {qline}".rstrip())
+                            lines.append(f"{continuation_indent}{prefix} {qline}".rstrip())
                     else:
                         quote_line = f"{prefix} {qline}" if qline else prefix
                         lines.append(f"{quote_indent}{quote_line}" if quote_indent else quote_line)
@@ -1759,7 +1784,8 @@ class DocxToMarkdownConverter:
                 style_detector_config=style_detector_config,
             )
 
-        if not text and _formula_text is None:
+        ocr_only = _take_ocr_only_content(text, deferred_image_ocr) if not is_heading and _formula_text is None else ""
+        if not text and _formula_text is None and not ocr_only:
             # Empty paragraph — emit page/section break separators if any
             if has_page_break and self._page_break_separator:
                 _append_block_separator(self._page_break_separator)
@@ -2000,7 +2026,9 @@ class DocxToMarkdownConverter:
             if para is not None and numbering_index is not None:
                 num_id, ilvl, list_type = detect_list_item(para, numbering_index)
 
-            if _formula_text is not None:
+            if ocr_only:
+                display = ocr_only
+            elif _formula_text is not None:
                 display = _formula_text
             elif semantic_reference_text is not None:
                 display = self._extract_paragraph_text_formatted(
@@ -2050,6 +2078,11 @@ class DocxToMarkdownConverter:
                 if has_page_break and para is not None
                 else None
             )
+            if ocr_only and page_parts is not None:
+                page_parts = [("text", display), *(part for part in page_parts if part[0] == "separator")]
+
+            def _append_display(part: str, prefix: str = "") -> None:
+                lines.append(_prefix_ocr_only_content(part, prefix) if ocr_only else prefix + part)
 
             # Keep the established pStyle layout/removal policy while using
             # the concrete binding and the same counter as direct numPr.
@@ -2092,12 +2125,12 @@ class DocxToMarkdownConverter:
                         if part_type == "separator":
                             _append_block_separator(part, indent=continuation_indent if not first_text else "")
                         elif first_text:
-                            lines.append(f"{first_prefix}{part}")
+                            _append_display(part, first_prefix)
                             first_text = False
                         else:
                             lines.append(f"{continuation_indent}{part}")
                 else:
-                    lines.append(f"{first_prefix}{display}")
+                    _append_display(display, first_prefix)
             elif list_type and num_id and list_counter is not None:
                 # Standard list item — indent and prefix with marker
                 level = ilvl if isinstance(ilvl, int) else 0
@@ -2122,12 +2155,12 @@ class DocxToMarkdownConverter:
                         if part_type == "separator":
                             _append_block_separator(part, indent=continuation_indent if not first_text else indent)
                         elif first_text:
-                            lines.append(f"{indent}{first_prefix}{part}")
+                            _append_display(part, indent + first_prefix)
                             first_text = False
                         else:
                             lines.append(f"{continuation_indent}{part}")
                 else:
-                    lines.append(f"{indent}{first_prefix}{display}")
+                    _append_display(display, indent + first_prefix)
             elif continuation_list_level is not None:
                 indent = " " * self._list_indent_spaces * (continuation_list_level + 1)
                 if page_parts is not None:
@@ -2135,9 +2168,9 @@ class DocxToMarkdownConverter:
                         if part_type == "separator":
                             _append_block_separator(part, indent=indent)
                         else:
-                            lines.append(f"{indent}{part}")
+                            _append_display(part, indent)
                 else:
-                    lines.append(f"{indent}{display}")
+                    _append_display(display, indent)
             else:
                 # A normal paragraph interrupts layout, not an OOXML numbering
                 # instance. The same numId continues after intervening prose;
@@ -2426,7 +2459,9 @@ class DocxToMarkdownConverter:
 
         if preserve_resources:
             refs = [
-                generate_image_markdown(
+                ""
+                if image_mode == "omit" and _image_is_inside_hyperlink(info)
+                else generate_image_markdown(
                     image_path=self._image_markdown_path(info, image_mode),
                     image_mode=image_mode,
                     image_link_style=image_link_style(info),
