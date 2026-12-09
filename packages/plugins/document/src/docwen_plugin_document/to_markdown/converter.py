@@ -122,10 +122,9 @@ def _ocr_container_prefix(owner_lines: list[str]) -> str:
     return prefix + remaining[: len(remaining) - len(remaining.lstrip(" \t"))]
 
 
-def _append_ocr_blocks(lines: list[str], blocks: list[str], *, owner_lines: list[str] | None = None) -> None:
+def _append_ocr_blocks(lines: list[str], blocks: list[str], *, prefix: str = "") -> None:
     if not blocks:
         return
-    prefix = _ocr_container_prefix(owner_lines) if owner_lines is not None else ""
     blank = prefix.rstrip()
     for block in blocks:
         if blank:
@@ -968,7 +967,8 @@ class DocxToMarkdownConverter:
                         anchor_group.anchor.source_id,
                     )
                 lines.extend(para_lines)
-                _append_ocr_blocks(lines, deferred_ocr, owner_lines=para_lines)
+                if deferred_ocr:
+                    _append_ocr_blocks(lines, deferred_ocr, prefix=_ocr_container_prefix(para_lines))
                 self._inline_image_refs = {}
                 for group_position, group in enumerate(anchor_groups):
                     if (
@@ -1064,18 +1064,25 @@ class DocxToMarkdownConverter:
                     table_indent = " " * self._list_indent_spaces * (table_list_context_level + 1)
                     tbl_lines = [f"{table_indent}{line}" if line else line for line in tbl_lines]
                 anchor_groups = self._semantic_v3_recovery.ordinary_anchor_groups(child)
-                quote_prefix = _nested_ordinary_anchor_marker_prefix(
+                container_prefix = _nested_ordinary_anchor_marker_prefix(
                     tuple(
                         group
                         for group in anchor_groups
                         if group.anchor.block_kind in {"block_quote", "callout", "list", "list_item"}
                     )
                 )
-                if ">" in quote_prefix:
-                    tbl_lines = [f"{quote_prefix}{line}" if line else quote_prefix.rstrip() for line in tbl_lines]
-                _append_ocr_blocks(tbl_lines, table_ocr, owner_lines=tbl_lines)
+                if container_prefix and (">" in container_prefix or table_list_context_level is None):
+                    tbl_lines = [
+                        f"{container_prefix}{line}" if line else container_prefix.rstrip() for line in tbl_lines
+                    ]
+                table_ocr_prefix = _ocr_container_prefix(tbl_lines) if table_ocr else ""
                 for group_position, group in enumerate(anchor_groups):
                     if group.index == len(group.elements) - 1:
+                        # The table ID must immediately follow the table. OCR sits
+                        # after that ID, inside any enclosing list or quote.
+                        if group.anchor.block_kind != "table" and table_ocr:
+                            _append_ocr_blocks(tbl_lines, table_ocr, prefix=table_ocr_prefix)
+                            table_ocr.clear()
                         marker_prefix = _nested_ordinary_anchor_marker_prefix(
                             anchor_groups[group_position + 1 :],
                         )
@@ -1083,6 +1090,7 @@ class DocxToMarkdownConverter:
                         if ">" in blank_container:
                             tbl_lines.append(blank_container)
                         tbl_lines.extend(("", f"{marker_prefix}^{group.anchor.source_id}", ""))
+                _append_ocr_blocks(tbl_lines, table_ocr, prefix=table_ocr_prefix)
                 lines.extend(tbl_lines)
                 stats["tables"] += 1
                 stats["images"] += tbl_images

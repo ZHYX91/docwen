@@ -13,7 +13,9 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from markdown_it import MarkdownIt
 
+from docwen_core.docx_semantics_v3 import DocxSemanticsV3Recovery
 from docwen_core.text.ocr import OcrOutcome, OcrStatus
+from docwen_plugin_markdown.document_semantics_v3 import analyze_markdown_semantics_v3
 from tests.integration._round_trip_helper import _primary_path, _run, md_to_docx
 
 pytestmark = [pytest.mark.integration, pytest.mark.pr_gate]
@@ -248,3 +250,40 @@ def test_omitted_linked_picture_keeps_ocr_placement_and_visible_label(
     if fragments:
         companion = Path(fragments[0].staging_path).read_text(encoding="utf-8")
         assert all(line in companion for line in _OCR_LINES)
+
+
+@pytest.mark.parametrize("container", [None, "block_quote", "list"], ids=["table", "quote", "list"])
+def test_linked_table_image_ocr_keeps_the_table_anchor(
+    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, container: str | None
+) -> None:
+    (tmp_path / "badge.png").write_bytes(_PNG)
+    table_lines = ["| Header |", "| --- |", f"| [![Badge](badge.png)]({_TARGET}) |", "", "^owned-table"]
+    expected = {"owned-table": "table"}
+    if container is None:
+        authored_lines = table_lines
+    else:
+        expected["outer"] = container
+        if container == "block_quote":
+            authored_lines = [*(f"> {line}" if line else ">" for line in table_lines), "", "^outer"]
+        else:
+            authored_lines = ["- Lead.", "", *(f"  {line}" if line else "" for line in table_lines), "", "^outer"]
+    authored = tmp_path / "table.md"
+    authored.write_text("\n".join(authored_lines) + "\n", encoding="utf-8")
+    native = md_to_docx(round_trip_runtime, authored, tmp_path / "initial-word")
+    markdown = _primary_path(_export_with_ocr(round_trip_runtime, native, tmp_path, monkeypatch))
+    body = markdown.read_text(encoding="utf-8").split("\n---\n", 1)[-1]
+    analysis = analyze_markdown_semantics_v3(body, input_id=markdown.name)
+    assert not analysis.has_errors, analysis.diagnostics
+    assert {item["id"]: item["block_kind"] for item in analysis.projection["anchors"]} == expected
+    assert body.index("^owned-table") < body.index(_OCR_LINES[0])
+    if container:
+        assert body.index(_OCR_LINES[-1]) < body.index("^outer")
+
+    restored = md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again")
+    reopened = Document(restored)
+    _assert_native_linked_picture(reopened)
+    [table] = reopened.element.xpath("//w:tbl")
+    recovery = DocxSemanticsV3Recovery.load(restored, reopened)
+    assert {
+        group.anchor.source_id: group.anchor.block_kind for group in recovery.ordinary_anchor_groups(table)
+    } == expected

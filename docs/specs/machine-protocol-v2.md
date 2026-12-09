@@ -259,7 +259,8 @@ Base64 images use `ocr_placement=main_md`. Specify `image_md` with a separate-fi
 An image inside a hyperlink keeps its reference in the link label when resources are preserved. OCR in the
 primary Markdown follows the containing paragraph or table at the same list or quote level, or follows the content
 control. If hiding the image leaves its paragraph empty, the recognized text occupies that paragraph's place,
-including its list position or quote depth. With `image_md`, the separate
+including its list position or quote depth. For a table with a block ID, the ID stays attached to the table before any
+recognized text. With `image_md`, the separate
 OCR fragment contains the recognized content and the primary Markdown keeps the linked image.
 
 With the default `image_mode=file`, authenticated DOCX captions bound to images and ordinary image anchors keep their image owner in
