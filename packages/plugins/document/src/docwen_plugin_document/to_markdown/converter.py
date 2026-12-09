@@ -122,6 +122,42 @@ def _ocr_container_prefix(owner_lines: list[str]) -> str:
     return prefix + remaining[: len(remaining) - len(remaining.lstrip(" \t"))]
 
 
+def _rendered_list_marker_width(lines: list[str]) -> int | None:
+    """Read the actual marker, including the space after its ordinal."""
+    for fragment in lines:
+        first_line = fragment.partition("\n")[0]
+        cursor = 0
+        width = None
+        while match := _OCR_CONTAINER_PREFIX_RE.match(first_line, cursor):
+            marker = match[2]
+            if not marker.startswith(">"):
+                width = len(marker.expandtabs(4))
+            cursor = match.end()
+        if width is not None:
+            return width
+    return None
+
+
+def _rendered_list_owner_ids(
+    groups: tuple[Any, ...], para: Any, para_by_element: dict[int, Any], numbering_index: Any
+) -> tuple[str, ...]:
+    list_groups = [group for group in groups if group.anchor.block_kind in {"list", "list_item"}]
+    if not list_groups:
+        return ()
+    owner = list_groups[0].anchor
+    if owner.block_kind == "list_item" and len(list_groups) > 1 and list_groups[1].anchor.block_kind == "list":
+        from docwen_core.docx_parsing.list_processing import detect_list_item
+
+        parent = list_groups[1]
+        first_item = para_by_element.get(id(parent.elements[0]))
+        # An item and its whole list may each have an ID for the same native list level.
+        if first_item is not None and detect_list_item(first_item, numbering_index) == detect_list_item(
+            para, numbering_index
+        ):
+            return (owner.source_id, parent.anchor.source_id)
+    return (owner.source_id,)
+
+
 def _append_ocr_blocks(lines: list[str], blocks: list[str], *, prefix: str = "") -> None:
     if not blocks:
         return
@@ -164,16 +200,25 @@ def _authenticated_fenced_closing_prefix(authored: str) -> str:
     return match.group("prefix")
 
 
-def _nested_ordinary_anchor_marker_prefix(outer_groups: tuple[Any, ...]) -> str:
+def _nested_ordinary_anchor_marker_prefix(
+    outer_groups: tuple[Any, ...], *, rendered_list: tuple[tuple[str, ...], int] | None = None
+) -> str:
     """Return the canonical Markdown path for one nested post-block marker."""
 
     prefix = ""
+    rendered_marker_used = False
     for group in reversed(outer_groups):
         kind = group.anchor.block_kind
         if kind in {"block_quote", "callout"}:
             prefix += "> "
         elif kind in {"list", "list_item"}:
-            prefix += "  "
+            width = 2
+            if rendered_list and group.anchor.source_id in rendered_list[0]:
+                if rendered_marker_used:
+                    continue
+                width = rendered_list[1]
+                rendered_marker_used = True
+            prefix += " " * width
         else:
             raise ValueError("nested ordinary anchor has an unsupported source container")
     return prefix
@@ -765,6 +810,10 @@ class DocxToMarkdownConverter:
                 )
         total_elements = len(body_elements) if body_elements else 1
         active_list_context_level: int | None = None
+        rendered_list: tuple[tuple[str, ...], int] | None = None
+
+        def belongs_to_active_list(groups: tuple[Any, ...]) -> bool:
+            return rendered_list is not None and any(group.anchor.source_id in rendered_list[0] for group in groups)
 
         def _v3_caption_declaration(caption: Any) -> str:
             keyword = {
@@ -829,13 +878,14 @@ class DocxToMarkdownConverter:
                     _append_textboxes(body_textboxes_by_anchor.get(idx, []))
                     continue
                 para = para_by_element.get(id(child))
+                anchor_groups = self._semantic_v3_recovery.ordinary_anchor_groups(child)
                 list_item_level = self._paragraph_list_item_level(para, numbering_index)
                 continuation_list_level = (
                     active_list_context_level
                     if (
                         list_item_level is None
                         and active_list_context_level is not None
-                        and self._is_list_continuation_paragraph(para)
+                        and (belongs_to_active_list(anchor_groups) or self._is_list_continuation_paragraph(para))
                     )
                     else None
                 )
@@ -853,7 +903,6 @@ class DocxToMarkdownConverter:
                         if code_markdown:
                             lines.extend((code_markdown, ""))
                     _append_exact_fenced_fragment(exact_fenced_source)
-                    anchor_groups = self._semantic_v3_recovery.ordinary_anchor_groups(child)
                     nested_prefix: str | None = None
                     for group_position, group in enumerate(anchor_groups):
                         if (
@@ -876,11 +925,12 @@ class DocxToMarkdownConverter:
                     stats["paragraphs"] += 1
                     if list_item_level is not None:
                         active_list_context_level = list_item_level
+                        rendered_list = None
                     elif continuation_list_level is None:
                         active_list_context_level = None
+                        rendered_list = None
                     _append_textboxes(body_textboxes_by_anchor.get(idx, []))
                     continue
-                anchor_groups = self._semantic_v3_recovery.ordinary_anchor_groups(child)
                 closes_container = any(
                     group.anchor.block_kind not in {"paragraph", "image", "list_item"}
                     and group.index == len(group.elements) - 1
@@ -952,6 +1002,9 @@ class DocxToMarkdownConverter:
                     code_block_acc=code_block_acc,
                     style_detector_config=style_detector_config,
                     continuation_list_level=continuation_list_level,
+                    continuation_list_marker_width=rendered_list[1]
+                    if continuation_list_level is not None and rendered_list
+                    else None,
                     diagnostic_sink=context.progress,
                     diagnostic_location=f"document.xml body element {idx}",
                     post_anchor_separators=trailing_separators if closes_container else None,
@@ -970,6 +1023,15 @@ class DocxToMarkdownConverter:
                 if deferred_ocr:
                     _append_ocr_blocks(lines, deferred_ocr, prefix=_ocr_container_prefix(para_lines))
                 self._inline_image_refs = {}
+                if list_item_level is not None:
+                    active_list_context_level = list_item_level
+                    rendered_list = (
+                        _rendered_list_owner_ids(anchor_groups, para, para_by_element, numbering_index),
+                        _rendered_list_marker_width(para_lines) or self._list_indent_spaces,
+                    )
+                elif continuation_list_level is None:
+                    active_list_context_level = None
+                    rendered_list = None
                 for group_position, group in enumerate(anchor_groups):
                     if (
                         group.anchor.block_kind not in {"paragraph", "image", "list_item"}
@@ -980,7 +1042,7 @@ class DocxToMarkdownConverter:
                             if code_markdown:
                                 lines.extend((code_markdown, ""))
                         marker_prefix = _nested_ordinary_anchor_marker_prefix(
-                            anchor_groups[group_position + 1 :],
+                            anchor_groups[group_position + 1 :], rendered_list=rendered_list
                         )
                         blank_container = marker_prefix.rstrip()
                         if ">" in blank_container:
@@ -993,7 +1055,9 @@ class DocxToMarkdownConverter:
                         if group.anchor.block_kind in {"block_quote", "callout", "list", "list_item"}
                         and group.index < len(group.elements) - 1
                     )
-                    separator_prefix = _nested_ordinary_anchor_marker_prefix(remaining_containers)
+                    separator_prefix = _nested_ordinary_anchor_marker_prefix(
+                        remaining_containers, rendered_list=rendered_list
+                    )
                     blank_container = separator_prefix.rstrip()
                     for separator in trailing_separators:
                         if blank_container:
@@ -1001,10 +1065,6 @@ class DocxToMarkdownConverter:
                         lines.extend((f"{separator_prefix}{separator}", blank_container))
                 stats["paragraphs"] += para_stats.get("paragraphs", 0)
                 stats["headings"] += para_stats.get("headings", 0)
-                if list_item_level is not None:
-                    active_list_context_level = list_item_level
-                elif continuation_list_level is None:
-                    active_list_context_level = None
             elif tag == "tbl":
                 semantic_caption = semantic_caption_by_object_index.get(idx)
                 if semantic_caption is not None:
@@ -1060,18 +1120,25 @@ class DocxToMarkdownConverter:
                             tbl_lines.insert(-1, attribute_line)
                         else:
                             tbl_lines.extend([attribute_line, ""])
-                if table_list_context_level is not None:
-                    table_indent = " " * self._list_indent_spaces * (table_list_context_level + 1)
-                    tbl_lines = [f"{table_indent}{line}" if line else line for line in tbl_lines]
                 anchor_groups = self._semantic_v3_recovery.ordinary_anchor_groups(child)
+                # A proven table continuation may have no native table indent.
+                # Its table, marker and deferred OCR share the enclosing item's layout.
+                authenticated_list = belongs_to_active_list(anchor_groups)
                 container_prefix = _nested_ordinary_anchor_marker_prefix(
                     tuple(
                         group
                         for group in anchor_groups
                         if group.anchor.block_kind in {"block_quote", "callout", "list", "list_item"}
-                    )
+                    ),
+                    rendered_list=rendered_list,
                 )
-                if container_prefix and (">" in container_prefix or table_list_context_level is None):
+                if table_list_context_level is not None and not authenticated_list:
+                    marker_width = rendered_list[1] if rendered_list else self._list_indent_spaces
+                    table_indent = " " * (self._list_indent_spaces * table_list_context_level + marker_width)
+                    tbl_lines = [f"{table_indent}{line}" if line else line for line in tbl_lines]
+                    if ">" not in container_prefix:
+                        container_prefix = ""
+                if container_prefix:
                     tbl_lines = [
                         f"{container_prefix}{line}" if line else container_prefix.rstrip() for line in tbl_lines
                     ]
@@ -1084,7 +1151,7 @@ class DocxToMarkdownConverter:
                             _append_ocr_blocks(tbl_lines, table_ocr, prefix=table_ocr_prefix)
                             table_ocr.clear()
                         marker_prefix = _nested_ordinary_anchor_marker_prefix(
-                            anchor_groups[group_position + 1 :],
+                            anchor_groups[group_position + 1 :], rendered_list=rendered_list
                         )
                         blank_container = marker_prefix.rstrip()
                         if ">" in blank_container:
@@ -1094,10 +1161,12 @@ class DocxToMarkdownConverter:
                 lines.extend(tbl_lines)
                 stats["tables"] += 1
                 stats["images"] += tbl_images
-                if table_list_context_level is None:
+                if table_list_context_level is None and not authenticated_list:
                     active_list_context_level = None
+                    rendered_list = None
             elif tag == "sdt":
                 active_list_context_level = None
+                rendered_list = None
                 self._inline_image_refs = {}
                 deferred_ocr = []
                 if process_images:
@@ -1370,6 +1439,7 @@ class DocxToMarkdownConverter:
         code_block_acc: Any = None,
         style_detector_config: Any = None,
         continuation_list_level: int | None = None,
+        continuation_list_marker_width: int | None = None,
         heading_cleanup_rules: Any = (),
         diagnostic_sink: Any = None,
         diagnostic_location: str = "",
@@ -1707,7 +1777,7 @@ class DocxToMarkdownConverter:
                     continue
                 if not part:
                     continue
-                continuation_indent = "  "
+                continuation_indent = " " * (continuation_list_marker_width or 2)
                 for line_index, qline in enumerate(part.splitlines()):
                     if list_inside_quote:
                         marker = _nested_list_prefix() if line_index == 0 and nested_list_type is not None else ""
@@ -2170,7 +2240,8 @@ class DocxToMarkdownConverter:
                 else:
                     _append_display(display, indent + first_prefix)
             elif continuation_list_level is not None:
-                indent = " " * self._list_indent_spaces * (continuation_list_level + 1)
+                marker_width = continuation_list_marker_width or self._list_indent_spaces
+                indent = " " * (self._list_indent_spaces * continuation_list_level + marker_width)
                 if page_parts is not None:
                     for part_type, part in page_parts:
                         if part_type == "separator":

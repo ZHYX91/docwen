@@ -36,6 +36,7 @@ def _export_with_ocr(
     placement: str = "main_md",
     preserve_resources: bool = True,
     image_mode: str = "file",
+    recognize_text: bool = True,
 ):
     monkeypatch.setattr(
         "docwen_core.text.ocr.run_ocr_outcome",
@@ -49,7 +50,7 @@ def _export_with_ocr(
         target_format="md",
         output_dir=tmp_path / "markdown",
         options={
-            "to_md_enable_ocr": True,
+            "to_md_enable_ocr": recognize_text,
             "ocr_placement": placement,
             "to_md_keep_images": preserve_resources,
             "image_mode": image_mode,
@@ -252,32 +253,76 @@ def test_omitted_linked_picture_keeps_ocr_placement_and_visible_label(
         assert all(line in companion for line in _OCR_LINES)
 
 
-@pytest.mark.parametrize("container", [None, "block_quote", "list"], ids=["table", "quote", "list"])
+@pytest.mark.parametrize("recognize_text", [False, True], ids=["no-ocr", "main-ocr"])
+@pytest.mark.parametrize(
+    ("quoted", "marker", "item_anchor"),
+    [
+        (False, "", False),
+        (True, "", False),
+        (False, "-", False),
+        (False, "1.", False),
+        (False, "10.", False),
+        (True, "10.", False),
+        (False, "10.", True),
+    ],
+    ids=["table", "quote", "bullet", "ordered-single-digit", "ordered-two-digits", "ordered-in-quote", "anchored-item"],
+)
 def test_linked_table_image_ocr_keeps_the_table_anchor(
-    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, container: str | None
+    round_trip_runtime: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    quoted: bool,
+    marker: str,
+    item_anchor: bool,
+    recognize_text: bool,
 ) -> None:
     (tmp_path / "badge.png").write_bytes(_PNG)
     table_lines = ["| Header |", "| --- |", f"| [![Badge](badge.png)]({_TARGET}) |", "", "^owned-table"]
     expected = {"owned-table": "table"}
-    if container is None:
-        authored_lines = table_lines
-    else:
-        expected["outer"] = container
-        if container == "block_quote":
-            authored_lines = [*(f"> {line}" if line else ">" for line in table_lines), "", "^outer"]
-        else:
-            authored_lines = ["- Lead.", "", *(f"  {line}" if line else "" for line in table_lines), "", "^outer"]
+    authored_lines = table_lines
+    if marker:
+        indent = " " * (len(marker) + 1)
+        previous = ["9. Previous item."] if marker == "10." else []
+        lead = f"{marker} Lead." + (" ^owned-item" if item_anchor else "")
+        authored_lines = [
+            *previous,
+            lead,
+            "",
+            *(indent + line if line else "" for line in table_lines),
+            "",
+            f"{indent}Continuation.",
+            "",
+            "^owned-list",
+        ]
+        expected["owned-list"] = "list"
+        if item_anchor:
+            expected["owned-item"] = "list_item"
+    if quoted:
+        authored_lines = [*(f"> {line}" if line else ">" for line in authored_lines), "", "^outer"]
+        expected["outer"] = "block_quote"
     authored = tmp_path / "table.md"
     authored.write_text("\n".join(authored_lines) + "\n", encoding="utf-8")
     native = md_to_docx(round_trip_runtime, authored, tmp_path / "initial-word")
-    markdown = _primary_path(_export_with_ocr(round_trip_runtime, native, tmp_path, monkeypatch))
+    markdown = _primary_path(
+        _export_with_ocr(round_trip_runtime, native, tmp_path, monkeypatch, recognize_text=recognize_text)
+    )
     body = markdown.read_text(encoding="utf-8").split("\n---\n", 1)[-1]
     analysis = analyze_markdown_semantics_v3(body, input_id=markdown.name)
     assert not analysis.has_errors, analysis.diagnostics
     assert {item["id"]: item["block_kind"] for item in analysis.projection["anchors"]} == expected
-    assert body.index("^owned-table") < body.index(_OCR_LINES[0])
-    if container:
-        assert body.index(_OCR_LINES[-1]) < body.index("^outer")
+    if recognize_text:
+        assert body.index("^owned-table") < body.index(_OCR_LINES[0])
+        for owner in expected.keys() - {"owned-table", "owned-item"}:
+            assert body.index(_OCR_LINES[-1]) < body.index(f"^{owner}")
+    else:
+        assert all(line not in body for line in _OCR_LINES)
+    if marker:
+        prefix = "\n" + ("> " if quoted else "") + indent
+        assert f"{prefix}| Header |" in body
+        assert f"{prefix}^owned-table" in body
+        assert f"{prefix}Continuation." in body
+        if recognize_text:
+            assert f"{prefix}> {_OCR_LINES[0]}" in body
 
     restored = md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again")
     reopened = Document(restored)
