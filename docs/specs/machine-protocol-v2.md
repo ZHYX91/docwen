@@ -257,7 +257,8 @@ an exported image is a Bundle resource.
 
 Base64 images use `ocr_placement=main_md`. Specify `image_md` with a separate-file image mode to receive OCR fragments.
 An image inside a hyperlink keeps its reference in the link label when resources are preserved. OCR in the
-primary Markdown follows the containing paragraph, table, or content control. With `image_md`, the separate
+primary Markdown follows the containing paragraph or table at the same list or quote level, or follows the content
+control. With `image_md`, the separate
 OCR fragment contains the recognized content and the primary Markdown keeps the linked image.
 
 With the default `image_mode=file`, authenticated DOCX captions bound to images and ordinary image anchors keep their image owner in

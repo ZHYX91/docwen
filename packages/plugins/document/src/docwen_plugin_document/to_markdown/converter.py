@@ -75,6 +75,7 @@ from docwen_plugin_document.to_markdown.request_policy import (
 
 _LIST_CONTEXT_STYLE_NAMES = {"List Paragraph", "列表段落", "ListParagraph", "List Block", "列表块", "ListBlock"}
 _MIN_EXTRA_LIST_INDENT_TWIPS = 300
+_OCR_CONTAINER_PREFIX_RE = re.compile(r"([ \t]*)(>[ \t]?|(?:[-+*]|[0-9]{1,9}[.)])[ \t]{1,4})")
 _COMMONMARK_LIST_PREFIX_RE = re.compile(r"^(?:[*+-]|[0-9]{1,9}[.)]) {1,4}$")
 _AUTHENTICATED_FENCED_CLOSER_RE = re.compile(r"^(?P<prefix>[ \t>+*0-9.)\[\]xX-]*?)(?:`{3,}|~{3,})[ \t]*$")
 
@@ -97,11 +98,35 @@ def _image_is_inside_hyperlink(info: ImageInfo) -> bool:
     return source is not None and next(source.iterancestors(qn("w:hyperlink")), None) is not None
 
 
-def _append_ocr_blocks(lines: list[str], blocks: list[str]) -> None:
+def _ocr_container_prefix(owner_lines: list[str]) -> str:
+    """Use the rendered item's actual indentation and quote path for its OCR."""
+    physical_lines = [line for fragment in owner_lines for line in fragment.splitlines() if line.strip()]
+    first = next((line for line in physical_lines if "![" in line), physical_lines[0] if physical_lines else "")
+    prefix = ""
+    cursor = 0
+    while match := _OCR_CONTAINER_PREFIX_RE.match(first, cursor):
+        indent, marker = match.groups()
+        prefix += indent + (marker if marker.startswith(">") else " " * len(marker.expandtabs(4)))
+        cursor = match.end()
+    remaining = first[cursor:]
+    return prefix + remaining[: len(remaining) - len(remaining.lstrip(" \t"))]
+
+
+def _append_ocr_blocks(lines: list[str], blocks: list[str], *, owner_lines: list[str] | None = None) -> None:
+    if not blocks:
+        return
+    prefix = _ocr_container_prefix(owner_lines) if owner_lines is not None else ""
+    blank = prefix.rstrip()
     for block in blocks:
-        if lines and lines[-1]:
+        if blank:
+            # An explicit blank line in the quote keeps it open after a list marker.
+            while lines and not lines[-1].strip():
+                lines.pop()
+            lines.append(blank)
+        elif lines and lines[-1]:
             lines.append("")
-        lines.extend((block, ""))
+        rendered = "\n".join(prefix + line if line else blank for line in block.splitlines()) if prefix else block
+        lines.extend((rendered, ""))
 
 
 def _authenticated_fenced_closing_prefix(authored: str) -> str:
@@ -918,6 +943,7 @@ class DocxToMarkdownConverter:
                         anchor_group.anchor.source_id,
                     )
                 lines.extend(para_lines)
+                _append_ocr_blocks(lines, deferred_ocr, owner_lines=para_lines)
                 self._inline_image_refs = {}
                 for group_position, group in enumerate(anchor_groups):
                     if (
@@ -948,7 +974,6 @@ class DocxToMarkdownConverter:
                         if blank_container:
                             lines.append(blank_container)
                         lines.extend((f"{separator_prefix}{separator}", blank_container))
-                _append_ocr_blocks(lines, deferred_ocr)
                 stats["paragraphs"] += para_stats.get("paragraphs", 0)
                 stats["headings"] += para_stats.get("headings", 0)
                 if list_item_level is not None:
@@ -1023,6 +1048,7 @@ class DocxToMarkdownConverter:
                 )
                 if ">" in quote_prefix:
                     tbl_lines = [f"{quote_prefix}{line}" if line else quote_prefix.rstrip() for line in tbl_lines]
+                _append_ocr_blocks(tbl_lines, table_ocr, owner_lines=tbl_lines)
                 for group_position, group in enumerate(anchor_groups):
                     if group.index == len(group.elements) - 1:
                         marker_prefix = _nested_ordinary_anchor_marker_prefix(
@@ -1033,7 +1059,6 @@ class DocxToMarkdownConverter:
                             tbl_lines.append(blank_container)
                         tbl_lines.extend(("", f"{marker_prefix}^{group.anchor.source_id}", ""))
                 lines.extend(tbl_lines)
-                _append_ocr_blocks(lines, table_ocr)
                 stats["tables"] += 1
                 stats["images"] += tbl_images
                 if table_list_context_level is None:

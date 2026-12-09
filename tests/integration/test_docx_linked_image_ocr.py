@@ -1,0 +1,147 @@
+"""Linked DOCX drawings preserve both their hyperlinks and OCR placement through conversion."""
+
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+from typing import Any
+
+import pytest
+from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from markdown_it import MarkdownIt
+
+from docwen_core.text.ocr import OcrOutcome, OcrStatus
+from tests.integration._round_trip_helper import _primary_path, _run, md_to_docx
+
+pytestmark = [pytest.mark.integration, pytest.mark.pr_gate]
+
+_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNUSFjAwMDAxAAGAA0qASTlOPBgAAAAAElFTkSuQmCC"
+)
+_TARGET = "https://example.invalid/diagram"
+_OCR_LINES = ("First synthesized OCR line", "Second synthesized OCR line")
+
+
+def _export_with_ocr(
+    runtime: Any, source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, placement: str = "main_md"
+):
+    monkeypatch.setattr(
+        "docwen_core.text.ocr.run_ocr_outcome",
+        lambda *_args, **_kwargs: OcrOutcome(OcrStatus.SUCCESS, text="\n".join(_OCR_LINES)),
+    )
+    return _run(
+        runtime,
+        "linked-image-ocr",
+        source,
+        source_format="docx",
+        target_format="md",
+        output_dir=tmp_path / "markdown",
+        options={"to_md_enable_ocr": True, "ocr_placement": placement},
+    )
+
+
+def _assert_native_linked_picture(document: Any) -> None:
+    [native_link] = document.element.xpath("//w:hyperlink[w:r/w:drawing]")
+    assert document.part.rels[native_link.get(qn("r:id"))].target_ref == _TARGET
+    [blip] = native_link.xpath(".//a:blip")
+    assert document.part.related_parts[blip.get(qn("r:embed"))].blob == _PNG
+    assert "synthesized" not in native_link.xml
+
+
+@pytest.mark.parametrize(
+    ("container", "placement"),
+    [("paragraph", "main_md"), ("table", "main_md"), ("sdt", "main_md"), ("paragraph", "image_md")],
+)
+def test_linked_native_picture_keeps_hyperlink_when_ocr_is_exported(
+    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, container: str, placement: str
+) -> None:
+    picture_path = tmp_path / "badge.png"
+    picture_path.write_bytes(_PNG)
+    word = Document()
+    if container == "table":
+        table = word.add_table(rows=2, cols=1)
+        table.cell(0, 0).text = "Header"
+        paragraph = table.cell(1, 0).paragraphs[0]
+    else:
+        paragraph = word.add_paragraph()
+    paragraph.add_run("Before ")
+    picture_run = paragraph.add_run()
+    drawing = picture_run.add_picture(str(picture_path))
+    drawing._inline.docPr.set("descr", "Badge")
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(qn("r:id"), word.part.relate_to(_TARGET, RT.HYPERLINK, is_external=True))
+    hyperlink.append(picture_run._r)
+    paragraph._p.append(hyperlink)
+    paragraph.add_run(" after.")
+    if container == "sdt":
+        wrapper = OxmlElement("w:sdt")
+        content = OxmlElement("w:sdtContent")
+        wrapper.append(content)
+        paragraph._p.addprevious(wrapper)
+        content.append(paragraph._p)
+    source = tmp_path / "linked.docx"
+    word.save(source)
+    exported = _export_with_ocr(round_trip_runtime, source, tmp_path, monkeypatch, placement=placement)
+    markdown = _primary_path(exported)
+    primary = markdown.read_text(encoding="utf-8")
+    [linked_line] = [line for line in primary.splitlines() if "[![Badge](" in line]
+    assert f")]({_TARGET}) after." in linked_line
+    fragments = [artifact for artifact in exported.artifacts if artifact.metadata.get("ocr") is True]
+    if placement == "main_md":
+        assert not fragments
+        assert primary.index(linked_line) < primary.index("First synthesized OCR line")
+        assert "\n> First synthesized OCR line\n> Second synthesized OCR line" in primary
+    else:
+        assert "First synthesized OCR line" not in primary
+        [fragment] = fragments
+        companion = Path(fragment.staging_path).read_text(encoding="utf-8")
+        assert "First synthesized OCR line" in companion and "Second synthesized OCR line" in companion
+        assert "![Badge](" not in companion
+
+    reopened = Document(md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again"))
+    _assert_native_linked_picture(reopened)
+
+
+@pytest.mark.parametrize("quoted", [False, True], ids=["ordered-list", "ordered-list-in-quote"])
+def test_linked_image_ocr_keeps_list_numbering_and_child_item(
+    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quoted: bool
+) -> None:
+    (tmp_path / "badge.png").write_bytes(_PNG)
+    image_line = f"2. Before [![Badge](badge.png)]({_TARGET}) after."
+    lines = ["1. First item.", image_line, "   - Child of second item.", "3. Third item."]
+    if quoted:
+        lines = [*(f"> {line}" for line in lines), "", "^quoted-list"]
+    authored = tmp_path / "list.md"
+    authored.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    native = md_to_docx(round_trip_runtime, authored, tmp_path / "initial-word")
+    exported = _export_with_ocr(round_trip_runtime, native, tmp_path, monkeypatch)
+    markdown = _primary_path(exported)
+    text = markdown.read_text(encoding="utf-8")
+    body = text.split("\n---\n", 1)[-1] if text.startswith("---\n") else text
+    blocks = MarkdownIt("commonmark").parse(body)
+    assert sum(block.type == "ordered_list_open" for block in blocks) == 1
+    assert sum(block.type == "bullet_list_open" for block in blocks) == 1
+    assert not any(block.type == "code_block" for block in blocks)
+    assert body.index("after.") < body.index(_OCR_LINES[0]) < body.index("Child of second item.")
+    if quoted:
+        assert body.count("^quoted-list") == 1
+        assert any(line.startswith(">") and _OCR_LINES[0] in line for line in body.splitlines())
+
+    reopened = Document(md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again"))
+    _assert_native_linked_picture(reopened)
+    outer_items: list[str] = []
+    child_items: list[str] = []
+    for paragraph in reopened.element.xpath("//w:p"):
+        text = "".join(run.text or "" for run in paragraph.xpath("./w:r/w:t"))
+        if text.startswith(("First item.", "Before ", "Third item.")):
+            [num_id] = paragraph.xpath("./w:pPr/w:numPr/w:numId/@w:val")
+            outer_items.append(num_id)
+        if text == "Child of second item.":
+            [num_id] = paragraph.xpath("./w:pPr/w:numPr/w:numId/@w:val")
+            child_items.append(num_id)
+    assert len(outer_items) == 3 and len(set(outer_items)) == 1 and outer_items[0] != "0"
+    assert len(child_items) == 1 and child_items[0] != "0"
