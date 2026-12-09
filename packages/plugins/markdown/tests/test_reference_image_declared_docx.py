@@ -224,9 +224,9 @@ def test_declared_figure_carrier_preserves_caption_without_probing_for_image_byt
     [marker] = markers
     marker.getparent().remove(marker)
     invalid = tmp_path / "without-evidence.docx"
-    document.save(invalid)
+    document.save(str(invalid))
     with pytest.raises(DocxSemanticsV3Error, match="caption paragraph carrier lacks image"):
-        DocxSemanticsV3Recovery.load(invalid, Document(invalid))
+        DocxSemanticsV3Recovery.load(invalid, Document(str(invalid)))
 
 
 def _assert_authenticated_images(
