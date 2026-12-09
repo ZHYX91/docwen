@@ -41,15 +41,25 @@ try {
   await withInstalledHost({ packageDir: overlay, tarball }, async ({ request, rpc, uri, workspace, catalog, sessionId }) => {
     const png = await fixture("probe.png");
     await writeFile(path.join(workspace, "probe.png"), png, { flag: "wx" });
+    async function processRequest(capabilityId, source, options) {
+      return request(uri("run"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "process", capabilityId, sources: [source], options }),
+      });
+    }
+
     async function exportWorkspaceCase(name) {
       const filename = `${name}.md`;
       await writeFile(path.join(workspace, filename), await fixture(filename), { flag: "wx" });
-      return request(uri("run"), {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "process", capabilityId: "convert.markdown_source.to_docx",
-          sources: [{ kind: "workspace", path: filename }] }),
-      });
+      return processRequest("convert.markdown_source.to_docx", { kind: "workspace", path: filename });
     }
+
+    async function resultFile(result, artifactId = result.primary) {
+      const response = await checked(await request(uri("file", { resultId: result.id, artifactId })));
+      return Buffer.from(await response.arrayBuffer());
+    }
+
+    const resultSource = result => ({ kind: "result", resultId: result.id, artifactId: result.primary });
 
     const linked = await (await checked(await exportWorkspaceCase("linked"))).json();
     const linkedFile = await checked(await request(uri("file", { resultId: linked.id })));
@@ -77,6 +87,23 @@ try {
     const word = await checked(await request(uri("file", { sessionId: combinedSessionId, resultId: combined.id })));
     await save("navigation.docx", Buffer.from(await word.arrayBuffer()));
     await save("boundary.json", JSON.stringify({ inlineRaster: { status: inline.status, issue: inlineProblem.code } }, null, 2));
+
+    const initial = await (await checked(await exportWorkspaceCase("escaped-alt"))).json();
+    await save("escaped-alt-initial.docx", await resultFile(initial));
+    const markdown = await (await checked(await processRequest("convert.docx.to_markdown", resultSource(initial), {
+      preserve_resources: true, image_mode: "file", image_link_style: "markdown_embed", recognize_text: false,
+    }))).json();
+    const markdownBytes = await resultFile(markdown);
+    await save("escaped-alt-export.md", markdownBytes);
+    assert.ok(markdownBytes.toString("utf8").includes("![Total \\] March]("),
+      "Core must escape an authored closing bracket in the separate-file image description");
+    const images = markdown.files.filter(file => file.media === "image/png");
+    assert.equal(images.length, 1, "The import must return a single separate PNG");
+    const exportedImage = await resultFile(markdown, images[0].id);
+    await save("escaped-alt-export.png", exportedImage);
+    assert.deepEqual(exportedImage, png, "The import must preserve the separate raster bytes");
+    const restored = await (await checked(await processRequest("convert.markdown_source.to_docx", resultSource(markdown)))).json();
+    await save("escaped-alt-restored.docx", await resultFile(restored));
   });
 } finally {
   await rm(overlay, { recursive: true, force: true });

@@ -43,6 +43,9 @@ def prepare(directory):
     (directory / "linked-sized.md").write_text(
         f"# Linked image witness\n\n[![Linked raster](probe.png =35x17)]({TARGET})\n", encoding="utf-8"
     )
+    (directory / "escaped-alt.md").write_text(
+        "# Image description witness\n\n![Total \\] March](probe.png)\n", encoding="utf-8"
+    )
     (directory / "first-reply.md").write_text(
         f"## {HEADING} {{#docwen-first-target}}\n\n[{LEFT}](#docwen-first-target)\n\n"
         f"[{AMBIGUOUS}](#repeated-heading-witness)\n", encoding="utf-8"
@@ -95,7 +98,7 @@ def inspect(path, case):
             return report
 
         alt = {"inline": "Inline raster", "quoted": "Quoted raster", "quoted-with-definition": "Quoted raster",
-               "linked": "Linked raster", "linked-sized": "Linked raster"}[case]
+               "linked": "Linked raster", "linked-sized": "Linked raster", "escaped-alt": "Total ] March"}[case]
         drawings = [
             item for item in document.iter(W + "drawing") if any(
                 prop.get("descr") == alt for prop in item.iter(WP + "docPr")

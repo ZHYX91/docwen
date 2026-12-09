@@ -27,6 +27,9 @@ node "$driver/dsh.mjs" "$consumer" "$FIXTURES" "$EVIDENCE" || status=1
 for case in linked navigation; do
   python3 -B "$driver/fixtures.py" inspect "$case" "$EVIDENCE/$case.docx" > "$EVIDENCE/$case.json" || status=1
 done
+for stage in initial restored; do
+  python3 -B "$driver/fixtures.py" inspect escaped-alt "$EVIDENCE/escaped-alt-$stage.docx" > "$EVIDENCE/escaped-alt-$stage.json" || status=1
+done
 
 npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund --save-exact playwright@1.62.1
 node "$RUNNER_TEMP/browser/node_modules/playwright/cli.js" install chromium
