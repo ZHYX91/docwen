@@ -19,6 +19,7 @@ from docwen_core.docx_parsing.format_features import (
 from docwen_core.docx_parsing.style_properties import resolve_run_formatting
 from docwen_core.docx_parsing.xml_ns import NS_W
 from docwen_core.docx_semantics_v3 import resource_less_image_marker
+from docwen_core.links import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.markdown_math import match_formula
 from docwen_core.text.markdown_literal import escape_markdown_literal
 from docwen_plugin_document.shared.word_metadata import run_metadata_is_valid
@@ -95,6 +96,26 @@ class _RenderedMathPart(str):
         part = super().__new__(cls, text)
         part.multiline_display = multiline_display
         return part
+
+
+class _ResourceLessImagePart(str):
+    """Keep a generated image carrier distinguishable from literal run text."""
+
+    linked: bool
+
+    def __new__(cls, *, linked: bool = False):
+        part = super().__new__(cls, RESOURCELESS_IMAGE_CARRIER)
+        part.linked = linked
+        return part
+
+
+def _join_paragraph_parts(parts: list[str]) -> str:
+    carriers = [part for part in parts if isinstance(part, _ResourceLessImagePart) and part.linked]
+    if not carriers:
+        return join_markdown_parts(parts)
+    remaining = [part for part in parts if not (isinstance(part, _ResourceLessImagePart) and part.linked)]
+    text = join_markdown_parts(remaining).strip()
+    return "\n\n".join([*carriers, text] if text else carriers)
 
 
 def _join_math_parts(parts: list[str]) -> str:
@@ -668,10 +689,17 @@ def _render_paragraph_run_segments(
             else:
                 for run in field[1]:
                     _handle_run(run)
-            hyperlink_segments = [join_markdown_parts(parts) for parts in segments]
+            hyperlink_segments = segments
         finally:
             segments = outer_segments
-        for index, text in enumerate(hyperlink_segments):
+        for index, parts in enumerate(hyperlink_segments):
+            label = []
+            for part in parts:
+                if isinstance(part, _ResourceLessImagePart):
+                    _append(_ResourceLessImagePart(linked=True))
+                else:
+                    label.append(part)
+            text = join_markdown_parts(label)
             if text:
                 _append(f"[{text}]({destination})" if url and not literal_text else text)
             if index < len(hyperlink_segments) - 1:
@@ -878,7 +906,7 @@ def _render_paragraph_run_segments(
                 image = image_renderer(child)
                 if "\n" in image and _parts():
                     _append("\n\n")
-                _append(image)
+                _append(_ResourceLessImagePart() if image == RESOURCELESS_IMAGE_CARRIER else image)
             elif tag == "tab":
                 _flush_text()
                 _parts().append(text_transform("\t") if text_transform is not None else "\t")
@@ -903,7 +931,7 @@ def _render_paragraph_run_segments(
         _flush_text()
 
     _process_children(element)
-    return [join_markdown_parts(parts) for parts in segments]
+    return [_join_paragraph_parts(parts) for parts in segments]
 
 
 def render_paragraph_runs(

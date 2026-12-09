@@ -264,7 +264,8 @@ OCR fragment contains the recognized content and the primary Markdown keeps the 
 With the default `image_mode=file`, authenticated DOCX captions bound to images and ordinary image anchors keep their image owner in
 the primary Markdown in all six observable combinations (`recognize_text=false` with either preservation value, plus
 `recognize_text=true` with either preservation value under each OCR placement). With preservation on, that owner is
-the exported image reference. With preservation off, it is the exact resource-less carrier `![image omitted]()`. A
+the exported image reference. With preservation off, it is the exact resource-less carrier `![image omitted]()`.
+For a hyperlinked image the carrier stands on its own line, followed by any remaining link text. A
 different presentation mode remains independent of resource preservation, but if it cannot retain the authenticated
 image owner the task fails closed; it cannot coerce either boolean, replace the owner with a comment, or silently move
 the owner. Under `main_md`, a

@@ -7,9 +7,12 @@ from typing import Any
 
 import pytest
 from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from PIL import Image
 
 from docwen_application.bundle_mapping import build_bundle_draft
+from docwen_core.docx_semantics_v3 import DocxSemanticsV3Recovery, resource_less_image_marker
 from docwen_core.markdown_extensions import MarkdownExtensions
 from docwen_core.models.file_ref import FileRef
 from docwen_core.models.request import ConversionRequest, OutputPolicy
@@ -249,6 +252,127 @@ def test_recovered_resource_less_owner_can_return_to_word_and_markdown(
         assert f"{owner_kind.title()}: Recovered illustration ^{owner_kind}-owner\n\n![image omitted]()" in result
     else:
         assert "![image omitted]() ^ordinary-owner" in result
+
+
+@pytest.mark.parametrize(
+    ("linked", "keep_images", "label"),
+    [(False, False, ""), (True, False, ""), (True, False, "Open chart"), (True, True, "")],
+    ids=["unlinked-omitted", "linked-omitted", "label-retained", "linked-retained"],
+)
+def test_linked_figure_omission_recovers_an_exact_standalone_carrier(
+    tmp_path: Path, round_trip_runtime: Any, linked: bool, keep_images: bool, label: str
+) -> None:
+    target = "https://example.invalid/chart"
+    image = tmp_path / "plot.png"
+    with Image.new("RGB", (4, 3), (32, 96, 160)) as picture:
+        picture.save(image)
+    markdown = tmp_path / "figure.md"
+    reference = "![Plot](plot.png)"
+    block = f"[{reference}]({target})" if linked else reference
+    markdown.write_bytes(f"Figure: March ^chart\n\n{block}\n".encode())
+    source_ref = FileRef(
+        path=str(markdown),
+        format="markdown",
+        category="document",
+        input_kind="document",
+        input_role="source",
+        logical_path="source.md",
+        media_type="text/markdown",
+    )
+    image_ref = FileRef(
+        path=str(image),
+        format="png",
+        category="image",
+        input_kind="resource",
+        input_role="linked_resource",
+        logical_path="plot.png",
+        media_type="image/png",
+    )
+    options = {"markdown_extensions": {"input": MarkdownExtensions.obsidian().to_dict()}}
+    source_word = _primary_path(
+        round_trip_runtime.execute(
+            ConversionRequest(
+                request_id="declared-picture-with-caption",
+                input_refs=[source_ref, image_ref],
+                target_format="docx",
+                output_policy=OutputPolicy(output_dir=str(tmp_path / "source-word")),
+                options=options,
+            )
+        )
+    )
+    if label:
+        document = Document(str(source_word))
+        [hyperlink] = document.element.xpath("//w:hyperlink[w:r/w:drawing]")
+        run = OxmlElement("w:r")
+        text = OxmlElement("w:t")
+        text.text = label
+        run.append(text)
+        hyperlink.append(run)
+        source_word = tmp_path / "word-with-label.docx"
+        document.save(str(source_word))
+
+    reverse = _run(
+        round_trip_runtime,
+        "linked-figure-image-omission",
+        source_word,
+        source_format="docx",
+        target_format="md",
+        output_dir=tmp_path / "markdown",
+        options={"to_md_keep_images": keep_images, "to_md_enable_ocr": False, "image_mode": "file"},
+    )
+    recovered = _primary_path(reverse)
+    output = recovered.read_text(encoding="utf-8")
+    warnings = [item for item in reverse.diagnostics if item.code == "DOCX2MD-IMAGE-OWNER-RESOURCE-OMITTED"]
+    resources = [item for item in reverse.artifacts if item.kind == "image"]
+    if keep_images:
+        assert not warnings
+        [resource] = resources
+        assert f"[![Plot]({resource.suggested_name})]({target})" in output
+        assert filesystem_path(resource.staging_path).read_bytes() == image.read_bytes()
+        return
+
+    assert [warning.artifact_id for warning in warnings] == [
+        next(item.artifact_id for item in reverse.artifacts if item.is_primary)
+    ]
+    assert not resources
+    assert "Figure: March ^chart\n\n![image omitted]()\n" in output
+    assert "[![image omitted]()](" not in output
+    if label:
+        assert f"![image omitted]()\n\n[{label}]({target})" in output
+    [figure] = analyze_markdown_semantics_v3(output, input_id="recovered").projection["targets"]
+    span = figure["object_range"]
+    assert output[span["start"] : span["end"]].strip() == "![image omitted]()"
+
+    restored = _primary_path(
+        round_trip_runtime.execute(
+            ConversionRequest(
+                request_id="declared-resource-less-caption",
+                input_refs=[
+                    FileRef(
+                        path=str(recovered),
+                        format="markdown",
+                        category="document",
+                        input_kind="document",
+                        input_role="source",
+                        logical_path="recovered.md",
+                        media_type="text/markdown",
+                    )
+                ],
+                target_format="docx",
+                output_policy=OutputPolicy(output_dir=str(tmp_path / "restored-word")),
+                options=options,
+            )
+        )
+    )
+    document = Document(str(restored))
+    [carrier] = [node for node in document.element.xpath("//w:p") if resource_less_image_marker(node) is not None]
+    caption = DocxSemanticsV3Recovery.load(restored, document).caption_for_object(carrier)
+    assert caption is not None and (caption.kind, caption.source_id) == ("figure", "chart")
+    assert not document.element.xpath("//w:drawing")
+    if label:
+        [link] = document.element.xpath("//w:hyperlink")
+        assert document.part.rels[link.get(qn("r:id"))].target_ref == target
+        assert "".join(link.xpath(".//w:t/text()")) == label
 
 
 @pytest.mark.parametrize(
