@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from docx import Document
 from docx.oxml.ns import qn
+from docx.shared import Inches
 
 from docwen_core.docx_resolved_numbering_recovery import ResolvedNumberingV4Recovery
 from docwen_core.docx_semantics_v3 import DocxSemanticsV3Recovery
@@ -31,7 +32,7 @@ from docwen_core.models.resolved_numbering import (
     ResolvedResourceOccurrence,
     canonicalize_numbering_plan,
 )
-from tests.integration._round_trip_helper import docx_to_md, md_to_docx
+from tests.integration._round_trip_helper import _primary_path, _run, docx_to_md, md_to_docx
 
 pytestmark = [pytest.mark.integration, pytest.mark.pr_gate]
 
@@ -140,6 +141,7 @@ def test_figure_captioned_multi_image_table_round_trips_as_native_table(
         ('![Illustration](plot.png\n "author title")', "plot.png"),
         ("![Illustration][photo]\n\n[photo]: plot.png", "plot.png"),
         ("![Illustration][photo]\n\n%%\n[photo]: withheld.png\n%%\n\n[photo]: plot.png", "plot.png"),
+        ("[![Illustration](plot.png)](https://example.invalid/figure)", "plot.png"),
     ],
 )
 def test_declared_figure_owns_its_image_through_the_shared_markdown_grammar(
@@ -182,17 +184,83 @@ def test_declared_figure_owns_its_image_through_the_shared_markdown_grammar(
     assert result.success, result.error
     output = Path(next(artifact.staging_path for artifact in result.artifacts if artifact.is_primary))
     document = Document(output)
-    [paragraph] = document.element.xpath("//w:p[w:r/w:drawing]")
+    [paragraph] = document.element.xpath("//w:p[.//w:drawing]")
     caption = DocxSemanticsV3Recovery.load(output, document).caption_for_object(paragraph)
     assert caption is not None
     assert (caption.kind, caption.source_id, caption.title) == ("figure", "chart", "March")
     assert caption.object_elements == (paragraph,)
-    [drawing] = document.inline_shapes
-    relationship = drawing._inline.graphic.graphicData.pic.blipFill.blip.embed
+    [drawing] = paragraph.xpath(".//wp:inline")
+    relationship = drawing.graphic.graphicData.pic.blipFill.blip.embed
     assert relationship is not None and document.part.related_parts[relationship].blob == png
 
     recovered = docx_to_md(round_trip_runtime, output, tmp_path / "recovered")
-    assert "Figure: March ^chart\n\n![Illustration](" in recovered
+    if image_source.startswith("["):
+        [hyperlink] = paragraph.xpath("./w:hyperlink[w:r/w:drawing]")
+        assert document.part.rels[hyperlink.get(qn("r:id"))].target_ref == "https://example.invalid/figure"
+        assert "Figure: March ^chart\n\n[![Illustration](" in recovered
+        assert "](https://example.invalid/figure)" in recovered
+    else:
+        assert "Figure: March ^chart\n\n![Illustration](" in recovered
+
+
+@pytest.mark.parametrize("separator,expected_breaks", [(" ", 0), ("  \n", 1)])
+def test_inline_picture_round_trip_does_not_add_a_break(
+    round_trip_runtime: Any, tmp_path: Path, separator: str, expected_breaks: int
+) -> None:
+    image = tmp_path / "photo.png"
+    image.write_bytes(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNUSFjAwMDAxAAGAA0qASTlOPBgAAAAAElFTkSuQmCC"
+        )
+    )
+    markdown = tmp_path / "inline.md"
+    markdown.write_bytes(f"Before ![Alt](photo.png){separator}after.\n".encode())
+    output = md_to_docx(round_trip_runtime, markdown, tmp_path / "word")
+    result = _run(
+        round_trip_runtime,
+        "recovered-inline-picture",
+        output,
+        source_format="docx",
+        target_format="md",
+        output_dir=tmp_path / "recovered",
+        options={"image_link_style": "markdown_embed"},
+    )
+    recovered = _primary_path(result)
+    recovered_text = recovered.read_text(encoding="utf-8")
+    assert "Before ![Alt](" in recovered_text
+    assert "after." in recovered_text
+    repeated = md_to_docx(round_trip_runtime, recovered, tmp_path / "repeated")
+    for path in (output, repeated):
+        document = Document(path)
+        [paragraph] = document.element.xpath("//w:p[w:r/w:drawing]")
+        assert [item.text for item in paragraph.xpath("./w:r/w:t")] == (
+            ["Before ", " after."] if not expected_breaks else ["Before ", "after."]
+        )
+        assert len(paragraph.xpath(".//w:br")) == expected_breaks
+
+
+def test_quoted_multiline_sized_image_keeps_quote_on_word_round_trip(round_trip_runtime: Any, tmp_path: Path) -> None:
+    image = tmp_path / "photo.png"
+    image.write_bytes(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNUSFjAwMDAxAAGAA0qASTlOPBgAAAAAElFTkSuQmCC"
+        )
+    )
+    markdown = tmp_path / "quote.md"
+    markdown.write_bytes(b"> ![Figure](photo.png\n> =20x10)\n>\n> quoted tail.\n")
+    output = md_to_docx(round_trip_runtime, markdown, tmp_path / "word")
+    document = Document(output)
+    [picture] = document.inline_shapes
+    assert (picture.width, picture.height) == (Inches(20 / 96), Inches(10 / 96))
+    [image_paragraph] = document.element.xpath("//w:p[w:r/w:drawing]")
+    [prose_paragraph] = document.element.xpath("//w:p[w:r/w:t = 'quoted tail.']")
+    image_style = image_paragraph.xpath("./w:pPr/w:pStyle/@w:val")
+    assert image_style and image_style == prose_paragraph.xpath("./w:pPr/w:pStyle/@w:val")
+    recovered = docx_to_md(
+        round_trip_runtime, output, tmp_path / "recovered", options={"image_link_style": "markdown_embed"}
+    )
+    assert "\n> ![Figure](" in recovered
+    assert "\n> quoted tail." in recovered
 
 
 def test_direct_number_suite_standalone_caption_round_trips_without_inventing_carrier(

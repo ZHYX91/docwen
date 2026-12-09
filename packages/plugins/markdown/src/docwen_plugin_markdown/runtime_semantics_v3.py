@@ -25,6 +25,7 @@ from typing import Any, Literal
 from docwen_core.docx_semantics_v3 import fenced_source_identity_from_mapping_v3
 from docwen_core.markdown_extensions import MarkdownExtensions
 from docwen_plugin_markdown import number_suite_direct_semantics
+from docwen_plugin_markdown.common_utils import is_single_image_inline
 from docwen_plugin_markdown.document_semantics_v3 import (
     MarkdownSemanticsV3Analysis,
     analyze_markdown_semantics_v3,
@@ -844,13 +845,7 @@ def _plain_children(children: list[dict[str, Any]]) -> str:
 
 
 def _is_image_paragraph(node: dict[str, Any]) -> bool:
-    meaningful = [
-        item
-        for item in node.get("children", [])
-        if item.get("type") not in {"softbreak", "linebreak"}
-        and (item.get("type") != "text" or str(item.get("raw", "")).strip())
-    ]
-    return len(meaningful) == 1 and meaningful[0].get("type") == "image"
+    return is_single_image_inline(node.get("children", []))
 
 
 def _iter_marker_nodes(nodes: list[dict[str, Any]]):

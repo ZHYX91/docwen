@@ -349,8 +349,13 @@ def parse_markdown_image(
 def is_standalone_markdown_image(
     source: str, definitions: Mapping[str, MarkdownReferenceDefinition] | None = None
 ) -> bool:
-    """Recognize one complete Markdown image with a resource destination."""
+    """Recognize an image with a resource destination, optionally as the whole label of a link."""
     inline = source.strip()
+    if inline.startswith("["):
+        link = parse_inline_link(inline, 0, image=False)
+        if link is None or link.end != len(inline):
+            return False
+        inline = link.label.strip()
     image = parse_markdown_image(inline, 0, definitions={} if definitions is None else definitions)
     if image is None or image.end != len(inline):
         return False

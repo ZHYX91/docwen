@@ -46,6 +46,7 @@ from docwen_core.models.semantic_document import (
 )
 from docwen_core.text.heading_merge import HALFWIDTH_HEADING_MERGE_PUNCTUATION
 from docwen_plugin_markdown.callouts import add_callout_comment
+from docwen_plugin_markdown.common_utils import is_single_image_inline
 from docwen_plugin_markdown.html_text import project_html_block_text
 from docwen_plugin_markdown.renderer_inlines import (
     extract_text_content,
@@ -316,7 +317,7 @@ class MdToDocxRenderer:
         self._semantic_v3_session = semantic_v3_session
         self._resolved_numbering_session = resolved_numbering_session
         self._pending_resolved_captions: list[tuple[Any, tuple[Any, ...], ResolvedDocumentTarget, bool]] = []
-        self._resolved_caption_paragraphs: set[Any] = set()
+        self._caption_paragraphs: set[Any] = set()
         if semantic_v3_session is not None and resolved_numbering_session is not None:
             raise ValueError("v3 and resolved-v4 DOCX sessions are mutually exclusive")
         # Both routes share the already-frozen, profile-free ordinary-anchor
@@ -602,7 +603,6 @@ class MdToDocxRenderer:
         else:
             caption.add_run(target.authored_text)
         self._pending_resolved_captions.append((caption, object_elements, target, has_resolved_inline))
-        self._resolved_caption_paragraphs.add(caption._p)
         return caption
 
     # ═══════════════════════════════════════════════════════════════════
@@ -621,7 +621,7 @@ class MdToDocxRenderer:
             return None
 
         children = node.get("children", [])
-        image_only = self._is_image_only_paragraph(children)
+        image_only = is_single_image_inline(children)
         body_style = self._paragraph_style(image_only=image_only)
         p = self._doc.add_paragraph(style=body_style)
         if not image_only and self._quote_depth == 0 and self._body_paragraph_format is not None:
@@ -637,7 +637,7 @@ class MdToDocxRenderer:
         if carrier:
             append_resource_less_image_marker(p)
         elif children:
-            self._render_body_inline_children(p, children)
+            self._render_body_inline_children(p, children, standalone_image=image_only)
             if not image_only and self._quote_depth == 0 and self._body_run_format is not None:
                 self._body_run_format.apply_to(p)
         resolved_target = self._resolved_caption_target(node)
@@ -1030,11 +1030,10 @@ class MdToDocxRenderer:
                     style = self._quote_styles.get(style_level)
                     for item in items:
                         if hasattr(item, "_p"):
-                            if (
-                                item._p not in self._resolved_caption_paragraphs
-                                and child.get("type") in {"paragraph", "block_text"}
-                                and not self._is_image_only_paragraph(child.get("children", []))
-                            ):
+                            if item._p not in self._caption_paragraphs and child.get("type") in {
+                                "paragraph",
+                                "block_text",
+                            }:
                                 apply_quote_style(item, style=style, level=style_level)
                             else:
                                 apply_quote_container_accent(item, style=style)
@@ -1677,6 +1676,7 @@ class MdToDocxRenderer:
         )
 
     def _style_semantic_caption(self, paragraph, kind: str):
+        self._caption_paragraphs.add(paragraph._p)
         managed_style = self._caption_styles.get(kind)
         if managed_style is not None:
             paragraph.style = managed_style
@@ -1726,7 +1726,9 @@ class MdToDocxRenderer:
             source_end=int(node["source_end"]),
         )
 
-    def _render_body_inline_children(self, paragraph, children: list[dict[str, Any]]) -> None:
+    def _render_body_inline_children(
+        self, paragraph, children: list[dict[str, Any]], *, standalone_image: bool = False
+    ) -> None:
         has_request_semantics = _contains_request_semantics(children)
         if self._formatting_mode == "minimal" and not has_request_semantics:
             text = extract_text_content(children)
@@ -1743,6 +1745,7 @@ class MdToDocxRenderer:
                 code_font=self._code_font,
                 code_bg_color=self._code_bg_color,
                 renderer_instance=self,
+                standalone_image=standalone_image,
             )
 
     def _paragraph_style(self, *, image_only: bool):
@@ -1760,16 +1763,6 @@ class MdToDocxRenderer:
         if self._body_style is None or self._body_style.style_id == normal_id:
             return self._body_managed_style
         return self._body_style
-
-    @staticmethod
-    def _is_image_only_paragraph(children: list[dict[str, Any]]) -> bool:
-        meaningful = [
-            child
-            for child in children
-            if child.get("type") not in {"softbreak", "linebreak"}
-            and (child.get("type") != "text" or str(child.get("raw", "") or child.get("text", "")).strip())
-        ]
-        return len(meaningful) == 1 and meaningful[0].get("type") == "image"
 
     def _is_three_line_table(self) -> bool:
         key = (self._table_style_key or "").strip().lower()

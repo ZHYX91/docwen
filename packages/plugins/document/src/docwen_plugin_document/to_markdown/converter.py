@@ -2344,6 +2344,8 @@ class DocxToMarkdownConverter:
 
         Returns (refs, infos) so the caller can attach OCR text.
         """
+        from docx.oxml.ns import qn
+
         from docwen_core.docx_parsing.image_extraction import (
             extract_images_from_element,
         )
@@ -2362,14 +2364,22 @@ class DocxToMarkdownConverter:
         image_mode = export_modes["image_extraction_mode"]
         if image_mode not in {"file", "base64", "embed", "omit"}:
             image_mode = "file"
-        image_link_style = "markdown_embed" if prefer_source_names else self._request_policy.image_link_style
+
+        def image_link_style(info: Any) -> str:
+            # Markdown link labels accept standard image syntax without a second set of link brackets.
+            source_element = info.source_element
+            if prefer_source_names or (
+                source_element is not None and next(source_element.iterancestors(qn("w:hyperlink")), None) is not None
+            ):
+                return "markdown_embed"
+            return self._request_policy.image_link_style
 
         if preserve_resources:
             refs = [
                 generate_image_markdown(
                     image_path=self._image_markdown_path(info, image_mode),
                     image_mode=image_mode,
-                    image_link_style=image_link_style,
+                    image_link_style=image_link_style(info),
                     alt_text=info.alt,
                     export_semantics=self._request_policy.export,
                 )

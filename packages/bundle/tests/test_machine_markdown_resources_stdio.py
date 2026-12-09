@@ -243,6 +243,41 @@ def test_stdio_authenticates_first_blockquote_after_bom(tmp_path, convert):
     assert _input(source, "markdown", "text/markdown") == source_input
 
 
+def test_stdio_default_word_round_trip_keeps_drawing_in_link_label(tmp_path, convert):
+    image = tmp_path / "photo.png"
+    Image.new("RGB", (12, 6), "navy").save(image)
+    source = tmp_path / "source.md"
+    url = "https://example.invalid/badge"
+    source.write_text(f"Before [badge ![Alt](photo.png) text]({url}) after.\n", encoding="utf-8")
+    word = convert(
+        MARKDOWN_CAPABILITY,
+        [_input(source, "markdown", "text/markdown"), _input(image, "photo", "image/png", linked=True)],
+        tmp_path / "word",
+        {},
+    )
+    exported = convert(
+        "convert.docx.to_markdown",
+        [_input(word, "word", DOCX_MEDIA_TYPE)],
+        tmp_path / "markdown",
+        {},
+    )
+    [resource] = list(exported.parent.glob("*.png"))
+    assert f"[badge ![Alt]({resource.name}) text]({url})" in exported.read_text(encoding="utf-8")
+    result = convert(
+        MARKDOWN_CAPABILITY,
+        [_input(exported, "markdown", "text/markdown"), _input(resource, "photo", "image/png", linked=True)],
+        tmp_path / "restored",
+        {},
+    )
+
+    assert _embedded_images(result) == [image.read_bytes()]
+    document = Document(str(result))
+    [link] = [element for element in document.element.iter(qn("w:hyperlink")) if element.xpath(".//w:drawing")]
+    relationship_id = link.get(qn("r:id"))
+    assert relationship_id
+    assert document.part.rels[relationship_id].target_ref == url
+
+
 def test_stdio_resolves_explicit_anchors_on_identical_heading_titles(tmp_path, convert):
     source = tmp_path / "replies.md"
     source.write_text(

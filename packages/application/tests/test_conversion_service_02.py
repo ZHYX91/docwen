@@ -156,6 +156,26 @@ def test_docx_to_markdown_declares_document_resource_graph_and_preserves_images(
     assert "preserve_resources" not in controller.requests[-1].options
 
 
+def test_docx_to_markdown_plan_rejects_sidecar_ocr_with_inline_base64(tmp_path: Path) -> None:
+    source = tmp_path / "source.docx"
+    source.write_bytes(b"docx fixture")
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    service = ConversionService(_Controller(), _Committer())
+    request = _request(
+        source,
+        staging,
+        capability_id=DOCX_TO_MARKDOWN_CAPABILITY_ID,
+        media_type=DOCX_MEDIA_TYPE,
+        options={"image_mode": "base64", "recognize_text": True, "ocr_placement": "image_md"},
+    )
+
+    with pytest.raises(ConversionServiceError) as error:
+        service.plan(request)
+    assert error.value.code == "option_value_invalid"
+    assert not list(staging.iterdir())
+
+
 @pytest.mark.parametrize(
     ("capability_id", "media_type", "expected_defaults"),
     [

@@ -148,12 +148,13 @@ The declared-source converter accepts `data:image/<type>;base64,...` in Markdown
 JPEG (including `image/jpg`), GIF, BMP, and TIFF. The decoded bytes must match the declared image type and
 fit within 10 MiB per image. The converter materializes valid inline images in its task workspace. Remote
 images remain outside the declared-source capability. Word-to-Markdown emits standard embedded Markdown image
-syntax for inline Base64 data. The `image_link_style` option controls links to separate image files.
+syntax for inline Base64 data and images within a hyperlink. The `image_link_style` option controls standalone
+references to separate image files.
 
 Markdown 图片语法中的 Base64 内联图像属于源文档，无需另行声明 `linked_resource`。支持 PNG、JPEG
 （含 `image/jpg`）、GIF、BMP、TIFF。图像内容须与声明的类型一致，每张解码后不得超过 10 MiB。
-转换器在任务工作区处理有效的内联图像。此入口不下载远程图片。Word 转 Markdown 时用标准 Markdown
-嵌图语法写入 Base64 数据，`image_link_style` 只决定独立图片文件的链接写法。
+转换器在任务工作区处理有效的内联图像。此入口不下载远程图片。Word 转 Markdown 时，Base64 图片和链接内的
+图片均使用标准 Markdown 嵌图语法。`image_link_style` 决定指向独立图片文件的普通引用写法。
 
 Input array order does not select the main document: the `source` role owns routing, source identity and
 resource-relative paths even when one or more `linked_resource` handles precede it. The declared role, kind,
@@ -253,6 +254,8 @@ exactly `K` image `resource` artifacts, each with one `resource_of/image` relati
 none. In every combination there is exactly one `primary` entry and no page fragment, page relation, or consumer
 Node instruction. `image_mode` controls Markdown presentation only and does not override either boolean or whether
 an exported image is a Bundle resource.
+
+Base64 images use `ocr_placement=main_md`. Specify `image_md` with a separate-file image mode to receive OCR fragments.
 
 With the default `image_mode=file`, authenticated DOCX captions bound to images and ordinary image anchors keep their image owner in
 the primary Markdown in all six observable combinations (`recognize_text=false` with either preservation value, plus

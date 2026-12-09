@@ -54,6 +54,17 @@ def resolve_conversion_options(
         if property_schema is None:
             continue
         _validate_option_value(key, value, property_schema)
+    if (
+        binding.capability_id == "convert.docx.to_markdown"
+        and effective.get("image_mode") == "base64"
+        and effective.get("ocr_placement") == "image_md"
+    ):
+        raise ConversionServiceError(
+            "invalid_request",
+            "option_value_invalid",
+            "Base64 images require OCR text in the primary Markdown document.",
+            details={"option_key": "ocr_placement"},
+        )
     return deepcopy(effective)
 
 

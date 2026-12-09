@@ -26,6 +26,24 @@ from docwen_core.text.heading_numbering import (
 )
 from docwen_plugin_markdown.mistune_extensions import create_extended_markdown
 
+
+def is_single_image_inline(children: list[dict[str, Any]]) -> bool:
+    """Recognize one visually standalone image, including a single ordinary link wrapper."""
+
+    def meaningful(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            node
+            for node in nodes
+            if node.get("type") not in {"softbreak", "linebreak"}
+            and (node.get("type") != "text" or str(node.get("raw", "") or node.get("text", "")).strip())
+        ]
+
+    visible = meaningful(children)
+    if len(visible) == 1 and visible[0].get("type") == "link":
+        visible = meaningful(visible[0].get("children", []))
+    return len(visible) == 1 and visible[0].get("type") == "image"
+
+
 # ── File reading ───────────────────────────────────────────────────────
 
 

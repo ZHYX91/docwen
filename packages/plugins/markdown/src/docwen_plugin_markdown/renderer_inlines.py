@@ -44,6 +44,8 @@ def render_inlines(
     override_style: bool = False,
     strip_formatting: bool = False,
     renderer_instance: Any = None,
+    *,
+    standalone_image: bool = False,
 ) -> None:
     """Render inline children into a paragraph or heading element.
 
@@ -112,7 +114,7 @@ def render_inlines(
                 strip_formatting=strip_formatting,
             )
         elif ctype == "image":
-            _render_image(parent, child, renderer_instance)
+            _render_image(parent, child, renderer_instance, inline=not standalone_image)
         elif ctype in ("linebreak", "softbreak"):
             add_word_soft_break(parent)
         elif ctype in ("inline_math", "block_math"):
