@@ -24,13 +24,7 @@ jobs:
             node: '24.19.0'
     env:
       DRIVER: ${{ github.workspace }}/verification
-      EVIDENCE: ${{ runner.temp }}/evidence
-      FIXTURES: ${{ runner.temp }}/fixtures
       QT_QPA_PLATFORM: offscreen
-      DOCWEN_DATA_DIR: ${{ runner.temp }}/docwen/data
-      DOCWEN_CONFIG_DIR: ${{ runner.temp }}/docwen/config
-      DOCWEN_RUNTIME_ROOT: ${{ runner.temp }}/docwen/runtime
-      DOCWEN_LOG_DIR: ${{ runner.temp }}/docwen/log
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -41,6 +35,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/evidence"
+          FIXTURES="$RUNNER_TEMP/fixtures"
+          printf '%s\n' "EVIDENCE=$EVIDENCE" "FIXTURES=$FIXTURES" \
+            "DOCWEN_DATA_DIR=$RUNNER_TEMP/docwen/data" "DOCWEN_CONFIG_DIR=$RUNNER_TEMP/docwen/config" \
+            "DOCWEN_RUNTIME_ROOT=$RUNNER_TEMP/docwen/runtime" "DOCWEN_LOG_DIR=$RUNNER_TEMP/docwen/log" >> "$GITHUB_ENV"
           mkdir "$EVIDENCE"
           cd "$DRIVER/core-consumer-validation"
           cp pins.json "$EVIDENCE/pins.json"
