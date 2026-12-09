@@ -1,0 +1,29 @@
+{
+  "core": {
+    "commit": "bdf27610fb4df67394ec19887303c872dbc3533e",
+    "linux_package": null
+  },
+  "dsh": {
+    "commit": "5977fcfac101ea34ada141fcaa0358f1ae16dff7",
+    "tree": "3e3597f686f44bbdb86fecab7653ce31aac6b485",
+    "package_sha256": "0aea61e2b337dcb8c7566288e1c3663dbbe0bf66dca8bd2505486e1c9fb9a3a8"
+  },
+  "gateway": {
+    "commit": "f1d0885ac4f662051d8b639861fc4ed0024d1297",
+    "package_sha256": "9e11a051753b089addd9af77b0b7c4a247e6e50a67f9a0c5f70881311da79fa1"
+  },
+  "assistant": {
+    "candidate_commit": null,
+    "release_commit": "9748e0d2957167cf509a9ba81342d0e824f3342a",
+    "version": "3.7.0",
+    "asset_id": 822730427,
+    "archive_sha256": "d8c6f360e6eb9c75dc17a14fb5591a7018e389a787298eb374021be338f46eb2",
+    "files": {
+      "main.js": "c0c8deda2ac3d3cbce05da1d27496cc42945711765e123b74581b09e01a95e32",
+      "manifest.json": "712e944288ca3123cf405e99ddfb8b6202377ac2007cfe49ad963f59b36a4b6a",
+      "styles.css": "0673fccb9349577073709ce078497126ad6ea6484f6763eb063049457b2a8387"
+    },
+    "obsidian_version": "1.15.1",
+    "obsidian_deb_sha256": "f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec"
+  }
+}

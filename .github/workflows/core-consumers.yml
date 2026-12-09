@@ -1,0 +1,176 @@
+name: DocWen Core candidate with frozen consumers
+
+on:
+  push:
+    branches: [verify/core-consumers-20261209]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  real-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: dsh
+            node: '26.13.1'
+          - host: gateway
+            node: '24.23.0'
+          - host: assistant
+            node: '24.19.0'
+    env:
+      DRIVER: ${{ github.workspace }}/verification
+      EVIDENCE: ${{ runner.temp }}/evidence
+      FIXTURES: ${{ runner.temp }}/fixtures
+      QT_QPA_PLATFORM: offscreen
+      DOCWEN_DATA_DIR: ${{ runner.temp }}/docwen/data
+      DOCWEN_CONFIG_DIR: ${{ runner.temp }}/docwen/config
+      DOCWEN_RUNTIME_ROOT: ${{ runner.temp }}/docwen/runtime
+      DOCWEN_LOG_DIR: ${{ runner.temp }}/docwen/log
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: verification
+          persist-credentials: false
+      - name: Read frozen test inputs
+        id: pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$EVIDENCE"
+          cd "$DRIVER/core-consumer-validation"
+          cp pins.json "$EVIDENCE/pins.json"
+          python3 -B fixtures.py prepare "$FIXTURES"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, re
+          with open('pins.json', encoding='utf-8') as stream:
+              pins = json.load(stream)
+          for name in ('core', 'dsh', 'gateway'):
+              commit = pins[name]['commit']
+              assert re.fullmatch(r'[a-f0-9]{40}', commit), f'{name} must be a reviewed exact commit'
+              print(f'{name}={commit}')
+          package = pins['core']['linux_package']
+          if package is not None:
+              assert all(isinstance(package[key], int) and package[key] > 0 for key in ('run_id', 'artifact_id'))
+              assert re.fullmatch(r'[a-f0-9]{64}', package['archive_sha256'])
+              print(f"core_run={package['run_id']}")
+              print(f"core_artifact={package['artifact_id']}")
+          candidate = pins['assistant']['candidate_commit']
+          if candidate is not None:
+              assert re.fullmatch(r'[a-f0-9]{40}', candidate)
+              print(f'assistant_candidate={candidate}')
+          PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.pins.outputs.core }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        if: steps.pins.outputs.core_artifact == ''
+        with:
+          version: '0.12.0'
+          python-version: '3.12.13'
+          enable-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        if: steps.pins.outputs.core_artifact != ''
+        with:
+          artifact-ids: ${{ steps.pins.outputs.core_artifact }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.pins.outputs.core_run }}
+          path: ${{ runner.temp }}/core-package
+      - name: Resolve and verify the same Core candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_CORE: ${{ steps.pins.outputs.core }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C engine rev-parse HEAD)" = "$EXPECTED_CORE"
+          package_sha="$(jq -r '.core.linux_package.archive_sha256 // empty' "$EVIDENCE/pins.json")"
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("engine/pyproject.toml", "rb"))["project"]["version"])')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir -p "$RUNNER_TEMP/core-cli" "$DOCWEN_DATA_DIR" "$DOCWEN_CONFIG_DIR" "$DOCWEN_RUNTIME_ROOT" "$DOCWEN_LOG_DIR"
+          if [[ -n "$package_sha" ]]; then
+            run_id="$(jq -r '.core.linux_package.run_id' "$EVIDENCE/pins.json")"
+            artifact_id="$(jq -r '.core.linux_package.artifact_id' "$EVIDENCE/pins.json")"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.head_sha')" = "$EXPECTED_CORE"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" --jq '.workflow_run.id')" = "$run_id"
+            archive="$RUNNER_TEMP/core-package/DocWenCLI-$version-linux-x64.tar.gz"
+            echo "$package_sha  $archive" | sha256sum --check --strict
+            tar -xzf "$archive" -C "$RUNNER_TEMP/core-cli" --no-same-owner
+            cli="$RUNNER_TEMP/core-cli/DocWenCLI-$version-linux-x64/DocWenCLI"
+            kind=verified-linux-candidate-package
+          else
+            uv sync --frozen --project engine
+            cli="$RUNNER_TEMP/core-cli/DocWenCLI"
+            cp engine/.venv/bin/docwen "$cli"
+            chmod 700 "$cli"
+            kind=frozen-source-launcher
+          fi
+          test -f "$cli" && test -x "$cli" && test ! -L "$cli"
+          sys_version="$("$cli" --version)"
+          [[ "$sys_version" == *"$version"* ]]
+          printf '%s\n' "CORE_CLI=$cli" "CORE_VERSION=$version" >> "$GITHUB_ENV"
+          jq -n --arg kind "$kind" --arg driver "$GITHUB_SHA" --arg commit "$EXPECTED_CORE" \
+            --arg tree "$(git -C engine rev-parse 'HEAD^{tree}')" --arg version "$version" \
+            --arg archiveSha256 "$package_sha" --arg lockSha256 "$(sha256sum engine/uv.lock | cut -d' ' -f1)" \
+            --arg executableSha256 "$(sha256sum "$cli" | cut -d' ' -f1)" \
+            '{$kind,$driver,$commit,$tree,$version,$archiveSha256,$lockSha256,$executableSha256}' > "$EVIDENCE/core.json"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: matrix.host == 'dsh'
+        with:
+          repository: ZHYX91/docwen-dsh
+          ref: ${{ steps.pins.outputs.dsh }}
+          path: consumer
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: matrix.host == 'gateway'
+        with:
+          repository: ZHYX91/docwen-openclaw
+          ref: ${{ steps.pins.outputs.gateway }}
+          path: consumer
+          persist-credentials: false
+      - name: Real Harness callback, stock host suite and Chromium
+        if: matrix.host == 'dsh'
+        shell: bash
+        run: bash "$DRIVER/core-consumer-validation/run-dsh.sh" "$GITHUB_WORKSPACE/consumer"
+      - name: Real Gateway with published-format and regression probes
+        if: matrix.host == 'gateway'
+        shell: bash
+        run: bash "$DRIVER/core-consumer-validation/run-gateway.sh" "$GITHUB_WORKSPACE/consumer"
+      - name: Real Obsidian with the immutable Assistant release
+        if: matrix.host == 'assistant'
+        shell: bash
+        run: bash "$DRIVER/core-consumer-validation/run-assistant.sh"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: ${{ !cancelled() && matrix.host == 'assistant' && steps.pins.outputs.assistant_candidate != '' }}
+        with:
+          repository: ZHYX91/obsidian-docwen-assistant
+          ref: ${{ steps.pins.outputs.assistant_candidate }}
+          path: assistant-candidate
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ !cancelled() && matrix.host == 'assistant' && steps.pins.outputs.assistant_candidate != '' }}
+        with:
+          node-version-file: assistant-candidate/.node-version
+          package-manager-cache: false
+      - name: Real Obsidian with the pinned Assistant development candidate
+        if: ${{ !cancelled() && matrix.host == 'assistant' && steps.pins.outputs.assistant_candidate != '' }}
+        shell: bash
+        run: bash "$DRIVER/core-consumer-validation/run-assistant.sh" "$GITHUB_WORKSPACE/assistant-candidate"
+      - name: Retain synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: core-consumers-${{ matrix.host }}-${{ steps.pins.outputs.core }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
+          if-no-files-found: error
