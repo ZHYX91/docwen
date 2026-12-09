@@ -591,6 +591,10 @@ def format_image_link(
     ``markdown_embed`` → ``![alt](target)``
     ``markdown_link`` → ``[alt](target)``
     """
+    if not raw_resource_path and target.startswith("data:image/") and target.find(";base64,", 0, 64) >= 0:
+        # A data URI contains its image bytes. Resource-link styles target separate files.
+        label = alt.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+        return f"![{label}]({target})"
     normalized = _normalize_link_style(style)
     if normalized == "wiki_embed":
         return f"![[{target}]]"

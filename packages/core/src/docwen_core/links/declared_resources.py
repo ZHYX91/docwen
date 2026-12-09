@@ -129,7 +129,7 @@ class DeclaredResourceResolver:
 
         if images or raw_wiki_links:
             _map_visible_markdown(
-                source,
+                source.removeprefix("\ufeff"),
                 collect,
                 protect_source_comments=True,
                 structural_tables=structural_tables,
@@ -183,6 +183,10 @@ class DeclaredResourceResolver:
             raise DeclaredResourceError("inline image is not a supported base64 raster within the size limit")
         self._inline_paths[identity] = path
         return path
+
+    def owns_inline_image(self, path: str) -> bool:
+        """Identify an inline raster already validated for this request."""
+        return path in self._inline_paths.values()
 
     def resolve_wiki_link(self, authored_token: str, target: str) -> str | None:
         """Return the authenticated navigation URI for one authored WikiLink."""

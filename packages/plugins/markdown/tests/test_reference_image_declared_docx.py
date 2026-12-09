@@ -105,6 +105,28 @@ def test_linked_image_embeds_the_bound_resource_inside_its_hyperlink(
     assert not list(hyperlink.iter(qn("w:br")))
 
 
+@pytest.mark.parametrize("fallback", ["extract_text", "keep", "extract_address"])
+def test_unresolved_linked_image_uses_the_configured_fallback_without_private_paths(
+    fallback: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "![Diagram](active.png =20x10)"
+    link = f'[**See** {token} details](#missing "source title")'
+    document = _assert_authenticated_images(
+        f"{link}\n\n![other](active.png)\n",
+        token,
+        tmp_path,
+        monkeypatch,
+        check_original_ast=False,
+        fallback=fallback,
+    )
+    assert not document._element.xpath("//w:hyperlink")
+    paragraphs = document.paragraphs
+    expected = {"extract_text": "See  details", "keep": link, "extract_address": "#missing"}
+    assert any(paragraph.text == expected[fallback] for paragraph in paragraphs)
+    assert "{{IMAGE@" not in document._element.xml
+    assert "{{DOCWENIMAGE@" not in document._element.xml
+
+
 def _assert_authenticated_images(
     source: str,
     token: str,
@@ -112,6 +134,7 @@ def _assert_authenticated_images(
     monkeypatch: pytest.MonkeyPatch,
     *,
     check_original_ast: bool = True,
+    fallback: str = "extract_text",
 ) -> DocumentObject:
     source_path = tmp_path / "source.md"
     source_path.write_bytes(source.encode("utf-8"))
@@ -160,7 +183,7 @@ def _assert_authenticated_images(
     context = FakeExecutionContext(
         request,
         FakeWorkspaceHandle(str(source_path), str(tmp_path), tuple(request.input_refs)),
-        FakeConfigView(),
+        FakeConfigView({"link": {"non_embed_links": {"markdown_hyperlink_fallback": fallback}}}),
         FakeProgressSink(),
         FakeCancellationTokenView(),
         FakePluginLogger(),
@@ -192,7 +215,7 @@ def _assert_authenticated_images(
         relationship_id = drawing.graphic.graphicData.pic.blipFill.blip.embed
         assert relationship_id is not None
         actual.append(hashlib.sha256(document.part.related_parts[relationship_id].blob).hexdigest())
-    assert actual == hashes
+    assert actual == (hashes if fallback == "extract_text" else hashes[1:])
     assert source_path.read_bytes() == source.encode("utf-8")
     return document
 

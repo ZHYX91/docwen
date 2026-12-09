@@ -132,14 +132,14 @@ class YamlLinkProjection:
                     label, target = self.links[token]
                     before = len(parent)
                     navigation = self.navigation_links.resolve(target) if self.navigation_links is not None else None
-                    if navigation is not None and navigation[0] is None:
-                        paragraph.add_run(navigation[1])
+                    if navigation is not None and navigation.anchor is None:
+                        paragraph.add_run(navigation.fallback_text)
                     else:
                         add_hyperlink(
                             paragraph,
                             target,
                             text=label,
-                            internal_anchor=navigation[0] if navigation is not None else None,
+                            internal_anchor=navigation.anchor if navigation is not None else None,
                             internal_target_hint=self.navigation_links.hints.get(target)
                             if self.navigation_links is not None
                             else None,

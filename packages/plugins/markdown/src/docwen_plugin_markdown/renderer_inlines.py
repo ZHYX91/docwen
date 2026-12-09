@@ -1058,14 +1058,16 @@ def embed_image(
     """
     if not src:
         return
+    declared_inline = False
     try:
-        path = (
-            Path(declared_resource_resolver.resolve(src))
-            if declared_resource_resolver is not None
-            else _resolve_image_path(src, source_dir)
-        )
+        if declared_resource_resolver is None:
+            path = _resolve_image_path(src, source_dir)
+        else:
+            physical = declared_resource_resolver.resolve(src)
+            declared_inline = declared_resource_resolver.owns_inline_image(physical)
+            path = Path(physical)
         if not path.is_file():
-            if fail_closed:
+            if declared_inline or fail_closed:
                 raise ValueError("authenticated resolved-v4 image staging path is missing")
             paragraph.add_run(f"[Image: {path.name}]").italic = True
             return
@@ -1082,7 +1084,7 @@ def embed_image(
         if alt:
             doc_pr.set("descr", alt)
         source_name = PureWindowsPath(unquote(urlsplit(src).path)).name
-        if source_name:
+        if source_name and not declared_inline:
             # ``title`` is a standard DrawingML property.  Keeping only the
             # basename avoids leaking an absolute source path while allowing
             # semantic round-trips to materialize a stable resource name.
@@ -1090,6 +1092,8 @@ def embed_image(
         if not inline:
             paragraph.add_run("\n")
     except Exception:
+        if declared_inline:
+            raise ValueError("inline raster could not be embedded in the Word document") from None
         if fail_closed:
             raise
         paragraph.add_run(f"[Image: {Path(src).name}]").italic = True
@@ -1215,6 +1219,23 @@ def plain_link_label(label: str) -> str:
 
     nodes = create_extended_markdown().inline(label, {})
     return "".join(segment.text for segment in _link_segments(nodes))
+
+
+def render_unlinked_label(
+    paragraph, children: list[dict[str, Any]], image_renderer: Callable[[Any, dict[str, Any]], None]
+) -> None:
+    """Write an unresolved link's visible label and drawings without a hyperlink."""
+    text: list[str] = []
+    for segment in _link_segments(children, include_images=True):
+        if segment.image is None:
+            text.append(segment.text)
+        else:
+            if text:
+                paragraph.add_run("".join(text))
+                text.clear()
+            image_renderer(paragraph, segment.image)
+    if text:
+        paragraph.add_run("".join(text))
 
 
 def serialize_inlines_to_markdown(children: list[dict[str, Any]]) -> str:

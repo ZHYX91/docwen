@@ -31,7 +31,7 @@ from docwen_core.links import (
     process_markdown_links,
     reject_declared_input_link_lookups,
 )
-from docwen_core.markdown_extensions import resolve_markdown_extensions
+from docwen_core.markdown_extensions import MarkdownExtensions, resolve_markdown_extensions
 from docwen_core.models.artifact import (
     ARTIFACT_KIND_PRIMARY,
     ArtifactManifest,
@@ -654,6 +654,27 @@ def _save_rendered_document(
     return targets
 
 
+def _prepare_source_body(
+    source: str,
+    link_config: LinkRuntimeConfig,
+    extensions: MarkdownExtensions,
+    *,
+    render_body: bool,
+    declared_inputs: bool,
+    cancellation_check: Callable[[], None],
+) -> tuple[dict[str, Any], str, DocxNavigationLinks]:
+    # Consume only the document signature. A BOM after YAML belongs to the body.
+    render_source = source.removeprefix("\ufeff")
+    yaml_dict, md_body = extract_yaml_front_matter(render_source)
+    cancellation_check()
+    # Declared resources cannot expand another Markdown document into the body.
+    navigation_links = DocxNavigationLinks(link_config, allow_implicit=declared_inputs or "![[" not in md_body)
+    if render_body and not extensions.captions_references:
+        body_start = len(render_source) - len(md_body)
+        md_body = navigation_links.mark_heading_ids(render_source, extensions)[body_start:]
+    return yaml_dict, md_body, navigation_links
+
+
 class MdToDocxConverter:
     """Convert Markdown to DOCX using the 5-stage template-driven pipeline.
 
@@ -944,20 +965,15 @@ class MdToDocxConverter:
             # ── Stage 1: YAML extraction ───────────────────────────────
             progress.report_progress(15.0, "Extracting YAML front matter")
             cancellable.check()
-            # Consume the complete document's signature only in this render
-            # projection. A leading U+FEFF after YAML is authored body text.
-            render_source = content.removeprefix("\ufeff")
-            yaml_dict, md_body = extract_yaml_front_matter(render_source)
-            cancellable.check()
             link_config = _request_link_config(context.config)
-            # Declared resources cannot expand another Markdown document into the body.
-            navigation_links = DocxNavigationLinks(
+            yaml_dict, md_body, navigation_links = _prepare_source_body(
+                content,
                 link_config,
-                allow_implicit=declared_resource_resolver is not None or "![[" not in md_body,
+                extensions,
+                render_body=render_body,
+                declared_inputs=declared_resource_resolver is not None,
+                cancellation_check=cancellable.check,
             )
-            if render_body and not direct_number_suite:
-                body_start = len(render_source) - len(md_body)
-                md_body = navigation_links.mark_heading_ids(render_source, extensions)[body_start:]
 
             # ── Stage 2: Preprocess & Parse ────────────────────────────
             progress.report_progress(20.0, "Preprocessing Markdown")

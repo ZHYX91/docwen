@@ -98,6 +98,7 @@ def _replace_markdown_images(
     declared_image: Callable[[str, str], str] | None = None,
     on_missing_embed: Callable[[], None] | None = None,
     cancellation_check: Callable[[], None] | None = None,
+    image_projection: Callable[[str, str], str] | None = None,
 ) -> str:
     """Apply the image policy to inline and defined reference occurrences."""
     normalized_mode = EmbeddedImageMode(mode)
@@ -145,6 +146,8 @@ def _replace_markdown_images(
                 replacement = escape_markdown_source_literal(original)
             else:
                 replacement = embedded
+                if image_projection is not None and embedded.startswith(f"{{{{IMAGE@{image_scope}:"):
+                    replacement = image_projection(original, embedded)
         else:
             replacement = original
         if in_table:
@@ -523,6 +526,19 @@ def process_markdown_links(
         protect_source_comments=protect_source_comments,
         cancellation_check=cancellation_check,
     )
+    image_aliases: dict[str, tuple[str, str]] = {}
+    image_alias_prefix = f"{{{{DOCWENIMAGE@{image_scope}:"
+    image_alias_re = re.compile(re.escape(image_alias_prefix) + r"[0-9]+\}\}")
+    retain_link_source = normalized_target == "docx" and image_scope is not None and hyperlink_projection is not None
+
+    def project_image(authored: str, embedded: str) -> str:
+        alias = f"{image_alias_prefix}{len(image_aliases)}}}}}"
+        image_aliases[alias] = (authored, embedded)
+        return alias
+
+    def authored_link(original: str) -> str:
+        return image_alias_re.sub(lambda match: image_aliases.get(match.group(), (match.group(), ""))[0], original)
+
     result = _map_visible_markdown(
         result,
         lambda segment: _replace_markdown_images(
@@ -538,6 +554,7 @@ def process_markdown_links(
             table_safe=table_safe,
             image_scope=image_scope,
             cancellation_check=cancellation_check,
+            image_projection=project_image if retain_link_source else None,
         ),
         include_front_matter=False,
         protect_source_comments=protect_source_comments,
@@ -552,6 +569,7 @@ def process_markdown_links(
         literal_projection=literal_projection,
         markdown_text_renderer=markdown_text_renderer,
         hyperlink_projection=hyperlink_projection,
+        authored_markdown_link=authored_link if image_aliases else None,
         wiki_mode=resolved_wiki_mode,
         wiki_hyperlink_fallback=link_config.wiki_hyperlink_fallback,
         markdown_hyperlink_fallback=link_config.markdown_hyperlink_fallback,
@@ -567,6 +585,8 @@ def process_markdown_links(
         extended_headings=extended_headings,
         cancellation_check=cancellation_check,
     )
+    if image_aliases:
+        result = image_alias_re.sub(lambda match: image_aliases.get(match.group(), ("", match.group()))[1], result)
     if table_safe:
         result = _escape_table_image_placeholder_pipes(result, image_scope)
     result, expansion_ranges = _restore_expansions_with_ranges(

@@ -6,6 +6,7 @@ import re
 import secrets
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote
 
@@ -20,6 +21,13 @@ from docwen_plugin_markdown.renderer_inlines import extract_text_content, plain_
 _HEADING_ID = re.compile(r"[ \t]+\{#([A-Za-z0-9-]{1,128})\}\Z")
 
 
+@dataclass(frozen=True, slots=True)
+class NavigationResolution:
+    anchor: str | None
+    fallback_mode: str
+    fallback_text: str
+
+
 class DocxNavigationLinks:
     """Resolve only unique rendered heading nodes, never ordinary ^block IDs."""
 
@@ -27,7 +35,7 @@ class DocxNavigationLinks:
         self.allow_implicit = allow_implicit
         self.config = config
         self.prefix = "docwen-navigation:" + secrets.token_hex(20)
-        self.links: dict[str, tuple[str, str]] = {}
+        self.links: dict[str, tuple[str, str, str]] = {}
         self.hints: dict[str, str] = {}
         self.targets: dict[str, str] = {}
         self.nodes: dict[int, tuple[str, str]] = {}
@@ -38,11 +46,12 @@ class DocxNavigationLinks:
         """Mint private tokens from authored ATX headings before link processing."""
         if "{#" not in source:
             return source
-        dialect = {
-            "extended_headings": extensions.extended_headings,
-            "structural_tables": extensions.structural_tables,
-        }
-        owners = markdown_source_owners(source, full_document=True, **dialect)
+        owners = markdown_source_owners(
+            source,
+            full_document=True,
+            extended_headings=extensions.extended_headings,
+            structural_tables=extensions.structural_tables,
+        )
         starts = [owner.start for owner in owners]
         marker_prefix = "DOCWENHEADING" + secrets.token_hex(20) + "X"
         while marker_prefix in source:
@@ -50,7 +59,9 @@ class DocxNavigationLinks:
         self._heading_marker_prefix = marker_prefix
         cursor = 0
         chunks: list[str] = []
-        for heading in markdown_heading_ranges(source, **dialect):
+        for heading in markdown_heading_ranges(
+            source, extended_headings=extensions.extended_headings, structural_tables=extensions.structural_tables
+        ):
             if heading.style != "atx":
                 continue
             title = source[heading.text_start : heading.text_end]
@@ -110,7 +121,7 @@ class DocxNavigationLinks:
         visible = plain_link_label(label)
         fallback = target if mode == "extract_address" else visible if mode == "extract_text" else original
         token = self.prefix + str(len(self.links))
-        self.links[token] = (unquote(target[1:]), fallback)
+        self.links[token] = (unquote(target[1:]), mode, fallback)
         self.hints[token] = target
         return f"[{label}](<{token}>)"
 
@@ -134,7 +145,7 @@ class DocxNavigationLinks:
                 visit(node.get("children", []))
 
         visit(nodes)
-        for fragment, _ in self.links.values():
+        for fragment, _mode, _fallback in self.links.values():
             if fragment in explicit_counts:
                 if explicit_counts[fragment] != 1:
                     continue
@@ -162,9 +173,9 @@ class DocxNavigationLinks:
         paragraph._p.insert(1 if paragraph._p.pPr is not None else 0, start)
         paragraph._p.append(end)
 
-    def resolve(self, target: str) -> tuple[str | None, str] | None:
+    def resolve(self, target: str) -> NavigationResolution | None:
         entry = self.links.get(target)
         if entry is None:
             return None
-        fragment, fallback = entry
-        return self.targets.get(fragment), fallback
+        fragment, mode, fallback = entry
+        return NavigationResolution(self.targets.get(fragment), mode, fallback)

@@ -93,8 +93,9 @@ class TestImageToMarkdownLinkStyleSemantics:
             assert "![sample](./sample.png)" in md_text
             assert "![[sample.png]]" not in md_text
 
-    def test_semantics_base64_wiki_embed_style(self, sample_png_path: Path) -> None:
-        """Base64 data-URI images also respect the link style config."""
+    @pytest.mark.parametrize("image_link_style", ["wiki_embed", "wiki_link", "markdown_embed", "markdown_link"])
+    def test_semantics_base64_always_embeds_bytes(self, sample_png_path: Path, image_link_style: str) -> None:
+        """Base64 always emits a displayable image."""
         from docwen_plugin_image.to_markdown.converter import (
             ImageToMarkdownConverter,
         )
@@ -104,32 +105,7 @@ class TestImageToMarkdownLinkStyleSemantics:
                 str(sample_png_path),
                 staging,
                 "md",
-                {"image_mode": "base64", "to_md_enable_ocr": False},
-            )
-            result = ImageToMarkdownConverter().convert(context)
-
-            assert result.success is True
-            md_text = Path(result.artifacts[0].staging_path).read_text(encoding="utf-8")
-            # wiki_embed base64: ![[data:image/png;base64,...]]
-            assert "![[data:image/png;base64," in md_text
-
-    def test_semantics_base64_markdown_embed_style(self, sample_png_path: Path) -> None:
-        """Base64 data-URI in markdown_embed style produces
-        ``![alt](data:...)`` links."""
-        from docwen_plugin_image.to_markdown.converter import (
-            ImageToMarkdownConverter,
-        )
-
-        with tempfile.TemporaryDirectory() as staging:
-            context = _build_fake_context(
-                str(sample_png_path),
-                staging,
-                "md",
-                {
-                    "image_mode": "base64",
-                    "image_link_style": "markdown_embed",
-                    "to_md_enable_ocr": False,
-                },
+                {"image_mode": "base64", "image_link_style": image_link_style, "to_md_enable_ocr": False},
             )
             result = ImageToMarkdownConverter().convert(context)
 

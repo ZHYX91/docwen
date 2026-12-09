@@ -1916,7 +1916,7 @@ class MdToDocxRenderer:
         strip_formatting: bool = False,
     ) -> None:
         """Delegate to standalone hyperlink helper."""
-        from docwen_plugin_markdown.renderer_inlines import _render_image, add_hyperlink
+        from docwen_plugin_markdown.renderer_inlines import _render_image, add_hyperlink, render_unlinked_label
 
         link_children = text if isinstance(text, list) else [{"type": "text", "raw": text}]
 
@@ -1931,13 +1931,19 @@ class MdToDocxRenderer:
                 renderer_instance=self,
             )
 
+        def render_label_image(target_paragraph, image: dict[str, Any]) -> None:
+            _render_image(target_paragraph, image, self, inline=True)
+
         anchor = None
         if self._navigation_links is not None:
             navigation = self._navigation_links.resolve(url)
             if navigation is not None:
-                anchor, fallback = navigation
+                anchor = navigation.anchor
                 if anchor is None:
-                    paragraph.add_run(fallback)
+                    if navigation.fallback_mode == "extract_text":
+                        render_unlinked_label(paragraph, link_children, render_label_image)
+                    else:
+                        paragraph.add_run(navigation.fallback_text)
                     return
         add_hyperlink(
             paragraph,
@@ -1953,7 +1959,7 @@ class MdToDocxRenderer:
             code_bg_color=self._code_bg_color,
             inline_code_properties=project_character_style_properties(self.inline_code_style, paragraph=paragraph),
             fallback_renderer=render_plain,
-            image_renderer=lambda paragraph, image: _render_image(paragraph, image, self, inline=True),
+            image_renderer=render_label_image,
         )
 
     def embed_image(

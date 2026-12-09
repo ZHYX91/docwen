@@ -178,22 +178,23 @@ def generate_image_markdown(
             image_path=image_path,
             export_semantics=export_semantics,
         )
+        return format_image_link(alt_text, target)
     elif image_mode == "embed":
         # Match the image plugin's local-placeholder semantics: keep a
         # relative reference rather than emitting a data URI.
         target = f"./{Path(image_path).name}"
     else:
         target = str(image_path)
-    return _format_link(alt_text, target, image_link_style, raw_resource_path=image_mode != "base64")
+    return _format_link(alt_text, target, image_link_style)
 
 
-def _format_link(alt: str, target: str, style: str, *, raw_resource_path: bool = True) -> str:
+def _format_link(alt: str, target: str, style: str) -> str:
     if style == "wiki_embed":
         return f"![[{target}]]"
     if style not in {"wiki_link", "markdown_embed", "markdown_link"}:
         style = "markdown_embed"
     label = (alt or target) if style == "markdown_link" else alt
-    return format_image_link(label, target, style=style, raw_resource_path=raw_resource_path)
+    return format_image_link(label, target, style=style, raw_resource_path=True)
 
 
 def build_image_ocr_sidecar(

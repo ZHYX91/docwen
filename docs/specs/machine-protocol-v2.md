@@ -147,11 +147,13 @@ An inline Base64 image in Markdown is part of the source document and needs no s
 The declared-source converter accepts `data:image/<type>;base64,...` in Markdown image syntax for PNG,
 JPEG (including `image/jpg`), GIF, BMP, and TIFF. The decoded bytes must match the declared image type and
 fit within 10 MiB per image. The converter materializes valid inline images in its task workspace. Remote
-images remain outside the declared-source capability.
+images remain outside the declared-source capability. Word-to-Markdown emits standard embedded Markdown image
+syntax for inline Base64 data. The `image_link_style` option controls links to separate image files.
 
 Markdown 图片语法中的 Base64 内联图像属于源文档，无需另行声明 `linked_resource`。支持 PNG、JPEG
 （含 `image/jpg`）、GIF、BMP、TIFF。图像内容须与声明的类型一致，每张解码后不得超过 10 MiB。
-转换器在任务工作区处理有效的内联图像。此入口不下载远程图片。
+转换器在任务工作区处理有效的内联图像。此入口不下载远程图片。Word 转 Markdown 时用标准 Markdown
+嵌图语法写入 Base64 数据，`image_link_style` 只决定独立图片文件的链接写法。
 
 Input array order does not select the main document: the `source` role owns routing, source identity and
 resource-relative paths even when one or more `linked_resource` handles precede it. The declared role, kind,

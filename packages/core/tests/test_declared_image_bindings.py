@@ -79,6 +79,31 @@ def test_declared_inline_raster_is_owned_by_the_request_and_reused(tmp_path: Pat
         resolver.resolve_image(f"![[{uri}]]", uri)
 
 
+def test_declared_inline_cmyk_jpeg_is_normalized_to_word_compatible_jpeg(tmp_path: Path) -> None:
+    output = BytesIO()
+    Image.new("CMYK", (4, 3), (0, 255, 255, 0)).save(output, format="JPEG")
+    assert output.getvalue()[6:11] == b"Adobe"
+    uri = "data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+    resolver = DeclaredResourceResolver("note.md", {}, staging_dir=tmp_path)
+    physical = resolver.resolve_image(f"![image]({uri})", uri)
+    assert Path(physical).read_bytes()[6:10] == b"JFIF"
+    with Image.open(physical) as image:
+        assert image.mode == "RGB"
+        assert image.size == (4, 3)
+        assert image.getpixel((0, 0)) == (254, 0, 0)
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n", "\r"])
+def test_first_quote_behind_bom_authenticates_the_exact_authored_image(eol: str) -> None:
+    token = f"![Figure](active.png{eol}> =20x10)"
+    source = f"\ufeff> {token}{eol}"
+    resolver = DeclaredResourceResolver("note.md", {"assets/chart.png": "/declared.png"})
+    bound = resolver.with_bindings(source, _bindings(source, token))
+    assert bound.resolve_image(token, "active.png") == "/declared.png"
+    with pytest.raises(DeclaredResourceError, match="hash mismatch"):
+        resolver.with_bindings(source, _bindings(source.removeprefix("\ufeff"), token))
+
+
 @pytest.mark.parametrize("kind", ["malformed", "oversize", "mismatch", "svg"])
 def test_declared_inline_rasters_reject_invalid_or_unsupported_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str

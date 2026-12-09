@@ -145,7 +145,7 @@ def test_stdio_round_trips_word_images_via_inline_markdown(tmp_path, convert):
         "convert.docx.to_markdown",
         [word_input],
         tmp_path / "markdown",
-        {"preserve_resources": True, "image_mode": "base64", "image_link_style": "markdown_embed"},
+        {"preserve_resources": True, "image_mode": "base64"},
     )
     assert "data:image/png;base64," in markdown.read_text(encoding="utf-8")
     markdown_input = _input(markdown, "markdown", "text/markdown")
@@ -187,10 +187,38 @@ def test_stdio_preserves_quoted_and_linked_images(tmp_path, convert, reference_s
     [quoted_image] = document.inline_shapes
     assert (quoted_image.width, quoted_image.height) == (20 * 9525, 10 * 9525)
     [image_link] = [
-        hyperlink for hyperlink in document.element.body.iter(qn("w:hyperlink")) if hyperlink.xpath(".//w:drawing")
+        hyperlink for hyperlink in document.element.iter(qn("w:hyperlink")) if hyperlink.xpath(".//w:drawing")
     ]
-    assert document.part.rels[image_link.get(qn("r:id"))].target_ref == href
+    relationship_id = image_link.get(qn("r:id"))
+    assert relationship_id
+    assert document.part.rels[relationship_id].target_ref == href
     assert _embedded_images(result) == [image.read_bytes()]
+
+
+def test_stdio_authenticates_first_blockquote_after_bom(tmp_path, convert):
+    image = tmp_path / "photo.png"
+    Image.new("RGB", (12, 6), "navy").save(image)
+    source = tmp_path / "source.md"
+    token = "![Quoted](authored.png\r\n> =20x10)"
+    source.write_bytes(f"\ufeff> {token}\r\n".encode())
+    source_input = _input(source, "markdown", "text/markdown")
+
+    result = convert(
+        MARKDOWN_CAPABILITY,
+        [source_input, _input(image, "photo", "image/png", linked=True)],
+        tmp_path / "docx",
+        {
+            "markdown_resource_bindings": {
+                "authored_sha256": source_input["sha256"],
+                "images": [{"authored_token": token, "logical_path": image.name}],
+            }
+        },
+    )
+
+    assert _embedded_images(result) == [image.read_bytes()]
+    [quoted_image] = Document(str(result)).inline_shapes
+    assert (quoted_image.width, quoted_image.height) == (20 * 9525, 10 * 9525)
+    assert _input(source, "markdown", "text/markdown") == source_input
 
 
 def test_stdio_resolves_explicit_anchors_on_identical_heading_titles(tmp_path, convert):
@@ -212,7 +240,7 @@ def test_stdio_resolves_explicit_anchors_on_identical_heading_titles(tmp_path, c
     assert first_name and second_name
     assert first_name != second_name
     links = {
-        "".join(node.text for node in link.xpath(".//w:t")): link.get(qn("w:anchor"))
-        for link in document.element.body.iter(qn("w:hyperlink"))
+        "".join(node.text or "" for node in link.iter(qn("w:t"))): link.get(qn("w:anchor"))
+        for link in document.element.iter(qn("w:hyperlink"))
     }
     assert links == {"First reply": first_name, "Second reply": second_name}

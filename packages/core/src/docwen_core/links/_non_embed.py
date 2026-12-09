@@ -835,6 +835,7 @@ def _process_non_embed_links(
     markdown_hyperlink_fallback: str = "extract_text",
     hyperlink_renderer: Callable[[str, str], str] | None = None,
     hyperlink_projection: Callable[[str, str, str, str], str] | None = None,
+    authored_markdown_link: Callable[[str], str] | None = None,
     declared_wiki_link: Callable[[str, str], str | None] | None = None,
     protect_source_comments: bool = False,
     structural_tables: bool = False,
@@ -1093,6 +1094,8 @@ def _process_non_embed_links(
         return "".join(parts)
 
     def project_markdown(display: str, target: str, original: str) -> str | None:
+        if authored_markdown_link is not None:
+            original = authored_markdown_link(original)
         result = _replace_markdown(display, target, original)
         if literal_projection is not None and result not in issued_links:
             return literal_projection(original if result is None else result)

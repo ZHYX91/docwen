@@ -231,6 +231,25 @@ def test_unresolved_extract_text_uses_visible_text_not_generated_markdown(
     assert observation.text == expected
     assert not _anchors(observation.document_xml)
     assert not observation.hyperlink_targets
+    root = ET.fromstring(observation.document_xml)
+    runs = [run for run in root.iter(qn("w:r")) if any(text.text for text in run.iter(qn("w:t")))]
+    assert runs
+    for run in runs:
+        assert run.find(f"{qn('w:rPr')}/{qn('w:b')}") is None
+        assert run.find(f"{qn('w:rPr')}/{qn('w:i')}") is None
+
+
+def test_unresolved_keep_retains_authored_label_formatting_and_link_title(tmp_path: Path) -> None:
+    source = tmp_path / "kept-label.md"
+    link = '[**Bold** and `$code$`](#missing "original title")'
+    source.write_text(link + "\n", encoding="utf-8")
+    config = _link_config()
+    config["link"]["non_embed_links"]["markdown_hyperlink_fallback"] = "keep"
+    observation = _convert_docx(source, config)
+
+    assert observation.text == link
+    assert not _anchors(observation.document_xml)
+    assert not observation.hyperlink_targets
 
 
 def test_user_private_scheme_lookalike_is_never_a_navigation_capability(tmp_path: Path) -> None:
