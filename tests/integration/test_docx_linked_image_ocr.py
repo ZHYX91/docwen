@@ -106,12 +106,14 @@ def test_linked_native_picture_keeps_hyperlink_when_ocr_is_exported(
 
 
 @pytest.mark.parametrize("quoted", [False, True], ids=["ordered-list", "ordered-list-in-quote"])
+@pytest.mark.parametrize("hard_break", [False, True], ids=["inline", "after-hard-break"])
 def test_linked_image_ocr_keeps_list_numbering_and_child_item(
-    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quoted: bool
+    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quoted: bool, hard_break: bool
 ) -> None:
     (tmp_path / "badge.png").write_bytes(_PNG)
-    image_line = f"2. Before [![Badge](badge.png)]({_TARGET}) after."
-    lines = ["1. First item.", image_line, "   - Child of second item.", "3. Third item."]
+    image = f"[![Badge](badge.png)]({_TARGET}) after."
+    image_item = ["2. Before  ", f"   {image}"] if hard_break else [f"2. Before {image}"]
+    lines = ["1. First item.", *image_item, "   - Child of second item.", "3. Third item."]
     if quoted:
         lines = [*(f"> {line}" for line in lines), "", "^quoted-list"]
     authored = tmp_path / "list.md"
@@ -137,7 +139,7 @@ def test_linked_image_ocr_keeps_list_numbering_and_child_item(
     child_items: list[str] = []
     for paragraph in reopened.element.xpath("//w:p"):
         text = "".join(run.text or "" for run in paragraph.xpath("./w:r/w:t"))
-        if text.startswith(("First item.", "Before ", "Third item.")):
+        if text.startswith(("First item.", "Before", "Third item.")):
             [num_id] = paragraph.xpath("./w:pPr/w:numPr/w:numId/@w:val")
             outer_items.append(num_id)
         if text == "Child of second item.":
@@ -145,3 +147,22 @@ def test_linked_image_ocr_keeps_list_numbering_and_child_item(
             child_items.append(num_id)
     assert len(outer_items) == 3 and len(set(outer_items)) == 1 and outer_items[0] != "0"
     assert len(child_items) == 1 and child_items[0] != "0"
+
+
+def test_linked_image_ocr_keeps_bullet_item_with_lazy_continuation(
+    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "badge.png").write_bytes(_PNG)
+    authored = tmp_path / "list.md"
+    authored.write_bytes(f"- Before  \n  [![Badge](badge.png)]({_TARGET}) after.\n- Next.\n".encode())
+    native = md_to_docx(round_trip_runtime, authored, tmp_path / "initial-word")
+    markdown = _primary_path(_export_with_ocr(round_trip_runtime, native, tmp_path, monkeypatch))
+    body = markdown.read_text(encoding="utf-8").split("\n---\n", 1)[-1]
+    tokens = MarkdownIt("commonmark").parse(body)
+    assert sum(token.type == "bullet_list_open" for token in tokens) == 1
+    assert sum(token.type == "list_item_open" for token in tokens) == 2
+    assert any(token.type == "blockquote_open" and token.level == 2 for token in tokens)
+    reopened = Document(md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again"))
+    _assert_native_linked_picture(reopened)
+    [first, second] = reopened.element.xpath("//w:p[w:pPr/w:numPr/w:numId/@w:val > 0]")
+    assert first.xpath("./w:pPr/w:numPr/w:numId/@w:val") == second.xpath("./w:pPr/w:numPr/w:numId/@w:val")

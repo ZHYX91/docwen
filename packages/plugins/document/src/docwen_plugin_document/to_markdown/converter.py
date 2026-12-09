@@ -99,9 +99,19 @@ def _image_is_inside_hyperlink(info: ImageInfo) -> bool:
 
 
 def _ocr_container_prefix(owner_lines: list[str]) -> str:
-    """Use the rendered item's actual indentation and quote path for its OCR."""
-    physical_lines = [line for fragment in owner_lines for line in fragment.splitlines() if line.strip()]
-    first = next((line for line in physical_lines if "![" in line), physical_lines[0] if physical_lines else "")
+    """Use the rendered block's opener, even when its image is on a lazy continuation."""
+    first = fallback = image_block = ""
+    for fragment in owner_lines:
+        if not fragment.strip():
+            first = ""
+            continue
+        if not first:
+            first = next(line for line in fragment.splitlines() if line.strip())
+            fallback = fallback or first
+        if "![" in fragment:
+            # Earlier fragments can close a preceding code accumulator.
+            image_block = first
+    first = image_block or fallback
     prefix = ""
     cursor = 0
     while match := _OCR_CONTAINER_PREFIX_RE.match(first, cursor):
