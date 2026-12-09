@@ -358,6 +358,7 @@ def _render_link(
             children=children,
             override_style=override_style,
             strip_formatting=strip_formatting,
+            image_renderer=lambda paragraph, image: _render_image(paragraph, image, None, inline=True),
         )
     else:
         render_inlines(
@@ -371,16 +372,16 @@ def _render_link(
         )
 
 
-def _render_image(parent, child: dict[str, Any], renderer_instance: Any) -> None:
+def _render_image(parent, child: dict[str, Any], renderer_instance: Any, *, inline: bool = False) -> None:
     """Render an ``![alt](src)`` image."""
     attrs = child.get("attrs", {})
     src = attrs.get("url", "")
     alt = extract_text_content(child.get("children", []))
     width, height = _parse_docwen_image_size(attrs.get("title", ""))
     if renderer_instance and hasattr(renderer_instance, "embed_image"):
-        renderer_instance.embed_image(parent, src, alt=alt, width=width, height=height)
+        renderer_instance.embed_image(parent, src, alt=alt, width=width, height=height, inline=inline)
     else:
-        embed_image(parent, src, alt=alt, width=width, height=height)
+        embed_image(parent, src, alt=alt, width=width, height=height, inline=inline)
 
 
 def _parse_docwen_image_size(title: str) -> tuple[int | None, int | None]:
@@ -475,6 +476,7 @@ def add_hyperlink(
     code_bg_color: str = "E7E6E6",
     inline_code_properties: tuple[Any, ...] | None = None,
     fallback_renderer: Callable[[Any, list[dict[str, Any]]], None] | None = None,
+    image_renderer: Callable[[Any, dict[str, Any]], None] | None = None,
 ) -> None:
     """Add a clickable hyperlink to a DOCX paragraph.
 
@@ -508,7 +510,14 @@ def add_hyperlink(
 
         hyperlink = OxmlElement("w:hyperlink")
 
-        for segment in _link_segments(link_children):
+        for segment in _link_segments(link_children, include_images=image_renderer is not None):
+            if segment.image is not None and image_renderer is not None:
+                start = len(paragraph._p)
+                image_renderer(paragraph, segment.image)
+                # Drawing runs use this paragraph's own part, sizing and resource inventory.
+                for run in paragraph._p[start:]:
+                    hyperlink.append(run)
+                continue
             for segment_text, is_emoji in _split_link_segment(segment):
                 if not segment_text:
                     continue
@@ -580,6 +589,7 @@ class _LinkSegment:
     subscript: bool = False
     formula: bool = False
     line_break: bool = False
+    image: dict[str, Any] | None = None
 
     @property
     def is_plain(self) -> bool:
@@ -611,12 +621,15 @@ def _link_segments(
     superscript: bool = False,
     subscript: bool = False,
     formula: bool = False,
+    include_images: bool = False,
 ) -> list[_LinkSegment]:
     segments: list[_LinkSegment] = []
     for child in children:
         child_type = child.get("type", "")
         nested = child.get("children", [])
-        if child_type in {"linebreak", "softbreak"}:
+        if child_type == "image" and include_images:
+            segments.append(_LinkSegment("", image=child))
+        elif child_type in {"linebreak", "softbreak"}:
             segments.append(
                 _LinkSegment(
                     " ",
@@ -645,6 +658,7 @@ def _link_segments(
                     superscript=superscript or (child_type == "superscript" and not subscript),
                     subscript=subscript or (child_type == "subscript" and not superscript),
                     formula=formula or child_type in {"inline_math", "block_math"},
+                    include_images=include_images,
                 )
             )
         else:
@@ -1034,6 +1048,7 @@ def embed_image(
     height: int | None = None,
     declared_resource_resolver=None,
     fail_closed: bool = False,
+    inline: bool = False,
 ) -> None:
     """Embed an image file into a DOCX paragraph.
 
@@ -1072,7 +1087,8 @@ def embed_image(
             # basename avoids leaking an absolute source path while allowing
             # semantic round-trips to materialize a stable resource name.
             doc_pr.set("title", source_name)
-        paragraph.add_run("\n")
+        if not inline:
+            paragraph.add_run("\n")
     except Exception:
         if fail_closed:
             raise

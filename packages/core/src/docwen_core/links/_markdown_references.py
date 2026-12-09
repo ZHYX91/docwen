@@ -141,20 +141,22 @@ def reference_image_source(
     from docwen_core.links._block_context import MarkdownBlockContext, markdown_inline_regions, markdown_source_lines
 
     context = MarkdownBlockContext(extended_headings=extended_headings)
-    chars = list(source)
+    parts: list[str] = []
     prefixes: list[tuple[int, int]] = []
     offset = 0
+    cursor = 0
     for line in markdown_source_lines(source):
         row = context.line(line, allow_lazy=True)
         if row.content_start:
             end = offset + row.content_start
             prefixes.append((offset, end))
-            chars[offset:end] = " " * row.content_start
+            parts.extend((source[cursor:offset], " " * row.content_start))
+            cursor = end
         offset += len(line)
     regions = markdown_inline_regions(source, structural_tables=structural_tables, extended_headings=extended_headings)
     return ReferenceImageSource(
         source,
-        "".join(chars),
+        "".join((*parts, source[cursor:])) if parts else source,
         tuple(prefixes),
         tuple(start for start, _end in prefixes),
         (0, *(end for _start, end in regions)),
@@ -269,20 +271,22 @@ def parse_markdown_image(
     text: str, start: int, definitions: Mapping[str, MarkdownReferenceDefinition] | None = None
 ) -> MarkdownInlineLink | None:
     """Read inline, full, collapsed or shortcut image syntax at one position."""
+    if not text.startswith("![", start) or _is_backslash_escaped(text, start):
+        return None
     inline = parse_inline_link(text, start, image=True)
-    if inline is not None:
+    if inline is not None and text.find("\n", start, inline.end) < 0 and text.find("\r", start, inline.end) < 0:
         return inline
     if definitions is None:
         definitions = _ACTIVE_REFERENCE_DEFINITIONS.get() or {}
-    if not definitions or not text.startswith("![", start) or _is_backslash_escaped(text, start):
-        return None
     projection = _ACTIVE_REFERENCE_IMAGE_SOURCE.get()
     if projection is None or projection.source != text:
+        if not definitions and "\n" not in text and "\r" not in text:
+            return None
         projection = reference_image_source(text)
     neutral = projection.neutral
     # An inline destination still wins when container prefixes were the only
     # obstacle to reading the authored image. Source labels retain their length.
-    projected_inline = parse_inline_link(neutral, start, image=True)
+    projected_inline = inline if neutral is text else parse_inline_link(neutral, start, image=True)
     if projected_inline is not None and projection.contains(start, projected_inline.end):
         close = start + 2 + len(projected_inline.label)
         return MarkdownInlineLink(
@@ -292,6 +296,8 @@ def parse_markdown_image(
             is_image=True,
             display_label=projection.label(start + 2, close),
         )
+    if not definitions:
+        return None
     close = _link_label_close(neutral, start + 1)
     if close is None:
         return None

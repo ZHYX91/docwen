@@ -143,6 +143,16 @@ type `text/markdown` plus zero or more declared `linked_resource` image resource
 rejected. Resource lookup is limited to those typed inputs; the converter does not scan a consumer workspace or
 filesystem namespace to find a matching image.
 
+An inline Base64 image in Markdown is part of the source document and needs no separate `linked_resource`.
+The declared-source converter accepts `data:image/<type>;base64,...` in Markdown image syntax for PNG,
+JPEG (including `image/jpg`), GIF, BMP, and TIFF. The decoded bytes must match the declared image type and
+fit within 10 MiB per image. The converter materializes valid inline images in its task workspace. Remote
+images remain outside the declared-source capability.
+
+Markdown 图片语法中的 Base64 内联图像属于源文档，无需另行声明 `linked_resource`。支持 PNG、JPEG
+（含 `image/jpg`）、GIF、BMP、TIFF。图像内容须与声明的类型一致，每张解码后不得超过 10 MiB。
+转换器在任务工作区处理有效的内联图像。此入口不下载远程图片。
+
 Input array order does not select the main document: the `source` role owns routing, source identity and
 resource-relative paths even when one or more `linked_resource` handles precede it. The declared role, kind,
 media type and cardinality checks still apply before execution; no source-first constraint is imposed.

@@ -1916,7 +1916,7 @@ class MdToDocxRenderer:
         strip_formatting: bool = False,
     ) -> None:
         """Delegate to standalone hyperlink helper."""
-        from docwen_plugin_markdown.renderer_inlines import add_hyperlink
+        from docwen_plugin_markdown.renderer_inlines import _render_image, add_hyperlink
 
         link_children = text if isinstance(text, list) else [{"type": "text", "raw": text}]
 
@@ -1953,6 +1953,7 @@ class MdToDocxRenderer:
             code_bg_color=self._code_bg_color,
             inline_code_properties=project_character_style_properties(self.inline_code_style, paragraph=paragraph),
             fallback_renderer=render_plain,
+            image_renderer=lambda paragraph, image: _render_image(paragraph, image, self, inline=True),
         )
 
     def embed_image(
@@ -1962,6 +1963,8 @@ class MdToDocxRenderer:
         alt: str = "",
         width: int | None = None,
         height: int | None = None,
+        *,
+        inline: bool = False,
     ) -> None:
         """Delegate to standalone image embedding helper."""
         from docwen_plugin_markdown.renderer_inlines import embed_image
@@ -1981,6 +1984,7 @@ class MdToDocxRenderer:
             width=width,
             height=height,
             fail_closed=resolved_v4,
+            inline=inline,
         )
 
     def _render_footnote_ref(self, parent, node: dict[str, Any]) -> None:

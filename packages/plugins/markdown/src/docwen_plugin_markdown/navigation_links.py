@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 import secrets
-from collections import defaultdict
+from bisect import bisect_right
+from collections import Counter, defaultdict
 from typing import Any
 from urllib.parse import unquote
 
@@ -12,21 +13,95 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
 from docwen_core.export_semantics import LinkRuntimeConfig
-from docwen_core.links import encode_markdown_angle_destination
+from docwen_core.links import encode_markdown_angle_destination, markdown_heading_ranges, markdown_source_owners
+from docwen_core.markdown_extensions import MarkdownExtensions
 from docwen_plugin_markdown.renderer_inlines import extract_text_content, plain_link_label
+
+_HEADING_ID = re.compile(r"[ \t]+\{#([A-Za-z0-9-]{1,128})\}\Z")
 
 
 class DocxNavigationLinks:
     """Resolve only unique rendered heading nodes, never ordinary ^block IDs."""
 
-    def __init__(self, config: LinkRuntimeConfig, source: str = "") -> None:
-        self.source = source
+    def __init__(self, config: LinkRuntimeConfig, *, allow_implicit: bool) -> None:
+        self.allow_implicit = allow_implicit
         self.config = config
         self.prefix = "docwen-navigation:" + secrets.token_hex(20)
         self.links: dict[str, tuple[str, str]] = {}
         self.hints: dict[str, str] = {}
         self.targets: dict[str, str] = {}
         self.nodes: dict[int, tuple[str, str]] = {}
+        self._heading_marker_prefix = ""
+        self._heading_markers: dict[str, tuple[str, str]] = {}
+
+    def mark_heading_ids(self, source: str, extensions: MarkdownExtensions) -> str:
+        """Mint private tokens from authored ATX headings before link processing."""
+        if "{#" not in source:
+            return source
+        dialect = {
+            "extended_headings": extensions.extended_headings,
+            "structural_tables": extensions.structural_tables,
+        }
+        owners = markdown_source_owners(source, full_document=True, **dialect)
+        starts = [owner.start for owner in owners]
+        marker_prefix = "DOCWENHEADING" + secrets.token_hex(20) + "X"
+        while marker_prefix in source:
+            marker_prefix += "X"
+        self._heading_marker_prefix = marker_prefix
+        cursor = 0
+        chunks: list[str] = []
+        for heading in markdown_heading_ranges(source, **dialect):
+            if heading.style != "atx":
+                continue
+            title = source[heading.text_start : heading.text_end]
+            match = _HEADING_ID.search(title)
+            if match is None or not title[: match.start()].strip():
+                continue
+            start = heading.text_start + match.start()
+            preceding = bisect_right(starts, start) - 1
+            if preceding >= 0 and owners[preceding].end > start:
+                continue
+
+            marker = marker_prefix + str(len(self._heading_markers)) + "X"
+            self._heading_markers[marker] = (match.group(1), match.group())
+            chunks.extend((source[cursor:start], " ", marker))
+            cursor = heading.text_end
+        chunks.append(source[cursor:])
+        return "".join(chunks)
+
+    def attach_heading_ids(self, nodes: list[dict[str, Any]]) -> None:
+        """Consume declarations on ATX nodes and recover literal text elsewhere."""
+        if not self._heading_markers:
+            return
+        pattern = re.compile(r" ?(" + re.escape(self._heading_marker_prefix) + r"[0-9]+X)")
+
+        def restore(match: re.Match[str]) -> str:
+            declaration = self._heading_markers.get(match.group(1))
+            if declaration is None:
+                return match.group()
+            original = declaration[1]
+            return original if match.group().startswith(" ") else original.lstrip(" \t")
+
+        def visit(items: list[dict[str, Any]]) -> None:
+            for node in items:
+                children = node.get("children", [])
+                if node.get("type") == "heading" and node.get("style") == "atx" and children:
+                    final = children[-1]
+                    if final.get("type") == "text":
+                        title, _, marker = final.get("raw", "").rpartition(" ")
+                        if marker in self._heading_markers:
+                            if title:
+                                final["raw"] = title
+                            else:
+                                children.pop()
+                            if children:
+                                node["_docwen_heading_id"] = self._heading_markers[marker][0]
+                raw = node.get("raw")
+                if isinstance(raw, str):
+                    node["raw"] = pattern.sub(restore, raw)
+                visit(children)
+
+        visit(nodes)
 
     def issue(self, label: str, target: str, original: str, syntax: str) -> str:
         if not target.startswith("#"):
@@ -40,27 +115,33 @@ class DocxNavigationLinks:
         return f"[{label}](<{token}>)"
 
     def prepare(self, nodes: list[dict[str, Any]], allocator: Any) -> None:
-        # Embedded documents have their own source identity. Until a provenance
-        # map exists, never guess a root-to-embedded heading binding.
-        if "![[" in self.source:
-            return
         candidates: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        explicit_counts = Counter(identifier for identifier, _ in self._heading_markers.values())
+        explicit: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
         def visit(items: list[dict[str, Any]]) -> None:
             for node in items:
                 if node.get("type") == "heading":
-                    title = extract_text_content(node.get("children", [])).strip()
-                    # No guessed block-ID navigation, and duplicate names never pick a winner.
-                    keys = {title, re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")}
-                    for key in keys:
-                        if key and not key.startswith("^"):
-                            candidates[key].append(node)
+                    identifier = node.get("_docwen_heading_id")
+                    if identifier is not None:
+                        explicit[identifier].append(node)
+                    if self.allow_implicit:
+                        title = extract_text_content(node.get("children", [])).strip()
+                        keys = {title, re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")}
+                        for key in keys:
+                            if key and not key.startswith("^"):
+                                candidates[key].append(node)
                 visit(node.get("children", []))
 
         visit(nodes)
         for fragment, _ in self.links.values():
-            matching = candidates.get(fragment, [])
-            if len(matching) != 1 or fragment.startswith("^"):
+            if fragment in explicit_counts:
+                if explicit_counts[fragment] != 1:
+                    continue
+                matching = explicit.get(fragment, [])
+            else:
+                matching = candidates.get(fragment, [])
+            if len(matching) != 1:
                 continue
             node = matching[0]
             if id(node) not in self.nodes:

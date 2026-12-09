@@ -29,6 +29,7 @@ from docwen_core.links._non_embed import (
     _map_visible_markdown,
     _process_non_embed_links,
     _split_fenced_code_blocks,
+    _visible_markdown_images,
     split_markdown_inline_segments,
 )
 from docwen_core.links._patterns import WIKI_EMBED_PATTERN
@@ -102,15 +103,7 @@ def _replace_markdown_images(
     normalized_mode = EmbeddedImageMode(mode)
     parts: list[str] = []
     cursor = 0
-    index = 0
-
-    while index < len(segment):
-        if cancellation_check is not None:
-            cancellation_check()
-        construct = parse_markdown_image(segment, index)
-        if construct is None:
-            index += 1
-            continue
+    for index, construct in _visible_markdown_images(segment, cancellation_check=cancellation_check):
         original = segment[index : construct.end]
         in_table = table_safe and _is_table_context(segment, index)
         alt = construct.display_label if construct.display_label is not None else construct.label
@@ -158,8 +151,7 @@ def _replace_markdown_images(
             replacement = escape_unescaped_pipes(replacement)
         parts.append(segment[cursor:index])
         parts.append(replacement)
-        index = construct.end
-        cursor = index
+        cursor = construct.end
 
     parts.append(segment[cursor:])
     return "".join(parts)

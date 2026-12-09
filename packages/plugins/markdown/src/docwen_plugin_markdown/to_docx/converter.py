@@ -704,16 +704,20 @@ class MdToDocxConverter:
                     resources={
                         item.logical_path: item.path for item in declared_inputs if item.input_role == "linked_resource"
                     },
+                    staging_dir=Path(workspace.staging_dir),
                 )
             progress.report_progress(5.0, "Reading Markdown input")
             content, input_bytes = read_input_markdown(input_path)
             cancellable.check()
             authored_content = content
+            extensions = resolve_markdown_extensions(options, context.config, direction="input")
             if declared_resource_resolver is not None:
                 declared_resource_resolver = declared_resource_resolver.with_bindings(
-                    content, options.get("markdown_resource_bindings")
+                    content,
+                    options.get("markdown_resource_bindings"),
+                    structural_tables=extensions.structural_tables,
+                    extended_headings=extensions.extended_headings,
                 )
-            extensions = resolve_markdown_extensions(options, context.config, direction="input")
 
             # Analyze the exact accepted input before numbering, YAML
             # extraction, or generic link preprocessing can change source
@@ -942,10 +946,18 @@ class MdToDocxConverter:
             cancellable.check()
             # Consume the complete document's signature only in this render
             # projection. A leading U+FEFF after YAML is authored body text.
-            yaml_dict, md_body = extract_yaml_front_matter(content.removeprefix("\ufeff"))
+            render_source = content.removeprefix("\ufeff")
+            yaml_dict, md_body = extract_yaml_front_matter(render_source)
             cancellable.check()
             link_config = _request_link_config(context.config)
-            navigation_links = DocxNavigationLinks(link_config, md_body)
+            # Declared resources cannot expand another Markdown document into the body.
+            navigation_links = DocxNavigationLinks(
+                link_config,
+                allow_implicit=declared_resource_resolver is not None or "![[" not in md_body,
+            )
+            if render_body and not direct_number_suite:
+                body_start = len(render_source) - len(md_body)
+                md_body = navigation_links.mark_heading_ids(render_source, extensions)[body_start:]
 
             # ── Stage 2: Preprocess & Parse ────────────────────────────
             progress.report_progress(20.0, "Preprocessing Markdown")
@@ -1059,6 +1071,7 @@ class MdToDocxConverter:
                         [],
                         input_bytes=input_bytes,
                     )
+                navigation_links.attach_heading_ids(raw_ast)
 
                 # The paragraph policy applies only to ordinary authored prose.
                 # Semantic source owners and nested containers are not split.

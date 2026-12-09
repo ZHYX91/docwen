@@ -9,6 +9,8 @@ from typing import Any
 import pytest
 from docx import Document
 from docx.document import Document as DocumentObject
+from docx.oxml.ns import qn
+from docx.shared import Inches
 from PIL import Image
 from tests.support.cancellation import FakeCancellationTokenView
 from tests.support.config import FakeConfigView
@@ -75,8 +77,41 @@ def test_container_reference_images_keep_source_tokens_and_embed_the_correct_med
     assert document.inline_shapes[0]._inline.docPr.get("descr") == alt.replace("\n", " ")
 
 
+@pytest.mark.parametrize("definition", ["", "\n[Source][src]\n\n[src]: https://example.invalid\n"])
+def test_quoted_multiline_image_size_does_not_depend_on_reference_definitions(
+    definition: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "![Figure](active.png\n> =20x10)"
+    source = f"> {token}\n\n![other](active.png)\n{definition}"
+    document = _assert_authenticated_images(source, token, tmp_path, monkeypatch, check_original_ast=False)
+    shape = document.inline_shapes[0]
+    assert shape._inline.docPr.get("descr") == "Figure"
+    assert (shape.width, shape.height) == (Inches(20 / 96), Inches(10 / 96))
+
+
+@pytest.mark.parametrize("size", ["", " =20x10"])
+def test_linked_image_embeds_the_bound_resource_inside_its_hyperlink(
+    size: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = f"![Diagram](active.png{size})"
+    source = f"[See {token} details](https://example.invalid/diagram)\n\n![other](active.png)\n"
+    document = _assert_authenticated_images(source, token, tmp_path, monkeypatch, check_original_ast=False)
+    drawing = document._element.xpath("//w:hyperlink/w:r/w:drawing/wp:inline")[0]
+    assert drawing.docPr.get("descr") == "Diagram"
+    hyperlink = drawing.getparent().getparent().getparent()
+    assert hyperlink.tag == qn("w:hyperlink")
+    assert document.part.rels[hyperlink.get(qn("r:id"))].target_ref == "https://example.invalid/diagram"
+    assert [text.text for text in hyperlink.iter(qn("w:t"))] == ["See ", " details"]
+    assert not list(hyperlink.iter(qn("w:br")))
+
+
 def _assert_authenticated_images(
-    source: str, token: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    source: str,
+    token: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    check_original_ast: bool = True,
 ) -> DocumentObject:
     source_path = tmp_path / "source.md"
     source_path.write_bytes(source.encode("utf-8"))
@@ -144,16 +179,17 @@ def _assert_authenticated_images(
             for image in ([node] if node["type"] == "image" else images(node.get("children", [])))
         ]
 
-    ast = create_extended_markdown()(source)
-    assert isinstance(ast, list)
-    assert [image["attrs"]["url"] for image in images(ast)] == ["active.png", "active.png"]
+    if check_original_ast:
+        ast = create_extended_markdown()(source)
+        assert isinstance(ast, list)
+        assert [image["attrs"]["url"] for image in images(ast)] == ["active.png", "active.png"]
     result = MdToDocxConverter().convert(context)
     assert result.success, result.error
     output = next(artifact.staging_path for artifact in result.artifacts if artifact.kind == "primary")
     document = Document(output)
     actual = []
-    for shape in document.inline_shapes:
-        relationship_id = shape._inline.graphic.graphicData.pic.blipFill.blip.embed
+    for drawing in document._element.xpath("//w:drawing/wp:inline"):
+        relationship_id = drawing.graphic.graphicData.pic.blipFill.blip.embed
         assert relationship_id is not None
         actual.append(hashlib.sha256(document.part.related_parts[relationship_id].blob).hexdigest())
     assert actual == hashes

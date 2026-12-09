@@ -70,6 +70,68 @@ def test_duplicate_and_unknown_heading_links_extract_text_by_default(tmp_path: P
     assert "docwen-navigation:" not in observation.document_xml
 
 
+def test_explicit_ids_keep_duplicate_titles_and_bind_the_selected_heading(tmp_path: Path) -> None:
+    source = tmp_path / "combined.md"
+    original = (
+        b"[First jump](#first-reply)\n\n# **Overview** {#first-reply}\n\nFirst body.\n\n"
+        b"---\n\n[[#second-reply|Second jump]]\n\n# Overview {#second-reply} ###\n\nSecond body.\n\n"
+        b"[Ambiguous title](#overview)\n"
+    )
+    source.write_bytes(original)
+    observation = _convert_docx(source, _link_config())
+
+    root = ET.fromstring(observation.document_xml)
+    anchors = _anchors(observation.document_xml)
+    headings = [paragraph for paragraph in root.iter(qn("w:p")) if paragraph.find(qn("w:bookmarkStart")) is not None]
+    assert len(anchors) == len(headings) == 2
+    assert len(set(anchors)) == 2
+    for heading, anchor in zip(headings, anchors, strict=True):
+        bookmark = heading.find(qn("w:bookmarkStart"))
+        assert bookmark is not None and bookmark.get(qn("w:name")) == anchor
+        assert "".join(text.text or "" for text in heading.iter(qn("w:t"))) == "Overview"
+    assert "First jump" in observation.text and "Second jump" in observation.text
+    assert "Ambiguous title" in observation.text
+    assert "{#" not in observation.text and "DOCWENHEADING" not in observation.document_xml
+    assert not observation.hyperlink_targets
+    assert source.read_bytes() == original
+
+
+def test_duplicate_explicit_id_shadows_an_unrelated_implicit_title(tmp_path: Path) -> None:
+    source = tmp_path / "duplicate-id.md"
+    source.write_text("[Jump](#shared)\n\n# First {#shared}\n\n# Second {#shared}\n\n# Shared\n", encoding="utf-8")
+    observation = _convert_docx(source, _link_config())
+
+    assert observation.text == "JumpFirstSecondShared"
+    assert not _anchors(observation.document_xml)
+    assert not _navigation_bookmarks(observation.document_xml)
+
+
+def test_literal_and_generated_heading_markers_are_not_anchor_declarations(tmp_path: Path) -> None:
+    source = tmp_path / "literal-anchor.md"
+    source.write_text(
+        "[[#id|Jump]]\n\n# Escaped \\{#id}\n\n# `Code {#id}`\n\n# [Label {#id}](https://example.invalid)\n\n"
+        "Body {#id}\n\n```markdown\n# Example {#id}\n```\n\nSetext {#id}\n------\n",
+        encoding="utf-8",
+    )
+    observation = _convert_docx(source, _link_config(markdown_mode="extract_text"))
+
+    assert not _anchors(observation.document_xml)
+    assert not _navigation_bookmarks(observation.document_xml)
+    for literal in ("Escaped", "Code", "Label", "Body", "Example", "Setext"):
+        assert f"{literal} {{#id}}" in observation.text
+
+
+def test_heading_with_its_whole_title_removed_leaves_no_private_marker_or_target(tmp_path: Path) -> None:
+    source = tmp_path / "removed-title.md"
+    source.write_text("[[#id|Jump]]\n\n# [Only title](https://example.invalid) {#id}\n", encoding="utf-8")
+    observation = _convert_docx(source, _link_config(markdown_mode="remove"))
+
+    assert observation.text == "Jump"
+    assert "DOCWENHEADING" not in observation.document_xml
+    assert not _anchors(observation.document_xml)
+    assert not _navigation_bookmarks(observation.document_xml)
+
+
 @pytest.mark.parametrize("fallback", ["keep", "extract_text", "extract_address"])
 def test_unknown_heading_fallback_is_syntax_specific(tmp_path: Path, fallback: str) -> None:
     source = tmp_path / "fallback.md"
@@ -201,6 +263,27 @@ def test_embedded_document_cannot_supply_a_root_fragment_target(tmp_path: Path) 
     assert ANCHOR_TAG_PREFIX in observation.document_xml
     assert source.read_bytes() == source_bytes
     assert child.read_bytes() == child_bytes
+
+
+def test_explicit_id_retains_main_source_ownership_when_a_document_is_embedded(tmp_path: Path) -> None:
+    (tmp_path / "child.md").write_text("# Embedded {#shared}\n", encoding="utf-8")
+    source = tmp_path / "root.md"
+    source.write_text(
+        "[Jump](#shared) / [Unproven](#embedded)\n\n![[child.md]]\n\n# Root {#shared}\n", encoding="utf-8"
+    )
+    observation = _convert_docx(source, _link_config())
+
+    root = ET.fromstring(observation.document_xml)
+    anchors = _anchors(observation.document_xml)
+    assert len(anchors) == 1
+    for paragraph in root.iter(qn("w:p")):
+        bookmark = paragraph.find(qn("w:bookmarkStart"))
+        if bookmark is not None and bookmark.get(qn("w:name")) == anchors[0]:
+            assert "".join(text.text or "" for text in paragraph.iter(qn("w:t"))) == "Root"
+            break
+    else:
+        pytest.fail("Missing heading bookmark for the main document")
+    assert "Embedded {#shared}" in observation.text
 
 
 @pytest.mark.parametrize("label", ["Energy $mc^2$ result", "$mc^2$"])
