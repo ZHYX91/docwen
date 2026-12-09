@@ -46,7 +46,7 @@ from docwen_core.docx_parsing.format_features import (
     DocxMarkdownFormattingConfig,
     DocxMarkdownSyntaxConfig,
 )
-from docwen_core.docx_parsing.image_extraction import ImageExtractionNames
+from docwen_core.docx_parsing.image_extraction import ImageExtractionNames, has_image_relationship
 from docwen_core.docx_parsing.textbox_extraction import extract_textbox_paragraphs
 from docwen_core.docx_resolved_numbering_recovery import (
     ResolvedNumberingV4Recovery,
@@ -451,10 +451,7 @@ class DocxToMarkdownConverter:
             all_diagnostics.append(
                 ConversionDiagnostic(
                     level="warning",
-                    message=(
-                        f"Recovered {image_owner_resource_omitted_count} authenticated image owner(s) "
-                        "with the exact resource-less carrier because preserve_resources is false."
-                    ),
+                    message=f"Kept {image_owner_resource_omitted_count} image position(s) without image data.",
                     code="DOCX2MD-IMAGE-OWNER-RESOURCE-OMITTED",
                     artifact_id=artifact.artifact_id,
                 )
@@ -640,11 +637,17 @@ class DocxToMarkdownConverter:
             para_by_element[id(p_element)] = Paragraph(p_element, doc)
 
         body_elements = self._semantic_v3_recovery.logical_body_elements(doc)
+
+        def is_image_caption_carrier(element: Any) -> bool:
+            return element.tag == qn("w:p") and (
+                resource_less_image_marker(element) is not None or has_image_relationship(element)
+            )
+
         if preserve_resources and export_modes["image_extraction_mode"] == "omit":
             for element in body_elements:
                 caption = self._semantic_v3_recovery.caption_for_object(element)
                 anchor_groups = self._semantic_v3_recovery.ordinary_anchor_groups(element)
-                if (caption is not None and caption.kind == "figure") or any(
+                if (caption is not None and is_image_caption_carrier(element)) or any(
                     group.anchor.block_kind == "image" for group in anchor_groups
                 ):
                     raise ValueError("image_mode=omit cannot preserve an authenticated DOCX image owner")
@@ -824,7 +827,8 @@ class DocxToMarkdownConverter:
                     for group in anchor_groups
                 )
                 anchor_group = anchor_groups[0] if anchor_groups else None
-                preserve_image_owner = (v3_caption is not None and v3_caption.kind == "figure") or (
+                is_image_caption = v3_caption is not None and is_image_caption_carrier(child)
+                preserve_image_owner = is_image_caption or (
                     anchor_group is not None and anchor_group.anchor.block_kind == "image"
                 )
                 self._inline_image_refs = {}
@@ -842,9 +846,7 @@ class DocxToMarkdownConverter:
                         child,
                         doc,
                         context,
-                        prefer_source_names=(
-                            semantic_caption is not None or (v3_caption is not None and v3_caption.kind == "figure")
-                        ),
+                        prefer_source_names=semantic_caption is not None or is_image_caption,
                         preserve_resources=preserve_resources,
                         preserve_owner=preserve_image_owner,
                     )

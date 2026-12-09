@@ -1179,7 +1179,7 @@ def _calculate_image_extent(
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def extract_text_content(children: list[dict[str, Any]]) -> str:
+def extract_text_content(children: list[dict[str, Any]], *, include_math: bool = False) -> str:
     """Extract plain text from inline AST children.
 
     Args:
@@ -1195,16 +1195,18 @@ def extract_text_content(children: list[dict[str, Any]]) -> str:
             parts.append(child.get("raw", "") or child.get("text", ""))
         elif ctype == "semantic_cross_reference":
             parts.append(f"@{child.get('target_id', '')}")
-        elif ctype == "semantic_citation":
+        elif ctype == "semantic_citation" or (include_math and ctype in {"inline_math", "block_math"}):
             parts.append(child.get("raw", ""))
         elif ctype in ("strong", "emphasis", "codespan", "link"):
-            parts.append(child.get("raw", "") or extract_text_content(child.get("children", [])))
+            parts.append(
+                child.get("raw", "") or extract_text_content(child.get("children", []), include_math=include_math)
+            )
         elif ctype in ("linebreak", "softbreak"):
             parts.append(" ")
         else:
             nested = child.get("children", [])
             if nested:
-                parts.append(extract_text_content(nested))
+                parts.append(extract_text_content(nested, include_math=include_math))
     return "".join(parts)
 
 

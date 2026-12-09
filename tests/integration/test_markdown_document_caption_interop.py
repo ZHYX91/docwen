@@ -132,11 +132,18 @@ def test_figure_captioned_multi_image_table_round_trips_as_native_table(
 
 
 @pytest.mark.parametrize(
-    ("source_target", "filename"),
-    [("<plot (1).png>", "plot (1).png"), ('plot.png "chart (1)"', "plot.png"), ("plot.png", "plot.png")],
+    ("image_source", "filename"),
+    [
+        ("![Illustration](<plot (1).png>)", "plot (1).png"),
+        ('![Illustration](plot.png "chart (1)")', "plot.png"),
+        ("![Illustration](plot.png)", "plot.png"),
+        ('![Illustration](plot.png\n "author title")', "plot.png"),
+        ("![Illustration][photo]\n\n[photo]: plot.png", "plot.png"),
+        ("![Illustration][photo]\n\n%%\n[photo]: withheld.png\n%%\n\n[photo]: plot.png", "plot.png"),
+    ],
 )
-def test_declared_figure_owns_its_image_when_destination_or_title_contains_parentheses(
-    round_trip_runtime: Any, tmp_path: Path, source_target: str, filename: str
+def test_declared_figure_owns_its_image_through_the_shared_markdown_grammar(
+    round_trip_runtime: Any, tmp_path: Path, image_source: str, filename: str
 ) -> None:
     png = base64.b64decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNUSFjAwMDAxAAGAA0qASTlOPBgAAAAAElFTkSuQmCC"
@@ -144,7 +151,7 @@ def test_declared_figure_owns_its_image_when_destination_or_title_contains_paren
     image = tmp_path / filename
     image.write_bytes(png)
     markdown = tmp_path / "figure.md"
-    markdown.write_bytes(f"Figure: March ^chart\n\n![Illustration]({source_target})\n".encode())
+    markdown.write_bytes(f"Figure: March ^chart\n\n{image_source}\n".encode())
     request = ConversionRequest(
         request_id="declared-figure-image-grammar",
         input_refs=[

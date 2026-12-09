@@ -237,13 +237,31 @@ def parse_reference_definition(text: str) -> tuple[MarkdownReferenceDefinition |
 
 
 def markdown_reference_definitions(
-    source: str, *, extended_headings: bool = False, include_front_matter: bool = True
+    source: str,
+    *,
+    extended_headings: bool = False,
+    include_front_matter: bool = True,
+    protect_source_comments: bool = False,
 ) -> dict[str, MarkdownReferenceDefinition]:
     """Collect first definitions from actual visible, eligible source blocks."""
-    from docwen_core.links._non_embed import _split_fenced_code_blocks
+    from docwen_core.links._non_embed import _map_visible_markdown, _split_fenced_code_blocks
     from docwen_core.yaml_tools import yaml_front_matter_end
 
     definitions: dict[str, MarkdownReferenceDefinition] = {}
+    if protect_source_comments:
+
+        def collect(segment: str) -> str:
+            definitions.update(_ACTIVE_REFERENCE_DEFINITIONS.get() or {})
+            return segment
+
+        _map_visible_markdown(
+            source,
+            collect,
+            extended_headings=extended_headings,
+            include_front_matter=include_front_matter,
+            protect_source_comments=True,
+        )
+        return definitions
     _split_fenced_code_blocks(
         source,
         extended_headings=extended_headings,
@@ -328,10 +346,12 @@ def parse_markdown_image(
     )
 
 
-def is_standalone_markdown_image(source: str) -> bool:
-    """Recognize one complete inline Markdown image with a resource destination."""
+def is_standalone_markdown_image(
+    source: str, definitions: Mapping[str, MarkdownReferenceDefinition] | None = None
+) -> bool:
+    """Recognize one complete Markdown image with a resource destination."""
     inline = source.strip()
-    image = parse_markdown_image(inline, 0, definitions={})
+    image = parse_markdown_image(inline, 0, definitions={} if definitions is None else definitions)
     if image is None or image.end != len(inline):
         return False
     destination = parse_markdown_destination(image.target, allow_image_size=True)

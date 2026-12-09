@@ -632,10 +632,7 @@ class MdToDocxRenderer:
             self._semantic_v3_session is not None
             and len(children) == 1
             and children[0].get("_docwen_authored_inline") == RESOURCELESS_IMAGE_CARRIER
-            and (
-                (v3_target is not None and v3_target["kind"] == "figure")
-                or (node.get("_docwen_v3_ordinary_anchor") or {}).get("block_kind") == "image"
-            )
+            and (v3_target is not None or (node.get("_docwen_v3_ordinary_anchor") or {}).get("block_kind") == "image")
         )
         if carrier:
             append_resource_less_image_marker(p)

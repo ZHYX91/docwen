@@ -39,7 +39,7 @@ def validate_execution_options(
     """
 
     template = getattr(args, "template", None)
-    if template and not is_canonical_template_id(str(template)):
+    if template is not None and not is_canonical_template_id(str(template)):
         raise ValueError("--template requires an exact canonical ID from resources list templates")
 
     if getattr(args, "spreadsheet_password_prompt", False) and len(getattr(args, "files", ()) or ()) != 1:
@@ -107,19 +107,18 @@ def normalize_numbering_options(
     add_mode: str | None,
     render_mode: str | None = None,
 ) -> dict[str, Any]:
-    if clean_mode is None and add_mode is None and render_mode is None:
-        return {}
-    normalized_clean = str(clean_mode).strip().lower() if clean_mode is not None else "default"
-    normalized_add = str(add_mode).strip().lower() if add_mode is not None else "default"
-    if normalized_clean not in {"default", "remove", "keep"}:
-        raise ValueError(f"清理序号模式不合法: {normalized_clean}")
-
-    add_numbering = normalized_add not in {"default", "none"}
-    result: dict[str, Any] = {
-        "remove_numbering": normalized_clean == "remove",
-        "add_numbering": add_numbering,
-        "numbering_scheme": normalized_add if add_numbering else "",
-    }
+    result: dict[str, Any] = {}
+    if clean_mode is not None or add_mode is not None:
+        normalized_clean = str(clean_mode).strip().lower() if clean_mode is not None else "default"
+        normalized_add = str(add_mode).strip().lower() if add_mode is not None else "default"
+        if normalized_clean not in {"default", "remove", "keep"}:
+            raise ValueError(f"清理序号模式不合法: {normalized_clean}")
+        add_numbering = normalized_add not in {"default", "none"}
+        result.update(
+            remove_numbering=normalized_clean == "remove",
+            add_numbering=add_numbering,
+            numbering_scheme=normalized_add if add_numbering else "",
+        )
     if render_mode is not None:
         normalized_render = str(render_mode).strip().lower()
         if normalized_render not in {"text", "word_native"}:

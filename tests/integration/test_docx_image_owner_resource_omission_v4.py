@@ -24,13 +24,13 @@ pytestmark = pytest.mark.integration
 def authenticated_owner_docx(tmp_path_factory: pytest.TempPathFactory, round_trip_runtime: Any) -> dict[str, Path]:
     root = tmp_path_factory.mktemp("docx-image-owner-v4")
     result: dict[str, Path] = {}
-    for owner_kind in ("figure", "ordinary"):
+    for owner_kind in ("figure", "equation", "ordinary"):
         image_path = root / f"{owner_kind}.png"
         with Image.new("RGB", (2, 2), (32, 96, 160)) as image:
             image.save(image_path, format="PNG")
         source = (
-            f"Figure: Recovered illustration ^figure-owner\n\n![pixel]({image_path.name})\n"
-            if owner_kind == "figure"
+            f"{owner_kind.title()}: Recovered illustration ^{owner_kind}-owner\n\n![pixel]({image_path.name})\n"
+            if owner_kind != "ordinary"
             else f"![pixel]({image_path.name}) ^ordinary-owner\n"
         )
         source_path = root / f"{owner_kind}.md"
@@ -197,7 +197,7 @@ def test_authenticated_owner_omit_fails_closed_without_partial_bundle(
     assert not output_dir.exists() or not any(path.is_file() for path in output_dir.rglob("*"))
 
 
-@pytest.mark.parametrize("owner_kind", ["figure", "ordinary"])
+@pytest.mark.parametrize("owner_kind", ["figure", "equation", "ordinary"])
 def test_recovered_resource_less_owner_can_return_to_word_and_markdown(
     tmp_path: Path,
     round_trip_runtime: Any,
@@ -232,7 +232,7 @@ def test_recovered_resource_less_owner_can_return_to_word_and_markdown(
         options={"markdown_extensions": {"input": MarkdownExtensions.obsidian().to_dict()}},
     )
     word = _primary_path(round_trip_runtime.execute(request))
-    document = Document(word)
+    document = Document(str(word))
     assert not document.element.xpath("//w:drawing")
     second = _run(
         round_trip_runtime,
@@ -245,10 +245,46 @@ def test_recovered_resource_less_owner_can_return_to_word_and_markdown(
     )
     result = _primary_path(second).read_text(encoding="utf-8")
     assert not [artifact for artifact in second.artifacts if artifact.kind == "image"]
-    if owner_kind == "figure":
-        assert "Figure: Recovered illustration ^figure-owner\n\n![image omitted]()" in result
+    if owner_kind != "ordinary":
+        assert f"{owner_kind.title()}: Recovered illustration ^{owner_kind}-owner\n\n![image omitted]()" in result
     else:
         assert "![image omitted]() ^ordinary-owner" in result
+
+
+@pytest.mark.parametrize(
+    ("source_object", "recovered_object"),
+    [("$$x + 1 = 2$$", "$$"), ("| Name | Value |\n| --- | --- |\n| A | B |", "| Name | Value |")],
+    ids=["equation", "table"],
+)
+@pytest.mark.parametrize("image_mode", ["file", "omit"])
+def test_non_image_figure_ignores_image_export_mode(
+    tmp_path: Path, round_trip_runtime: Any, source_object: str, recovered_object: str, image_mode: str
+) -> None:
+    source = tmp_path / "figure.md"
+    source.write_text(f"Figure: Recovered object ^figure-owner\n\n{source_object}\n", encoding="utf-8")
+    word = _primary_path(
+        _run(
+            round_trip_runtime,
+            "non-image-figure-forward",
+            source,
+            source_format="markdown",
+            target_format="docx",
+            output_dir=tmp_path / "word",
+        )
+    )
+    reverse = _run(
+        round_trip_runtime,
+        "non-image-figure-reverse",
+        word,
+        source_format="docx",
+        target_format="md",
+        output_dir=tmp_path / "reverse",
+        options={"image_mode": image_mode},
+    )
+    result = _primary_path(reverse).read_text(encoding="utf-8")
+    assert f"Figure: Recovered object ^figure-owner\n\n{recovered_object}" in result
+    assert "![image omitted]()" not in result
+    assert all(artifact.kind != "image" for artifact in reverse.artifacts)
 
 
 @pytest.mark.parametrize("owner_kind", ["figure", "ordinary"])

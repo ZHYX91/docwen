@@ -67,7 +67,12 @@ def read_input_markdown(path: str) -> tuple[str, int]:
 
 
 def remove_md_numbering(
-    content: str, *, rules: Any = (), extended_headings: bool = False, structural_tables: bool = False
+    content: str,
+    *,
+    rules: Any = (),
+    extended_headings: bool = False,
+    structural_tables: bool = False,
+    removed_prefix_marker: Callable[[str], str] | None = None,
 ) -> str:
     """Remove heading numbering patterns from Markdown headings."""
     result: list[str] = []
@@ -79,7 +84,10 @@ def remove_md_numbering(
         original = content[heading.text_start : heading.text_end]
         prefix, cleaned = strip_heading_prefix(original, rules=rules)
         if prefix:
-            cleaned = cleaned.lstrip(" \t")
+            title = cleaned.lstrip(" \t")
+            if title and removed_prefix_marker is not None:
+                result.append(removed_prefix_marker(prefix + cleaned[: len(cleaned) - len(title)]))
+            cleaned = title
         result.append(cleaned)
         cursor = heading.text_end
     result.append(content[cursor:])

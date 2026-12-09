@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import secrets
 import unicodedata
+from bisect import bisect_left, bisect_right
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -22,14 +23,15 @@ NUMBERING_REVIEW_TEXT = "此序号由软件自动添加，请核对标题级别�
 
 @dataclass(frozen=True, slots=True)
 class NumberingPrefix:
-    """Original number for review and its proven spelling after link processing."""
+    """Generated number for review and proven prefix changes for navigation."""
 
     original: str
     projected: str
+    removed: str = ""
 
 
 class NumberingProvenance:
-    """Carry insertion identities through links/embeds, before the final parse.
+    """Carry number changes through links and embeds, before the final parse.
 
     Markers are removed before the final Markdown parse, preserving custom
     prefix formatting and source/carrier identity. Final source offsets identify
@@ -41,7 +43,8 @@ class NumberingProvenance:
         while self._scope in source:
             self._scope = f"DWNUM{secrets.token_hex(24)}X"
         self._prefixes: dict[str, tuple[str, str]] = {}
-        self._pattern = re.compile(re.escape(self._scope) + r"[0-9]+Z ")
+        self._removed_prefixes: dict[str, str] = {}
+        self._pattern = re.compile(re.escape(self._scope) + r"[0-9]+[CZ] ")
 
     def mark(self, prefix: str, authored_title: str) -> str:
         if not prefix.rstrip():
@@ -49,38 +52,55 @@ class NumberingProvenance:
         # Keep the original whitespace boundary before the scheme prefix so
         # link processing sees the same bare-URL and inline-delimiter context.
         marker = f"{self._scope}{len(self._prefixes)}Z "
-        self._prefixes[marker] = (prefix, authored_title)
+        self._prefixes[marker] = (prefix, self.strip_markers(authored_title))
+        return marker
+
+    def mark_removed(self, prefix: str) -> str:
+        marker = f"{self._scope}{len(self._removed_prefixes)}C "
+        self._removed_prefixes[marker] = prefix
         return marker
 
     def strip_markers(self, text: str) -> str:
-        return self._pattern.sub(lambda match: "" if match.group() in self._prefixes else match.group(), text)
+        def strip(match: re.Match[str]) -> str:
+            marker = match.group()
+            return "" if marker in self._prefixes or marker in self._removed_prefixes else marker
+
+        return self._pattern.sub(strip, text)
 
     def prepare_source(
         self, source: str, *, extended_headings: bool = False, structural_tables: bool = False
     ) -> tuple[str, list[NumberingPrefix], int]:
-        if not self._prefixes:
+        if not self._prefixes and not self._removed_prefixes:
             return source, [], 0
         output: list[str] = []
         positions: dict[int, tuple[str, str]] = {}
+        removed_positions: dict[int, str] = {}
         cursor = 0
         removed = 0
         for match in self._pattern.finditer(source):
-            label = self._prefixes.get(match.group())
-            if label is None:
+            marker = match.group()
+            label = self._prefixes.get(marker)
+            removed_prefix = self._removed_prefixes.get(marker)
+            if label is None and removed_prefix is None:
                 continue
-            prefix, title = label
             output.append(source[cursor : match.start()])
-            leading = len(prefix) - len(prefix.lstrip(" \t"))
-            # ATX/Setext heading parsing consumes prefix-leading ASCII space
-            # and tab characters. Move only across those exact owned bytes.
-            if source[match.end() : match.end() + leading] != prefix[:leading]:
-                leading = 0
-            positions[match.start() - removed + leading] = (prefix[leading:], title)
+            position = match.start() - removed
+            if label is not None:
+                prefix, title = label
+                leading = len(prefix) - len(prefix.lstrip(" \t"))
+                # ATX/Setext heading parsing consumes prefix-leading ASCII space
+                # and tab characters. Move only across those exact owned bytes.
+                if source[match.end() : match.end() + leading] != prefix[:leading]:
+                    leading = 0
+                positions[position + leading] = (prefix[leading:], title)
+            if removed_prefix is not None:
+                removed_positions[position] = removed_prefix
             removed += match.end() - match.start()
             cursor = match.end()
         output.append(source[cursor:])
         clean = "".join(output)
         prefixes = []
+        removed_starts = sorted(removed_positions)
         for heading in markdown_heading_ranges(
             clean, extended_headings=extended_headings, structural_tables=structural_tables
         ):
@@ -95,7 +115,10 @@ class NumberingProvenance:
                 projected = heading_source
             else:
                 projected = ""
-            prefixes.append(NumberingPrefix(original, projected))
+            first = bisect_left(removed_starts, heading.text_start)
+            last = bisect_right(removed_starts, heading.text_end)
+            removed_prefix = removed_positions[removed_starts[first]] if last - first == 1 else ""
+            prefixes.append(NumberingPrefix(original, projected, removed_prefix))
         return clean, prefixes, len(positions)
 
 
@@ -137,6 +160,8 @@ def annotate_numbering_prefixes(
         return sum(bool(prefix.original.rstrip()) for prefix in prefixes) if comments else 0
     skipped = 0
     for node, prefix in zip(headings, prefixes, strict=True):
+        if prefix.removed:
+            node["_docwen_removed_numbering_prefix"] = prefix.removed
         # Whitespace separating a number from its title is not the number.
         number = prefix.original.rstrip()
         if not number:

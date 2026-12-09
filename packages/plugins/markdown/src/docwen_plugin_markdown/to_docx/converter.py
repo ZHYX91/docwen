@@ -121,7 +121,6 @@ from docwen_plugin_markdown.to_docx.notes import (
     write_notes_to_docx,
 )
 from docwen_plugin_markdown.to_docx.numbering_comments import (
-    NumberingPrefix,
     NumberingProvenance,
     annotate_native_numbering,
     annotate_numbering_prefixes,
@@ -831,8 +830,7 @@ class MdToDocxConverter:
 
             numbering_text = render_mode == "text"
             numbering_comments = bool(_config_value(context.config, "template_fill.gongwen_numbering_comments", False))
-            numbering_provenance = NumberingProvenance(content) if numbering_text else None
-            added_prefixes: list[NumberingPrefix] = []
+            numbering_provenance = NumberingProvenance(content)
             unanchored_number_comments = 0
             if add_num and render_body:
                 scheme = str(
@@ -938,6 +936,7 @@ class MdToDocxConverter:
                     rules=cleanup_rules,
                     extended_headings=extensions.extended_headings,
                     structural_tables=extensions.structural_tables,
+                    removed_prefix_marker=numbering_provenance.mark_removed,
                 )
                 cancellable.check()
 
@@ -950,6 +949,7 @@ class MdToDocxConverter:
                             rules=cleanup_rules,
                             extended_headings=extensions.extended_headings,
                             structural_tables=extensions.structural_tables,
+                            removed_prefix_marker=numbering_provenance.mark_removed,
                         )
                 else:
                     try:
@@ -959,7 +959,7 @@ class MdToDocxConverter:
                             registry=context.numbering_registry,
                             extended_headings=extensions.extended_headings,
                             structural_tables=extensions.structural_tables,
-                            prefix_marker=numbering_provenance.mark if numbering_provenance is not None else None,
+                            prefix_marker=numbering_provenance.mark,
                         )
                     except NumberingSchemeResolutionError as exc:
                         return _numbering_resolution_failure(task_id, t_start, exc)
@@ -1057,22 +1057,23 @@ class MdToDocxConverter:
                 # 2g. Parse with extended mistune
                 progress.report_progress(30.0, "Parsing Markdown")
                 cancellable.check()
-                if numbering_provenance is not None:
-                    md_body, added_prefixes, unanchored_number_comments = numbering_provenance.prepare_source(
-                        md_body,
-                        extended_headings=extensions.extended_headings,
-                        structural_tables=extensions.structural_tables,
-                    )
-                    if not numbering_comments:
-                        unanchored_number_comments = 0
+                md_body, numbering_prefixes, unanchored_number_comments = numbering_provenance.prepare_source(
+                    md_body,
+                    extended_headings=extensions.extended_headings,
+                    structural_tables=extensions.structural_tables,
+                )
+                if not numbering_comments:
+                    unanchored_number_comments = 0
                 raw_ast = parse_markdown_text(
                     md_body, auto_link_bare_url=False, extensions=extensions, consume_initial_bom=False
                 )
                 restore_authored_image_nodes(raw_ast, image_sources)
-                if numbering_text:
-                    unanchored_number_comments += annotate_numbering_prefixes(
-                        raw_ast, added_prefixes, comments=numbering_comments, text_numbering=add_num
-                    )
+                unanchored_number_comments += annotate_numbering_prefixes(
+                    raw_ast,
+                    numbering_prefixes,
+                    comments=numbering_comments and numbering_text,
+                    text_numbering=add_num and numbering_text,
+                )
                 if numbering_comments and word_native_translation is not None:
                     annotate_native_numbering(raw_ast, supported_heading_levels or set())
                 cancellable.check()

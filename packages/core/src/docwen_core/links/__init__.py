@@ -51,7 +51,11 @@ from docwen_core.links._markdown_inline import (
 from docwen_core.links._markdown_orchestrator import (
     process_markdown_links,
 )
-from docwen_core.links._markdown_references import is_standalone_markdown_image
+from docwen_core.links._markdown_references import (
+    MarkdownReferenceDefinition,
+    is_standalone_markdown_image,
+    markdown_reference_definitions,
+)
 from docwen_core.links._non_embed import (
     _process_non_embed_links,
     markdown_inline_source_owners,
@@ -102,6 +106,7 @@ __all__ = [
     "MarkdownBlockLine",
     "MarkdownHeadingRange",
     "MarkdownInlineSourceOwner",
+    "MarkdownReferenceDefinition",
     "NotFoundAction",
     "_process_non_embed_links",
     "bind_declared_markdown_images",
@@ -121,6 +126,7 @@ __all__ = [
     "make_table_safe",
     "markdown_heading_ranges",
     "markdown_inline_source_owners",
+    "markdown_reference_definitions",
     "markdown_source_context_lines",
     "markdown_source_owners",
     "markdown_source_projection",

@@ -16,6 +16,7 @@ from docx.oxml.ns import qn
 from docwen_core.export_semantics import LinkRuntimeConfig
 from docwen_core.links import encode_markdown_angle_destination, markdown_heading_ranges, markdown_source_owners
 from docwen_core.markdown_extensions import MarkdownExtensions
+from docwen_core.text.heading_numbering import WORD_JOINER
 from docwen_plugin_markdown.mistune_extensions import create_extended_markdown
 from docwen_plugin_markdown.renderer_inlines import extract_text_content, plain_link_label
 
@@ -157,15 +158,21 @@ class DocxNavigationLinks:
                     if identifier is not None:
                         explicit[identifier].append(node)
                     if self.allow_implicit:
-                        title = extract_text_content(node.get("children", []))
+                        title = extract_text_content(node.get("children", []), include_math=True)
                         if prefix := node.get("_docwen_inserted_numbering_prefix"):
                             # Match the request-owned decoration without treating handwritten numbers as decoration.
-                            visible_prefix = extract_text_content(parse_inline(prefix, {}))
+                            visible_prefix = extract_text_content(parse_inline(prefix, {}), include_math=True)
                             title = (
                                 "" if title.rstrip() == visible_prefix.rstrip() else title.removeprefix(visible_prefix)
                             )
                         title = title.strip()
-                        keys = {title, re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")}
+                        titles = {title}
+                        if title and (removed_prefix := node.get("_docwen_removed_numbering_prefix")):
+                            visible_number = extract_text_content(
+                                parse_inline(removed_prefix.replace(WORD_JOINER, ""), {}), include_math=True
+                            )
+                            titles.add((visible_number + title).strip())
+                        keys = titles | {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-") for title in titles}
                         for key in keys:
                             if key and not key.startswith("^"):
                                 candidates[key].append(node)

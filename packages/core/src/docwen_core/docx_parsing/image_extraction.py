@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -60,6 +61,25 @@ def _content_type_to_ext(content_type: str) -> str | None:
     return mapping.get(content_type)
 
 
+def _image_relationships(element: Any) -> Iterator[tuple[Any, bool, str]]:
+    # DrawingML and VML occurrences can alternate in one paragraph or cell.
+    for node in element.iter():
+        drawingml = node.tag == f"{{{NS_A}}}blip"
+        if drawingml:
+            rel_id = node.get(f"{{{NS_R}}}embed") or node.get(f"{{{NS_R}}}link")
+        elif node.tag == f"{{{NS_V}}}imagedata":
+            rel_id = node.get(f"{{{NS_R}}}id")
+        else:
+            continue
+        if rel_id:
+            yield node, drawingml, rel_id
+
+
+def has_image_relationship(element: Any) -> bool:
+    """Recognize a DOCX image reference without reading or extracting its resource."""
+    return next(_image_relationships(element), None) is not None
+
+
 def extract_images_from_element(
     element,
     related_parts,
@@ -106,19 +126,7 @@ def extract_images_from_element(
                 created_path.unlink(missing_ok=True)
             raise
 
-    # A paragraph or cell can alternate DrawingML and VML occurrences. Walk
-    # their real XML order once rather than concatenating two format groups.
-    for image_element in element.iter():
-        drawingml = image_element.tag == f"{{{NS_A}}}blip"
-        if drawingml:
-            rel_id = image_element.get(f"{{{NS_R}}}embed") or image_element.get(f"{{{NS_R}}}link")
-        elif image_element.tag == f"{{{NS_V}}}imagedata":
-            rel_id = image_element.get(f"{{{NS_R}}}id")
-        else:
-            continue
-        if not rel_id:
-            continue
-
+    for image_element, drawingml, rel_id in _image_relationships(element):
         try:
             image_part = related_parts[rel_id]
             image_bytes = image_part.blob

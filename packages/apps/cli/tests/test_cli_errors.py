@@ -55,6 +55,22 @@ def test_quiet_and_verbose_are_mutually_exclusive() -> None:
     assert main(["info", "--quiet", "--verbose"]) == 2
 
 
+@pytest.mark.parametrize("arguments", [["--template="], ["--template", ""], ["--template", " "]])
+def test_explicit_blank_template_is_rejected_before_writing(
+    arguments: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from docwen_cli.main import main
+
+    source = tmp_path / "note.md"
+    source.write_text("# Heading\n", encoding="utf-8")
+    output = tmp_path / "note.docx"
+    assert main(["convert", str(source), "--to", "docx", "--output", str(output), "--json", *arguments]) == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"]["code"] == "invalid_input"
+    assert "--template requires an exact canonical ID" in payload["error"]["message"]
+    assert not output.exists()
+
+
 def test_inspect_missing_file_is_typed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     from docwen_cli.main import main
 

@@ -254,7 +254,7 @@ none. In every combination there is exactly one `primary` entry and no page frag
 Node instruction. `image_mode` controls Markdown presentation only and does not override either boolean or whether
 an exported image is a Bundle resource.
 
-With the default `image_mode=file`, authenticated DOCX Figures and ordinary image anchors keep their image owner in
+With the default `image_mode=file`, authenticated DOCX captions bound to images and ordinary image anchors keep their image owner in
 the primary Markdown in all six observable combinations (`recognize_text=false` with either preservation value, plus
 `recognize_text=true` with either preservation value under each OCR placement). With preservation on, that owner is
 the exported image reference. With preservation off, it is the exact resource-less carrier `![image omitted]()`. A
