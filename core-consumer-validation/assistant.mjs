@@ -29,6 +29,9 @@ const notePath = path.join(vault, note);
 const original = [await readFile(path.join(fixtures, "inline.md"), "utf8"),
   (await readFile(path.join(fixtures, "linked.md"), "utf8")).replace("(probe.png)", "(assets/probe.png)"),
   await readFile(path.join(fixtures, "navigation.md"), "utf8")].join("\n\n");
+const revised = process.env.DOCWEN_CHECK_LATE_EDIT === "1"
+  ? original + "\n\nEdited during template selection.\n"
+  : original;
 await writeFile(notePath, original);
 await mkdir(path.join(vault, "assets"));
 await cp(path.join(fixtures, "probe.png"), path.join(vault, "assets/probe.png"));
@@ -157,6 +160,15 @@ try {
     action.click();
     return true;
   })()`), "Assistant's visible Word export action");
+  if (revised !== original) {
+    await until(() => evaluate('Boolean(document.querySelector(".suggestion-item"))'), "the open template picker");
+    assert.ok(await evaluate(`(async () => {
+      const file = app.vault.getFileByPath(${JSON.stringify(note)});
+      if (!file) return false;
+      await app.vault.modify(file, ${JSON.stringify(revised)});
+      return (await app.vault.read(file)) === ${JSON.stringify(revised)};
+    })()`));
+  }
   await until(() => evaluate(`(() => {
     const template = [...document.querySelectorAll(".suggestion-item")]
       .find(item => item.textContent.includes("English General Template"));
@@ -182,7 +194,7 @@ try {
     notice.textContent.includes("Exported: "))`), "the export completion notice");
   const files = (await readdir(output)).filter(name => name.endsWith(".docx"));
   assert.equal(files.length, 1);
-  assert.equal(await readFile(notePath, "utf8"), original);
+  assert.equal(await readFile(notePath, "utf8"), revised);
   await cp(path.join(output, files[0]), path.join(evidence, "assistant.docx"));
 } catch (error) {
   if (session) {

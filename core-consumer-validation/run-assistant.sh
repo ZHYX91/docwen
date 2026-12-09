@@ -73,6 +73,9 @@ export DOCWEN_DATA_DIR="$RUNNER_TEMP/$label/core-data"
 export DOCWEN_CONFIG_DIR="$RUNNER_TEMP/$label/core-config"
 export DOCWEN_RUNTIME_ROOT="$RUNNER_TEMP/$label/core-runtime"
 export DOCWEN_LOG_DIR="$RUNNER_TEMP/$label/core-log"
+if [[ "$label" == assistant-candidate ]]; then
+  export DOCWEN_CHECK_LATE_EDIT=1
+fi
 dbus-run-session -- xvfb-run -a --server-args="-screen 0 1440x1000x24" node "$driver/assistant.mjs" \
   "$RUNNER_TEMP/obsidian/opt/Obsidian/obsidian" "$assets" "$FIXTURES" \
   "$RUNNER_TEMP/$label" "$report" "$CORE_CLI"
@@ -80,4 +83,22 @@ status=0
 for case in inline linked navigation; do
   python3 -B "$driver/fixtures.py" inspect "$case" "$report/assistant.docx" > "$report/$case.json" || status=1
 done
+if [[ "$label" == assistant-candidate && "$status" -eq 0 ]]; then
+  python3 -B - "$report/assistant.docx" > "$report/late-edit.json" <<'PY'
+import json
+import sys
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as docx:
+    root = ElementTree.fromstring(docx.read('word/document.xml'))
+uri = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+paragraphs = [
+    ''.join(node.text or '' for node in paragraph.iter(f'{{{uri}}}t'))
+    for paragraph in root.iter(f'{{{uri}}}p')
+]
+assert paragraphs.count('Edited during template selection.') == 1
+print(json.dumps({'edit_during_template_selection_exported': True}))
+PY
+fi
 exit "$status"

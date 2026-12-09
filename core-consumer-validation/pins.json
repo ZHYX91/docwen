@@ -1,6 +1,6 @@
 {
   "core": {
-    "commit": "c03342376de241832e7af5f875f14d46e6598595",
+    "commit": "a7f93fca118d9fa7c9ccfc113787742e021a548f",
     "linux_package": null
   },
   "dsh": {
@@ -13,7 +13,7 @@
     "package_sha256": "9e11a051753b089addd9af77b0b7c4a247e6e50a67f9a0c5f70881311da79fa1"
   },
   "assistant": {
-    "candidate_commit": "d41c5f372d91b4777961c6be0e2d8f491e27cf3e",
+    "candidate_commit": "496aeef1907550ca971baf78302f928a614325fe",
     "release_commit": "9748e0d2957167cf509a9ba81342d0e824f3342a",
     "version": "3.7.0",
     "asset_id": 822730427,
