@@ -18,6 +18,7 @@ from docwen_core.docx_parsing.format_features import (
 )
 from docwen_core.docx_parsing.style_properties import resolve_run_formatting
 from docwen_core.docx_parsing.xml_ns import NS_W
+from docwen_core.docx_semantics_v3 import resource_less_image_marker
 from docwen_core.markdown_math import match_formula
 from docwen_core.text.markdown_literal import escape_markdown_literal
 from docwen_plugin_document.shared.word_metadata import run_metadata_is_valid
@@ -752,6 +753,13 @@ def _render_paragraph_run_segments(
                     _append(reference)
                 else:
                     _process_children(child, allow_field_links=False)
+            elif (
+                tag == "sdt"
+                and image_renderer is not None
+                and not literal_text
+                and child is resource_less_image_marker(parent)
+            ):
+                _append(image_renderer(child))
             elif tag in ("ins", "moveTo", "smartTag", "sdt", "sdtContent", "customXml"):
                 _process_children(child, allow_field_links=allow_field_links and field_depth == 0)
             elif tag in ("del", "moveFrom"):

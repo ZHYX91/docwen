@@ -32,7 +32,7 @@ from docwen_core.links._non_embed import (
     _visible_markdown_images,
     split_markdown_inline_segments,
 )
-from docwen_core.links._patterns import WIKI_EMBED_PATTERN
+from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER, WIKI_EMBED_PATTERN
 from docwen_core.yaml_tools import yaml_front_matter_end
 
 logger = logging.getLogger(__name__)
@@ -104,12 +104,16 @@ def _replace_markdown_images(
     normalized_mode = EmbeddedImageMode(mode)
     parts: list[str] = []
     cursor = 0
-    for index, construct in _visible_markdown_images(segment, cancellation_check=cancellation_check):
+    for index, construct in _visible_markdown_images(
+        segment, cancellation_check=cancellation_check, include_resource_less=image_projection is not None
+    ):
         original = segment[index : construct.end]
         in_table = table_safe and _is_table_context(segment, index)
         alt = construct.display_label if construct.display_label is not None else construct.label
         target = construct.target.strip(" \t\r\n")
-        if normalized_mode is EmbeddedImageMode.EXTRACT_TEXT:
+        if original == RESOURCELESS_IMAGE_CARRIER and image_projection is not None:
+            replacement = image_projection(original, original)
+        elif normalized_mode is EmbeddedImageMode.EXTRACT_TEXT:
             image_target, _, _ = _parse_markdown_image_target(target)
             replacement = alt.strip() or Path(unquote(image_target)).name
             if target_format == "docx":

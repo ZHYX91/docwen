@@ -666,7 +666,7 @@ def _prove_caption_target_group(
 def _prove_caption_object_kind(kind: str, elements: tuple[Any, ...]) -> None:
     if kind not in {"figure", "table", "equation", "code_block"}:
         raise DocxSemanticsV3Error("caption target has an unsupported semantic kind")
-    captionable_logical_elements(elements)
+    captionable_logical_elements(elements, allow_resource_less_image=kind == "figure")
 
 
 def _parse_v3_caption(

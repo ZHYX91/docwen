@@ -34,6 +34,8 @@ from docwen_core.docx_semantics import (
     DocxSemanticRenderer,
     apply_semantic_table_roles,
 )
+from docwen_core.docx_semantics_v3 import append_resource_less_image_marker
+from docwen_core.links import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.models.resolved_numbering import (
     RESOLVED_DOCUMENT_SCHEMA,
     ResolvedDocumentTarget,
@@ -625,7 +627,19 @@ class MdToDocxRenderer:
         if not image_only and self._quote_depth == 0 and self._body_paragraph_format is not None:
             self._body_paragraph_format.apply_to(p)
 
-        if children:
+        v3_target = node.get("_docwen_v3_caption_target")
+        carrier = (
+            self._semantic_v3_session is not None
+            and len(children) == 1
+            and children[0].get("_docwen_authored_inline") == RESOURCELESS_IMAGE_CARRIER
+            and (
+                (v3_target is not None and v3_target["kind"] == "figure")
+                or (node.get("_docwen_v3_ordinary_anchor") or {}).get("block_kind") == "image"
+            )
+        )
+        if carrier:
+            append_resource_less_image_marker(p)
+        elif children:
             self._render_body_inline_children(p, children)
             if not image_only and self._quote_depth == 0 and self._body_run_format is not None:
                 self._body_run_format.apply_to(p)
@@ -642,7 +656,6 @@ class MdToDocxRenderer:
                 return [p, caption]
             p._p.addprevious(caption._p)
             return [caption, p]
-        v3_target = node.get("_docwen_v3_caption_target")
         if v3_target is not None:
             caption = self._create_v3_caption(v3_target)
             if v3_target["kind"] == "figure":
@@ -1966,7 +1979,7 @@ class MdToDocxRenderer:
         self,
         paragraph,
         src: str,
-        alt: str = "",
+        alt: str | None = None,
         width: int | None = None,
         height: int | None = None,
         *,

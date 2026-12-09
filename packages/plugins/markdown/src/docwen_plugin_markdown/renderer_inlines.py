@@ -1043,7 +1043,7 @@ def embed_image(
     src: str,
     *,
     source_dir: Path | None = None,
-    alt: str = "",
+    alt: str | None = None,
     width: int | None = None,
     height: int | None = None,
     declared_resource_resolver=None,
@@ -1081,7 +1081,7 @@ def embed_image(
         )
         inline_shape = run.add_picture(str(path), width=width_emu, height=height_emu)
         doc_pr = inline_shape._inline.docPr
-        if alt:
+        if alt is not None:
             doc_pr.set("descr", alt)
         source_name = PureWindowsPath(unquote(urlsplit(src).path)).name
         if source_name and not declared_inline:

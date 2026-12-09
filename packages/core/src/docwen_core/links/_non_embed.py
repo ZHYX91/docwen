@@ -47,7 +47,7 @@ from docwen_core.links._markdown_references import (
     parse_reference_definition,
     reference_image_source,
 )
-from docwen_core.links._patterns import WIKI_EMBED_PATTERN
+from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER, WIKI_EMBED_PATTERN
 from docwen_core.links._resolver import resolve_file_path
 from docwen_core.markdown_math import DISPLAY_MATH_START, display_math_closer, match_formula
 from docwen_core.yaml_tools import yaml_front_matter_end
@@ -513,8 +513,9 @@ def _visible_markdown_images(
     segment: str,
     *,
     cancellation_check: Callable[[], None] | None = None,
+    include_resource_less: bool = False,
 ) -> Iterator[tuple[int, MarkdownInlineLink]]:
-    """Visit authored images, including link labels and excluding link destinations."""
+    """Visit linked image resources, including image occurrences in link labels."""
     index = label_end = link_end = 0
     label_atoms: dict[int, int] = {}
     while index < len(segment):
@@ -528,7 +529,11 @@ def _visible_markdown_images(
             continue
         image = parse_markdown_image(segment, index)
         if image is not None and (index >= label_end or image.end <= label_end):
-            yield index, image
+            resource_less = image.end - index == len(RESOURCELESS_IMAGE_CARRIER) and segment.startswith(
+                RESOURCELESS_IMAGE_CARRIER, index
+            )
+            if include_resource_less or not resource_less:
+                yield index, image
             index = image.end
             continue
         link = parse_inline_link(segment, index, image=False) if index >= label_end else None

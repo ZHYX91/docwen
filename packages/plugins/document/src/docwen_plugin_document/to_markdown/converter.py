@@ -52,9 +52,10 @@ from docwen_core.docx_resolved_numbering_recovery import (
     ResolvedNumberingV4Recovery,
     ordinary_container_list_bindings,
 )
-from docwen_core.docx_semantics_v3 import DocxSemanticsV3Recovery
+from docwen_core.docx_semantics_v3 import DocxSemanticsV3Recovery, resource_less_image_marker
 from docwen_core.export_semantics import MarkdownExportSemantics
 from docwen_core.formula.constants import OMML_NS
+from docwen_core.links import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.markdown_extensions import MarkdownExtensions, resolve_markdown_extensions
 from docwen_core.text.heading_numbering import (
     HeadingFormatter,
@@ -828,10 +829,15 @@ class DocxToMarkdownConverter:
                 )
                 self._inline_image_refs = {}
                 img_refs: list[str] = []
+                carrier = resource_less_image_marker(child) if preserve_image_owner else None
                 # Recognition and resource preservation are independent. OCR
                 # may use request-owned temporary image bytes without exporting
                 # those bytes as Bundle resources.
-                if process_images or preserve_image_owner:
+                if carrier is not None:
+                    img_refs = [RESOURCELESS_IMAGE_CARRIER]
+                    self._inline_image_refs[carrier] = RESOURCELESS_IMAGE_CARRIER
+                    stats["image_owner_resource_omitted_count"] += 1
+                elif process_images or preserve_image_owner:
                     img_refs, infos = self._process_images_for_output(
                         child,
                         doc,
@@ -2369,7 +2375,7 @@ class DocxToMarkdownConverter:
                 for info in infos
             ]
         elif preserve_owner:
-            refs = ["![image omitted]()\n" for _info in infos]
+            refs = [RESOURCELESS_IMAGE_CARRIER + "\n" for _info in infos]
         else:
             refs = ["" for _info in infos]
         if preserve_resources:

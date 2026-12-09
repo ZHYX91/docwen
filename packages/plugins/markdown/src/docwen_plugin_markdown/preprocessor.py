@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 from docwen_core.links import (
+    RESOURCELESS_IMAGE_CARRIER,
     split_markdown_block_segments,
     split_markdown_inline_segments,
 )
@@ -134,6 +135,8 @@ def _replace_image_placeholders(
         source = image_sources.get(token) if image_sources is not None else None
         if source is None:
             return token
+        if source[0] == RESOURCELESS_IMAGE_CARRIER:
+            return f'![image omitted](<> "{token}")'
         placeholder = placeholder_re.fullmatch(source[1])
         return token if placeholder is None else replace(placeholder, token)
 

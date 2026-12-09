@@ -6,9 +6,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from docx import Document
 from PIL import Image
 
 from docwen_application.bundle_mapping import build_bundle_draft
+from docwen_core.markdown_extensions import MarkdownExtensions
+from docwen_core.models.file_ref import FileRef
+from docwen_core.models.request import ConversionRequest, OutputPolicy
 from docwen_core.paths import filesystem_path
 from docwen_plugin_markdown.document_semantics_v3 import analyze_markdown_semantics_v3
 from tests.integration._round_trip_helper import _primary_path, _run
@@ -191,6 +195,60 @@ def test_authenticated_owner_omit_fails_closed_without_partial_bundle(
     assert result.error.message == "image_mode=omit cannot preserve an authenticated DOCX image owner"
     assert result.artifacts == []
     assert not output_dir.exists() or not any(path.is_file() for path in output_dir.rglob("*"))
+
+
+@pytest.mark.parametrize("owner_kind", ["figure", "ordinary"])
+def test_recovered_resource_less_owner_can_return_to_word_and_markdown(
+    tmp_path: Path,
+    round_trip_runtime: Any,
+    authenticated_owner_docx: dict[str, Path],
+    owner_kind: str,
+) -> None:
+    first = _run(
+        round_trip_runtime,
+        "first-image-omission",
+        authenticated_owner_docx[owner_kind],
+        source_format="docx",
+        target_format="md",
+        output_dir=tmp_path / "first",
+        options={"to_md_keep_images": False, "to_md_enable_ocr": False, "image_mode": "file"},
+    )
+    markdown = _primary_path(first)
+    request = ConversionRequest(
+        request_id="resource-less-declared-input",
+        input_refs=[
+            FileRef(
+                path=str(markdown),
+                format="markdown",
+                category="document",
+                input_kind="document",
+                input_role="source",
+                logical_path="source.md",
+                media_type="text/markdown",
+            )
+        ],
+        target_format="docx",
+        output_policy=OutputPolicy(output_dir=str(tmp_path / "word")),
+        options={"markdown_extensions": {"input": MarkdownExtensions.obsidian().to_dict()}},
+    )
+    word = _primary_path(round_trip_runtime.execute(request))
+    document = Document(word)
+    assert not document.element.xpath("//w:drawing")
+    second = _run(
+        round_trip_runtime,
+        "second-image-omission",
+        word,
+        source_format="docx",
+        target_format="md",
+        output_dir=tmp_path / "second",
+        options={"to_md_keep_images": True, "to_md_enable_ocr": False, "image_mode": "file"},
+    )
+    result = _primary_path(second).read_text(encoding="utf-8")
+    assert not [artifact for artifact in second.artifacts if artifact.kind == "image"]
+    if owner_kind == "figure":
+        assert "Figure: Recovered illustration ^figure-owner\n\n![image omitted]()" in result
+    else:
+        assert "![image omitted]() ^ordinary-owner" in result
 
 
 @pytest.mark.parametrize("owner_kind", ["figure", "ordinary"])

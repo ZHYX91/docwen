@@ -61,6 +61,7 @@ from docwen_core.links._non_embed import (
 from docwen_core.links._patterns import (
     IMAGE_EXTENSIONS,
     MD_EXTENSIONS,
+    RESOURCELESS_IMAGE_CARRIER,
     WIKI_EMBED_PATTERN,
     WIKI_EMBED_SIZE_PATTERN,
 )
@@ -88,6 +89,7 @@ from docwen_core.links.declared_resources import (
 __all__ = [
     "IMAGE_EXTENSIONS",
     "MD_EXTENSIONS",
+    "RESOURCELESS_IMAGE_CARRIER",
     "TABLE_CELL_BR_TOKEN",
     "WIKI_EMBED_PATTERN",
     "WIKI_EMBED_SIZE_PATTERN",

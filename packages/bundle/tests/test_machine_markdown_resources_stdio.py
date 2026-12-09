@@ -132,16 +132,18 @@ def _embedded_images(path: Path) -> list[bytes]:
 
 
 @pytest.mark.parametrize(
-    ("description", "expected_description"),
+    ("description", "expected_description", "image_mode"),
     [
-        ("Figure", "Figure"),
-        ("Line one\n\nLine two", "Line one Line two"),
-        ("sales %% by year %%", "sales %% by year %%"),
-        ("**Notice** [photo]", "**Notice** [photo]"),
+        ("Figure", "Figure", "base64"),
+        ("Line one\n\nLine two", "Line one Line two", "base64"),
+        ("sales %% by year %%", "sales %% by year %%", "base64"),
+        ("**Notice** [photo]", "**Notice** [photo]", "base64"),
+        ("", "", "base64"),
+        ("Total ] March", "Total ] March", "file"),
     ],
-    ids=["plain", "multiline", "comment-delimiters", "inline-markup"],
+    ids=["plain", "multiline", "comment-delimiters", "inline-markup", "empty", "separate-file"],
 )
-def test_stdio_round_trips_word_images_via_inline_markdown(tmp_path, convert, description, expected_description):
+def test_stdio_round_trips_word_image_descriptions(tmp_path, convert, description, expected_description, image_mode):
     image = tmp_path / "figure.png"
     Image.new("RGB", (9, 4), (36, 115, 198)).save(image)
     source = tmp_path / "source.docx"
@@ -152,15 +154,23 @@ def test_stdio_round_trips_word_images_via_inline_markdown(tmp_path, convert, de
     document.save(source)
     word_input = _input(source, "word", DOCX_MEDIA_TYPE)
 
+    options = {"preserve_resources": True, "image_mode": image_mode}
+    if image_mode == "file":
+        options["image_link_style"] = "markdown_embed"
     markdown = convert(
         "convert.docx.to_markdown",
         [word_input],
         tmp_path / "markdown",
-        {"preserve_resources": True, "image_mode": "base64"},
+        options,
     )
-    assert "data:image/png;base64," in markdown.read_text(encoding="utf-8")
     markdown_input = _input(markdown, "markdown", "text/markdown")
-    result = convert(MARKDOWN_CAPABILITY, [markdown_input], tmp_path / "word", {})
+    inputs = [markdown_input]
+    if image_mode == "file":
+        [image_file] = list(markdown.parent.glob("*.png"))
+        inputs.append(_input(image_file, "photo", "image/png", linked=True))
+    else:
+        assert "data:image/png;base64," in markdown.read_text(encoding="utf-8")
+    result = convert(MARKDOWN_CAPABILITY, inputs, tmp_path / "word", {})
 
     assert _embedded_images(result) == [image.read_bytes()]
     [restored_picture] = Document(str(result)).inline_shapes

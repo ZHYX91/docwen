@@ -19,6 +19,8 @@ from tests.support.logging import FakePluginLogger
 from tests.support.progress import FakeProgressSink
 from tests.support.workspace import FakeWorkspaceHandle
 
+from docwen_core.docx_parsing.image_extraction import extract_images_from_element
+from docwen_core.docx_semantics_v3 import DocxSemanticsV3Error, DocxSemanticsV3Recovery, resource_less_image_marker
 from docwen_core.links.declared_resources import DeclaredResourceError, DeclaredResourceResolver
 from docwen_core.models.file_ref import FileRef
 from docwen_core.models.request import ConversionRequest, OutputPolicy
@@ -145,6 +147,86 @@ def test_keep_formatting_serializes_the_authored_image_instead_of_its_staged_pat
     assert label in document._element.xml
     assert "assets.png" not in document._element.xml
     assert "DOCWENIMAGE@" not in document._element.xml
+
+
+def test_empty_image_alt_is_distinct_from_a_foreign_drawing_without_description(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "![](active.png)"
+    document = _assert_authenticated_images(f"{token}\n\n![other](active.png)\n", token, tmp_path, monkeypatch)
+    drawing = document.inline_shapes[0]._inline.docPr
+    assert drawing.get("descr") == ""
+    explicit = extract_images_from_element(document.element, document.part.related_parts, str(tmp_path / "explicit"))
+    assert [item.alt for item in explicit] == ["", "other"]
+
+    del drawing.attrib["descr"]
+    foreign = extract_images_from_element(document.element, document.part.related_parts, str(tmp_path / "foreign"))
+    assert [item.alt for item in foreign] == [drawing.get("name"), "other"]
+
+
+@pytest.mark.parametrize("label", ["image omitted", "Image omitted"])
+def test_declared_figure_carrier_preserves_caption_without_probing_for_image_bytes(
+    label: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source.md"
+    source.write_bytes(f"Figure: Chart ^fig-sample\n\n![{label}]()\n\nSee @[[#^fig-sample]].\n".encode())
+    source_ref = FileRef(
+        path=str(source),
+        format="markdown",
+        category="document",
+        input_kind="document",
+        input_role="source",
+        logical_path="source.md",
+        media_type="text/markdown",
+    )
+    request = ConversionRequest(
+        request_id="resource-less-figure",
+        input_refs=[source_ref],
+        target_format="docx",
+        output_policy=OutputPolicy(),
+        options={"markdown_extensions": {"input": {"captions_references": True}}},
+    )
+    context = FakeExecutionContext(
+        request,
+        FakeWorkspaceHandle(str(source), str(tmp_path), tuple(request.input_refs)),
+        FakeConfigView(),
+        FakeProgressSink(),
+        FakeCancellationTokenView(),
+        FakePluginLogger(),
+        document_style_catalog=build_document_style_catalog({}),
+    )
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("resource-less image probed for a resource")
+
+    monkeypatch.setattr("docwen_core.links._embed_dispatch.resolve_file_path", forbidden)
+    if label == "image omitted":
+        monkeypatch.setattr(DeclaredResourceResolver, "resolve_image", forbidden)
+    result = MdToDocxConverter().convert(context)
+    if label != "image omitted":
+        assert not result.success
+        assert result.error is not None and "undeclared linked resource" in result.error.message
+        return
+    assert result.success, result.error
+    output = next(artifact.staging_path for artifact in result.artifacts if artifact.kind == "primary")
+    document = Document(output)
+    assert not document.element.xpath("//w:drawing")
+    fields = [node.text or "" for node in document.element.xpath("//w:instrText")]
+    assert any("SEQ DW_F_" in field for field in fields)
+    assert any("REF " in field for field in fields)
+    assert "Chart" in document.element.xml
+
+    markers = [
+        marker
+        for paragraph in document.element.xpath("//w:p")
+        if (marker := resource_less_image_marker(paragraph)) is not None
+    ]
+    [marker] = markers
+    marker.getparent().remove(marker)
+    invalid = tmp_path / "without-evidence.docx"
+    document.save(invalid)
+    with pytest.raises(DocxSemanticsV3Error, match="caption paragraph carrier lacks image"):
+        DocxSemanticsV3Recovery.load(invalid, Document(invalid))
 
 
 def _assert_authenticated_images(
