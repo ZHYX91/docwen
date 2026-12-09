@@ -25,6 +25,7 @@ from docwen_core.links import (
     RESOURCELESS_IMAGE_CARRIER,
     MarkdownBlockLine,
     MarkdownHeadingRange,
+    is_standalone_markdown_image,
     markdown_heading_ranges,
     markdown_source_context_lines,
     markdown_source_owners,
@@ -70,11 +71,6 @@ def _match_fence_opener_v3(text: str) -> re.Match[str] | None:
 
 
 _MATH_SINGLE_RE = re.compile(r"^ {0,3}\$\$(?P<body>.+?)\$\$[ \t]*$")
-# Ordinary Markdown images still require a non-empty destination.  The one
-# empty-destination exception is a fixed DOCX-recovery carrier, not a lookup.
-_IMAGE_RE = re.compile(
-    rf"^\s*(?:!\[(?:[^\]\\\r\n]|\\[^\r\n])*\]\([^\n)]+\)|!\[\[[^\]\n]+\]\]|{re.escape(RESOURCELESS_IMAGE_CARRIER)})\s*$"
-)
 _LIST_ITEM_RE = re.compile(r"^(?P<indent>[ \t]*)(?:[-+*]|\d+[.)])[ \t]+")
 _TABLE_DELIMITER_CELL_RE = re.compile(r"^:?-{3,}:?$")
 _ANCHOR_ONLY_CANDIDATE_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<token>\^[^\s]*)[ \t]*$")
@@ -1233,8 +1229,10 @@ def _scan_container_blocks(
             )
             index = end_index + 1
             continue
-        image_source = _strip_valid_inline_anchor_text(line.text)[0]
-        if _IMAGE_RE.fullmatch(image_source):
+        image_source = _strip_valid_inline_anchor_text(line.text)[0].strip()
+        resource_less = is_resource_less_image_carrier_v3(image_source)
+        wiki_image = image_source.startswith("![[") and _WIKILINK_RE.fullmatch(image_source) is not None
+        if resource_less or wiki_image or is_standalone_markdown_image(image_source):
             blocks.append(
                 _Block(
                     "image",
@@ -1246,7 +1244,7 @@ def _scan_container_blocks(
                     {
                         "last_line_start": line.start,
                         "container_indent": len(line.text) - len(line.text.lstrip()),
-                        "resource_less_carrier": is_resource_less_image_carrier_v3(image_source),
+                        "resource_less_carrier": resource_less,
                     },
                 )
             )

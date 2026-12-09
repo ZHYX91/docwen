@@ -23,6 +23,7 @@ from docwen_core.links._markdown_inline import (
     _normalize_reference_label,
     _reference_definition_parts,
     parse_inline_link,
+    parse_markdown_destination,
 )
 
 _LABEL = r"(?:\r\n|[^\r\\\[\]]|\r(?!\n)|\\[^\r\n]){0,500}"
@@ -325,3 +326,13 @@ def parse_markdown_image(
         is_image=True,
         display_label=projection.label(start + 2, close),
     )
+
+
+def is_standalone_markdown_image(source: str) -> bool:
+    """Recognize one complete inline Markdown image with a resource destination."""
+    inline = source.strip()
+    image = parse_markdown_image(inline, 0, definitions={})
+    if image is None or image.end != len(inline):
+        return False
+    destination = parse_markdown_destination(image.target, allow_image_size=True)
+    return destination is not None and bool(destination.destination)

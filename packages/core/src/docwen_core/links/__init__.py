@@ -51,6 +51,7 @@ from docwen_core.links._markdown_inline import (
 from docwen_core.links._markdown_orchestrator import (
     process_markdown_links,
 )
+from docwen_core.links._markdown_references import is_standalone_markdown_image
 from docwen_core.links._non_embed import (
     _process_non_embed_links,
     markdown_inline_source_owners,
@@ -114,6 +115,7 @@ __all__ = [
     "get_file_type",
     "is_data_uri_image",
     "is_markdown_source_escaped",
+    "is_standalone_markdown_image",
     "make_error_placeholder",
     "make_keep_link",
     "make_table_safe",

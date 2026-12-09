@@ -15,6 +15,7 @@ from docx.oxml.ns import qn
 
 from docwen_core.docx_resolved_numbering_recovery import ResolvedNumberingV4Recovery
 from docwen_core.docx_semantics_v3 import DocxSemanticsV3Recovery
+from docwen_core.markdown_extensions import MarkdownExtensions
 from docwen_core.models.file_ref import FileRef
 from docwen_core.models.request import ConversionRequest, OutputPolicy
 from docwen_core.models.resolved_numbering import (
@@ -128,6 +129,63 @@ def test_figure_captioned_multi_image_table_round_trips_as_native_table(
     assert declaration < table_start
     assert markdown.count("![[docx-image_") == 2
     assert "| --- | --- |" in markdown
+
+
+@pytest.mark.parametrize(
+    ("source_target", "filename"),
+    [("<plot (1).png>", "plot (1).png"), ('plot.png "chart (1)"', "plot.png"), ("plot.png", "plot.png")],
+)
+def test_declared_figure_owns_its_image_when_destination_or_title_contains_parentheses(
+    round_trip_runtime: Any, tmp_path: Path, source_target: str, filename: str
+) -> None:
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNUSFjAwMDAxAAGAA0qASTlOPBgAAAAAElFTkSuQmCC"
+    )
+    image = tmp_path / filename
+    image.write_bytes(png)
+    markdown = tmp_path / "figure.md"
+    markdown.write_bytes(f"Figure: March ^chart\n\n![Illustration]({source_target})\n".encode())
+    request = ConversionRequest(
+        request_id="declared-figure-image-grammar",
+        input_refs=[
+            FileRef(
+                path=str(markdown),
+                format="markdown",
+                category="document",
+                input_kind="document",
+                input_role="source",
+                logical_path="figure.md",
+                media_type="text/markdown",
+            ),
+            FileRef(
+                path=str(image),
+                format="png",
+                category="image",
+                input_kind="resource",
+                input_role="linked_resource",
+                logical_path=filename,
+                media_type="image/png",
+            ),
+        ],
+        target_format="docx",
+        output_policy=OutputPolicy(output_dir=str(tmp_path / "word")),
+        options={"markdown_extensions": {"input": MarkdownExtensions.obsidian().to_dict()}},
+    )
+    result = round_trip_runtime.execute(request)
+    assert result.success, result.error
+    output = Path(next(artifact.staging_path for artifact in result.artifacts if artifact.is_primary))
+    document = Document(output)
+    [paragraph] = document.element.xpath("//w:p[w:r/w:drawing]")
+    caption = DocxSemanticsV3Recovery.load(output, document).caption_for_object(paragraph)
+    assert caption is not None
+    assert (caption.kind, caption.source_id, caption.title) == ("figure", "chart", "March")
+    assert caption.object_elements == (paragraph,)
+    [drawing] = document.inline_shapes
+    relationship = drawing._inline.graphic.graphicData.pic.blipFill.blip.embed
+    assert relationship is not None and document.part.related_parts[relationship].blob == png
+
+    recovered = docx_to_md(round_trip_runtime, output, tmp_path / "recovered")
+    assert "Figure: March ^chart\n\n![Illustration](" in recovered
 
 
 def test_direct_number_suite_standalone_caption_round_trips_without_inventing_carrier(
