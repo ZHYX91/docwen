@@ -94,7 +94,7 @@ def add_md_numbering(
     extended_headings: bool = False,
     structural_tables: bool = False,
     added_prefixes: list[str] | None = None,
-    prefix_marker: Callable[[str], str] | None = None,
+    prefix_marker: Callable[[str, str], str] | None = None,
 ) -> str:
     """Add heading numbering using one exact configured scheme.
 
@@ -130,7 +130,7 @@ def _apply_numbering(
     extended_headings: bool = False,
     structural_tables: bool = False,
     added_prefixes: list[str] | None = None,
-    prefix_marker: Callable[[str], str] | None = None,
+    prefix_marker: Callable[[str, str], str] | None = None,
 ) -> str:
     """Apply a ``HeadingFormatter`` to all heading lines in Markdown content.
 
@@ -151,7 +151,7 @@ def _apply_numbering(
         if formatted and heading.requires_separator:
             result.append(" ")
         if prefix_marker is not None and prefix:
-            result.append(prefix_marker(prefix))
+            result.append(prefix_marker(prefix, heading_text))
         result.append(formatted)
         cursor = heading.text_end
     result.append(content[cursor:])

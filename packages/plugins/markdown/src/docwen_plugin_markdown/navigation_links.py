@@ -16,6 +16,7 @@ from docx.oxml.ns import qn
 from docwen_core.export_semantics import LinkRuntimeConfig
 from docwen_core.links import encode_markdown_angle_destination, markdown_heading_ranges, markdown_source_owners
 from docwen_core.markdown_extensions import MarkdownExtensions
+from docwen_plugin_markdown.mistune_extensions import create_extended_markdown
 from docwen_plugin_markdown.renderer_inlines import extract_text_content, plain_link_label
 
 _HEADING_ID = re.compile(r"[ \t]+\{#([A-Za-z0-9-]{1,128})\}\Z")
@@ -144,6 +145,7 @@ class DocxNavigationLinks:
         candidates: dict[str, list[dict[str, Any]]] = defaultdict(list)
         explicit_counts = Counter(identifier for identifier, _ in self._heading_markers.values())
         explicit: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        parse_inline = create_extended_markdown().inline
 
         def visit(items: list[dict[str, Any]]) -> bool:
             contains_authored_image = False
@@ -155,7 +157,14 @@ class DocxNavigationLinks:
                     if identifier is not None:
                         explicit[identifier].append(node)
                     if self.allow_implicit:
-                        title = extract_text_content(node.get("children", [])).strip()
+                        title = extract_text_content(node.get("children", []))
+                        if prefix := node.get("_docwen_inserted_numbering_prefix"):
+                            # Match the request-owned decoration without treating handwritten numbers as decoration.
+                            visible_prefix = extract_text_content(parse_inline(prefix, {}))
+                            title = (
+                                "" if title.rstrip() == visible_prefix.rstrip() else title.removeprefix(visible_prefix)
+                            )
+                        title = title.strip()
                         keys = {title, re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")}
                         for key in keys:
                             if key and not key.startswith("^"):

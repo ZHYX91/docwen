@@ -18,7 +18,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
-from docwen_core.links import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.markdown_extensions import MarkdownExtensions
 from docwen_plugin_markdown.document_semantics_v3_fenced_source import (
     project_fenced_source_v3,
@@ -51,10 +50,11 @@ def _match_fence_opener_v3(text: str) -> re.Match[str] | None:
 
 
 _MATH_SINGLE_RE = re.compile(r"^ {0,3}\$\$(?P<body>.+?)\$\$[ \t]*$")
+_RESOURCELESS_IMAGE_CARRIER = "![image omitted]()"
 # Ordinary Markdown images still require a non-empty destination.  The one
 # empty-destination exception is a fixed DOCX-recovery carrier, not a lookup.
 _IMAGE_RE = re.compile(
-    rf"^\s*(?:!\[(?:[^\]\\\r\n]|\\[^\r\n])*\]\([^\n)]+\)|!\[\[[^\]\n]+\]\]|{re.escape(RESOURCELESS_IMAGE_CARRIER)})\s*$"
+    rf"^\s*(?:!\[[^\]]*\]\([^\n)]+\)|!\[\[[^\]\n]+\]\]|{re.escape(_RESOURCELESS_IMAGE_CARRIER)})\s*$"
 )
 _LIST_ITEM_RE = re.compile(r"^(?P<indent>[ \t]*)(?:[-+*]|\d+[.)])[ \t]+")
 _TABLE_DELIMITER_CELL_RE = re.compile(r"^:?-{3,}:?$")
@@ -146,7 +146,7 @@ class MarkdownSemanticsV3Analysis:
 def is_resource_less_image_carrier_v3(source: str) -> bool:
     """Classify only the fixed DOCX-recovery image token as resource-less."""
 
-    return source.strip() == RESOURCELESS_IMAGE_CARRIER
+    return source.strip() == _RESOURCELESS_IMAGE_CARRIER
 
 
 @dataclass(frozen=True, slots=True)

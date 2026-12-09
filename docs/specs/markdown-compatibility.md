@@ -56,7 +56,8 @@ or list markers within a label remain part of its text.
 
 For authored Markdown-to-DOCX, an ordinary same-document fragment can target a unique rendered heading. The
 decoded fragment can match its exact title or a lowercase form with punctuation removed and spaces replaced by
-hyphens. A matched heading receives a Word bookmark. The link opens that bookmark after saving and reopening
+hyphens. A heading that receives automatic numbering still uses its authored title for matching. A matched heading
+receives a Word bookmark. The link opens that bookmark after saving and reopening
 the DOCX. Missing and ambiguous matches use the configured fallback.
 
 When combining Markdown with repeated titles, give each ATX heading a different ID. For example, write

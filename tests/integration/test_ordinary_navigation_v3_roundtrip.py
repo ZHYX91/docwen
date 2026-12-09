@@ -111,6 +111,52 @@ def test_ordinary_navigation_survives_native_numbering_review(tmp_path: Path) ->
     assert source.read_bytes() == original
 
 
+@pytest.mark.parametrize("render_mode", ["text", "word_native"])
+def test_added_numbering_preserves_the_authored_heading_navigation(
+    render_mode: str, tmp_path: Path, round_trip_runtime
+) -> None:
+    source = tmp_path / "numbered-links.md"
+    original = (
+        b"[Explicit](#some-id) [Implicit](#overview) [Plain](#plain-title) "
+        b"[Ambiguous](#repeated) [Missing](#no-target) [Numbered](#1-overview) "
+        b"[Handwritten](#2024report) [Stripped](#report)\n\n"
+        b"# Overview {#some-id}\n\n# **Plain title**\n\n# Repeated\n\n# Repeated\n\n# 2024Report\n"
+    )
+    source.write_bytes(original)
+    output = md_to_docx(
+        round_trip_runtime,
+        source,
+        tmp_path / "forward",
+        options={
+            "add_numbering": True,
+            "heading_numbering_render_mode": render_mode,
+            "markdown_extensions": {"input": {"captions_references": False}},
+        },
+    )
+    document = Document(str(output))
+    headings = {
+        mark.get(qn("w:name")): paragraph.text
+        for paragraph in document.paragraphs
+        for mark in paragraph._p.iter(qn("w:bookmarkStart"))
+    }
+    actual = {
+        "".join(text.text or "" for text in link.iter(qn("w:t"))): headings[link.get(qn("w:anchor"))]
+        for link in document.element.iter(qn("w:hyperlink"))
+        if link.get(qn("w:anchor"))
+    }
+    expected = {"Explicit": "Overview", "Implicit": "Overview", "Plain": "Plain title", "Handwritten": "2024Report"}
+    if render_mode == "text":
+        expected = {
+            "Explicit": "1 Overview",
+            "Implicit": "1 Overview",
+            "Plain": "2 Plain title",
+            "Handwritten": "5 2024Report",
+        }
+    assert actual == expected
+    assert all(label in document.paragraphs[0].text for label in ("Ambiguous", "Missing", "Numbered", "Stripped"))
+    assert source.read_bytes() == original
+
+
 @pytest.mark.parametrize("tamper", ["hint", "anchor", "duplicate_heading"])
 def test_untrusted_navigation_changes_import_as_plain_text(tmp_path: Path, round_trip_runtime, tamper: str) -> None:
     source = tmp_path / "navigation.md"

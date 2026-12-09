@@ -121,6 +121,7 @@ from docwen_plugin_markdown.to_docx.notes import (
     write_notes_to_docx,
 )
 from docwen_plugin_markdown.to_docx.numbering_comments import (
+    NumberingPrefix,
     NumberingProvenance,
     annotate_native_numbering,
     annotate_numbering_prefixes,
@@ -831,7 +832,7 @@ class MdToDocxConverter:
             numbering_text = render_mode == "text"
             numbering_comments = bool(_config_value(context.config, "template_fill.gongwen_numbering_comments", False))
             numbering_provenance = NumberingProvenance(content) if numbering_text else None
-            added_prefixes: list[str] = []
+            added_prefixes: list[NumberingPrefix] = []
             unanchored_number_comments = 0
             if add_num and render_body:
                 scheme = str(

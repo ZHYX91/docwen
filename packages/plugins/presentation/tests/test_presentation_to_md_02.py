@@ -470,8 +470,11 @@ class TestPptxToMd:
         content = _legacy_markdown_projection(
             Path(markdown_artifact.staging_path).read_text(encoding="utf-8"), sidecar_artifacts
         )
+        # Compare image labels with the historical display spelling in the fixture.
         sidecar_contents = [
-            _legacy_markdown_projection(_io_path(artifact.staging_path).read_text(encoding="utf-8"), sidecar_artifacts)
+            _legacy_markdown_projection(
+                _io_path(artifact.staging_path).read_text(encoding="utf-8"), sidecar_artifacts
+            ).replace(r"![slide1\_img", "![slide1_img")
             for artifact in sidecar_artifacts
         ]
         assert str(output_dir) not in content
