@@ -131,13 +131,24 @@ def _embedded_images(path: Path) -> list[bytes]:
         return [archive.read(name) for name in archive.namelist() if name.startswith("word/media/")]
 
 
-def test_stdio_round_trips_word_images_via_inline_markdown(tmp_path, convert):
+@pytest.mark.parametrize(
+    ("description", "expected_description"),
+    [
+        ("Figure", "Figure"),
+        ("Line one\n\nLine two", "Line one Line two"),
+        ("sales %% by year %%", "sales %% by year %%"),
+        ("**Notice** [photo]", "**Notice** [photo]"),
+    ],
+    ids=["plain", "multiline", "comment-delimiters", "inline-markup"],
+)
+def test_stdio_round_trips_word_images_via_inline_markdown(tmp_path, convert, description, expected_description):
     image = tmp_path / "figure.png"
     Image.new("RGB", (9, 4), (36, 115, 198)).save(image)
     source = tmp_path / "source.docx"
     document = Document()
     document.add_paragraph("Sample with an embedded image.")
-    document.add_picture(str(image))
+    picture = document.add_picture(str(image))
+    picture._inline.docPr.set("descr", description)
     document.save(source)
     word_input = _input(source, "word", DOCX_MEDIA_TYPE)
 
@@ -152,7 +163,8 @@ def test_stdio_round_trips_word_images_via_inline_markdown(tmp_path, convert):
     result = convert(MARKDOWN_CAPABILITY, [markdown_input], tmp_path / "word", {})
 
     assert _embedded_images(result) == [image.read_bytes()]
-    assert len(Document(str(result)).inline_shapes) == 1
+    [restored_picture] = Document(str(result)).inline_shapes
+    assert restored_picture._inline.docPr.get("descr") == expected_description
     assert _input(source, "word", DOCX_MEDIA_TYPE) == word_input
     assert _input(markdown, "markdown", "text/markdown") == markdown_input
 

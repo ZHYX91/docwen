@@ -12,6 +12,8 @@ from html import escape
 from typing import Any
 from urllib.parse import quote
 
+from docwen_core.text.markdown_literal import escape_markdown_literal
+
 logger = logging.getLogger(__name__)
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -593,7 +595,12 @@ def format_image_link(
     """
     if not raw_resource_path and target.startswith("data:image/") and target.find(";base64,", 0, 64) >= 0:
         # A data URI contains its image bytes. Resource-link styles target separate files.
-        label = alt.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+        lines = alt.splitlines()
+        if len(lines) > 1:
+            alt = " ".join(line.strip() for line in lines if line.strip())
+        elif lines:
+            alt = lines[0]
+        label = escape_markdown_literal(alt)
         return f"![{label}]({target})"
     normalized = _normalize_link_style(style)
     if normalized == "wiki_embed":

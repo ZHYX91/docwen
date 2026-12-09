@@ -70,6 +70,7 @@ from docwen_plugin_markdown.mistune_extensions import parse_markdown_text
 from docwen_plugin_markdown.navigation_links import DocxNavigationLinks
 from docwen_plugin_markdown.preprocessor import (
     materialize_image_placeholders,
+    restore_authored_image_nodes,
 )
 from docwen_plugin_markdown.renderer import MdToDocxRenderer
 from docwen_plugin_markdown.resolved_conversion_v4 import claims_resolved_v4_inputs
@@ -1000,6 +1001,7 @@ class MdToDocxConverter:
                         declared_wiki_link=declared_resource_resolver.resolve_wiki_link,
                     )
                 image_scope = secrets.token_urlsafe(24)
+                image_sources: dict[str, tuple[str, str]] = {}
                 cancellable.check()
                 md_body = process_markdown_links(
                     link_source,
@@ -1011,6 +1013,7 @@ class MdToDocxConverter:
                     local_lookup_allowed=declared_resource_resolver is None,
                     temp_dir=str(workspace.staging_dir),
                     image_scope=image_scope,
+                    image_sources=image_sources,
                     extended_headings=extensions.extended_headings,
                     structural_tables=extensions.structural_tables,
                     protect_source_comments=True,
@@ -1027,6 +1030,7 @@ class MdToDocxConverter:
                 md_body = materialize_image_placeholders(
                     md_body,
                     image_scope=image_scope,
+                    image_sources=image_sources,
                     extended_headings=extensions.extended_headings,
                     structural_tables=extensions.structural_tables,
                 )
@@ -1063,6 +1067,7 @@ class MdToDocxConverter:
                 raw_ast = parse_markdown_text(
                     md_body, auto_link_bare_url=False, extensions=extensions, consume_initial_bom=False
                 )
+                restore_authored_image_nodes(raw_ast, image_sources)
                 if numbering_text:
                     unanchored_number_comments += annotate_numbering_prefixes(
                         raw_ast, added_prefixes, comments=numbering_comments, text_numbering=add_num

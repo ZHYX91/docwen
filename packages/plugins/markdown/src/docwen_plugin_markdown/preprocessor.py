@@ -9,8 +9,9 @@ runs.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, unquote
 
 from docwen_core.links import (
@@ -62,6 +63,7 @@ def materialize_image_placeholders(
     md_body: str,
     *,
     image_scope: str | None = None,
+    image_sources: Mapping[str, tuple[str, str]] | None = None,
     extended_headings: bool = False,
     structural_tables: bool = False,
 ) -> str:
@@ -76,16 +78,20 @@ def materialize_image_placeholders(
     """
 
     marker = "{{IMAGE:" if image_scope is None else f"{{{{IMAGE@{image_scope}:"
-    if marker not in md_body:
+    source_marker = f"{{{{DOCWENIMAGE@{image_scope}:"
+    if marker not in md_body and (not image_sources or source_marker not in md_body):
         return md_body
 
     placeholder_re = _image_placeholder_re(image_scope)
+    source_re = re.compile(re.escape(source_marker) + r"[0-9]+\}\}") if image_sources else None
     return _rewrite_non_code_markdown(
         md_body,
         lambda text: _replace_image_placeholders(
             text,
             placeholder_re,
             decode_path=image_scope is not None,
+            source_re=source_re,
+            image_sources=image_sources,
         ),
         extended_headings=extended_headings,
         structural_tables=structural_tables,
@@ -97,11 +103,12 @@ def _replace_image_placeholders(
     placeholder_re: re.Pattern[str],
     *,
     decode_path: bool = False,
+    source_re: re.Pattern[str] | None = None,
+    image_sources: Mapping[str, tuple[str, str]] | None = None,
 ) -> str:
-    def replace(match: re.Match[str]) -> str:
-        payload = match.group(1)
+    def replace(match: re.Match[str], source_token: str = "") -> str:
         image_path, width, height, authored_alt = _parse_image_placeholder_payload(
-            payload,
+            match.group(1),
             decode_path=decode_path,
         )
         if not image_path:
@@ -114,13 +121,43 @@ def _replace_image_placeholders(
             if authored_alt is not None
             else Path(normalized_path).name.replace("[", r"\[").replace("]", r"\]")
         )
-        title = ""
+        title_parts: list[str] = []
         if width is not None or height is not None:
-            size = f"{width or ''}x{height or ''}"
-            title = f' "docwen-size={size}"'
+            title_parts.append(f"docwen-size={width or ''}x{height or ''}")
+        if source_token:
+            title_parts.append(source_token)
+        title = ' "' + " ".join(title_parts) + '"' if title_parts else ""
         return f"![{alt_text}](<{markdown_path}>{title})"
 
+    def replace_source(match: re.Match[str]) -> str:
+        token = match.group()
+        source = image_sources.get(token) if image_sources is not None else None
+        if source is None:
+            return token
+        placeholder = placeholder_re.fullmatch(source[1])
+        return token if placeholder is None else replace(placeholder, token)
+
+    if source_re is not None:
+        text = source_re.sub(replace_source, text)
     return placeholder_re.sub(replace, text)
+
+
+def restore_authored_image_nodes(nodes: list[dict[str, Any]], image_sources: Mapping[str, tuple[str, str]]) -> None:
+    """Keep renderer image attributes separate from the authored spelling used by keep mode."""
+    if not image_sources:
+        return
+    for node in nodes:
+        if node.get("type") == "image":
+            attrs = node.get("attrs", {})
+            title, _, source_token = (attrs.get("title") or "").rpartition(" ")
+            source = image_sources.get(source_token)
+            if source is not None:
+                node["_docwen_authored_inline"] = source[0]
+                if title:
+                    attrs["title"] = title
+                else:
+                    attrs.pop("title", None)
+        restore_authored_image_nodes(node.get("children", []), image_sources)
 
 
 def _parse_image_placeholder_payload(

@@ -28,6 +28,14 @@ class NavigationResolution:
     fallback_text: str
 
 
+@dataclass(frozen=True, slots=True)
+class _NavigationLink:
+    fragment: str
+    fallback_mode: str
+    fallback_text: str
+    authored: str
+
+
 class DocxNavigationLinks:
     """Resolve only unique rendered heading nodes, never ordinary ^block IDs."""
 
@@ -35,7 +43,8 @@ class DocxNavigationLinks:
         self.allow_implicit = allow_implicit
         self.config = config
         self.prefix = "docwen-navigation:" + secrets.token_hex(20)
-        self.links: dict[str, tuple[str, str, str]] = {}
+        self.links: dict[str, _NavigationLink] = {}
+        self._external_source: dict[str, str] = {}
         self.hints: dict[str, str] = {}
         self.targets: dict[str, str] = {}
         self.nodes: dict[int, tuple[str, str]] = {}
@@ -116,12 +125,18 @@ class DocxNavigationLinks:
 
     def issue(self, label: str, target: str, original: str, syntax: str) -> str:
         if not target.startswith("#"):
-            return f"[{label}](<{encode_markdown_angle_destination(target)}>)"
+            destination = encode_markdown_angle_destination(target)
+            if syntax != "markdown" or "![" not in original:
+                return f"[{label}](<{destination}>)"
+            # Carry the wrapper through image materialization without modifying its URL.
+            token = f"{self.prefix}source{len(self._external_source)}"
+            self._external_source[token] = original
+            return f'[{label}](<{destination}> "{token}")'
         mode = self.config.wiki_hyperlink_fallback if syntax == "wiki" else self.config.markdown_hyperlink_fallback
         visible = plain_link_label(label)
         fallback = target if mode == "extract_address" else visible if mode == "extract_text" else original
         token = self.prefix + str(len(self.links))
-        self.links[token] = (unquote(target[1:]), mode, fallback)
+        self.links[token] = _NavigationLink(unquote(target[1:]), mode, fallback, original)
         self.hints[token] = target
         return f"[{label}](<{token}>)"
 
@@ -130,8 +145,11 @@ class DocxNavigationLinks:
         explicit_counts = Counter(identifier for identifier, _ in self._heading_markers.values())
         explicit: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
-        def visit(items: list[dict[str, Any]]) -> None:
+        def visit(items: list[dict[str, Any]]) -> bool:
+            contains_authored_image = False
             for node in items:
+                children_contain_image = visit(node.get("children", []))
+                contains_authored_image |= children_contain_image
                 if node.get("type") == "heading":
                     identifier = node.get("_docwen_heading_id")
                     if identifier is not None:
@@ -142,10 +160,23 @@ class DocxNavigationLinks:
                         for key in keys:
                             if key and not key.startswith("^"):
                                 candidates[key].append(node)
-                visit(node.get("children", []))
+                elif node.get("type") == "link":
+                    attrs = node.get("attrs", {})
+                    link = self.links.get(attrs.get("url", ""))
+                    if link is not None:
+                        node["_docwen_authored_inline"] = link.authored
+                    title = attrs.get("title", "")
+                    if title in self._external_source:
+                        attrs.pop("title")
+                        if children_contain_image:
+                            node["_docwen_authored_inline"] = self._external_source[title]
+                elif node.get("type") == "image" and "_docwen_authored_inline" in node:
+                    contains_authored_image = True
+            return contains_authored_image
 
         visit(nodes)
-        for fragment, _mode, _fallback in self.links.values():
+        for link in self.links.values():
+            fragment = link.fragment
             if fragment in explicit_counts:
                 if explicit_counts[fragment] != 1:
                     continue
@@ -177,5 +208,4 @@ class DocxNavigationLinks:
         entry = self.links.get(target)
         if entry is None:
             return None
-        fragment, mode, fallback = entry
-        return NavigationResolution(self.targets.get(fragment), mode, fallback)
+        return NavigationResolution(self.targets.get(entry.fragment), entry.fallback_mode, entry.fallback_text)

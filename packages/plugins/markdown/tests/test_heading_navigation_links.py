@@ -10,7 +10,7 @@ import pytest
 from docx import Document
 from docx.oxml.ns import qn
 
-from ._link_processing_routes_support import _convert_docx, _link_config
+from ._link_processing_routes_support import _TINY_PNG, _convert_docx, _link_config
 from .conftest import make_context
 
 pytestmark = pytest.mark.contract
@@ -94,6 +94,48 @@ def test_explicit_ids_keep_duplicate_titles_and_bind_the_selected_heading(tmp_pa
     assert "{#" not in observation.text and "DOCWENHEADING" not in observation.document_xml
     assert not observation.hyperlink_targets
     assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("option", "block"),
+    [
+        ("heading_formatting_mode", "## {source}\n"),
+        ("table_header_formatting_mode", "| {source} |\n| --- |\n| Value |\n"),
+    ],
+)
+def test_keep_formatting_displays_the_authored_navigation_link(option: str, block: str, tmp_path: Path) -> None:
+    source = tmp_path / "literal-link.md"
+    label = '**[Jump](#one "author title")**'
+    source.write_text(
+        block.format(source=label) + "\n[Body](#one)\n\n## Overview {#one}\n\n## Overview {#two}\n",
+        encoding="utf-8",
+    )
+    observation = _convert_docx(source, _link_config(), options={option: "keep"})
+
+    assert label in observation.text
+    assert "docwen-navigation:" not in observation.document_xml
+    root = ET.fromstring(observation.document_xml)
+    hyperlinks = [link for link in root.iter(qn("w:hyperlink")) if link.get(qn("w:anchor")) is not None]
+    assert len(hyperlinks) == 1
+    assert "".join(text.text or "" for text in hyperlinks[0].iter(qn("w:t"))) == "Body"
+
+
+def test_keep_formatting_retains_the_authored_external_image_link_and_title(tmp_path: Path) -> None:
+    source = tmp_path / "linked-image.md"
+    (tmp_path / "badge.png").write_bytes(_TINY_PNG)
+    destination = "https://example.invalid/badge"
+    link = f'[![Badge](badge.png)]({destination} "author title")'
+    source.write_text(f"## **{link}**\n\n{link}\n", encoding="utf-8")
+    observation = _convert_docx(source, _link_config(), options={"heading_formatting_mode": "keep"})
+
+    assert f"**{link}**" in observation.text
+    assert "docwen-navigation:" not in observation.document_xml
+    assert str(tmp_path) not in observation.document_xml
+    assert observation.hyperlink_targets == {destination}
+    root = ET.fromstring(observation.document_xml)
+    hyperlinks = list(root.iter(qn("w:hyperlink")))
+    assert len(hyperlinks) == 1
+    assert list(hyperlinks[0].iter(qn("w:drawing")))
 
 
 def test_duplicate_explicit_id_shadows_an_unrelated_implicit_title(tmp_path: Path) -> None:

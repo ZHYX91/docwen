@@ -127,6 +127,26 @@ def test_unresolved_linked_image_uses_the_configured_fallback_without_private_pa
     assert "{{DOCWENIMAGE@" not in document._element.xml
 
 
+@pytest.mark.parametrize("keep_option", ["heading_formatting_mode", "table_header_formatting_mode"])
+@pytest.mark.parametrize("token", ['![Figure](authored.png "source title")', "![[authored.png]]"])
+def test_keep_formatting_serializes_the_authored_image_instead_of_its_staged_path(
+    keep_option: str, token: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    label = f"**Proof** `literal.png` {token}"
+    block = f"## {label}" if keep_option == "heading_formatting_mode" else f"| {label} |\n| --- |\n| Data |"
+    document = _assert_authenticated_images(
+        f"{block}\n\n![other](active.png)\n",
+        token,
+        tmp_path,
+        monkeypatch,
+        check_original_ast=False,
+        keep_option=keep_option,
+    )
+    assert label in document._element.xml
+    assert "assets.png" not in document._element.xml
+    assert "DOCWENIMAGE@" not in document._element.xml
+
+
 def _assert_authenticated_images(
     source: str,
     token: str,
@@ -135,6 +155,7 @@ def _assert_authenticated_images(
     *,
     check_original_ast: bool = True,
     fallback: str = "extract_text",
+    keep_option: str | None = None,
 ) -> DocumentObject:
     source_path = tmp_path / "source.md"
     source_path.write_bytes(source.encode("utf-8"))
@@ -164,12 +185,14 @@ def _assert_authenticated_images(
         logical_path="notes/note.md",
         media_type="text/markdown",
     )
+    formatting = {keep_option: "keep"} if keep_option else {}
     request = ConversionRequest(
         request_id="reference-images",
         input_refs=[source_ref, *resources],
         target_format="docx",
         output_policy=OutputPolicy(),
         options={
+            **formatting,
             "remove_numbering": False,
             "markdown_resource_bindings": {
                 "authored_sha256": hashlib.sha256(source.encode()).hexdigest(),
@@ -215,7 +238,7 @@ def _assert_authenticated_images(
         relationship_id = drawing.graphic.graphicData.pic.blipFill.blip.embed
         assert relationship_id is not None
         actual.append(hashlib.sha256(document.part.related_parts[relationship_id].blob).hexdigest())
-    assert actual == (hashes if fallback == "extract_text" else hashes[1:])
+    assert actual == (hashes if fallback == "extract_text" and keep_option is None else hashes[1:])
     assert source_path.read_bytes() == source.encode("utf-8")
     return document
 

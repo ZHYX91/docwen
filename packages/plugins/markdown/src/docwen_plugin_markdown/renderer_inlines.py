@@ -1251,7 +1251,9 @@ def serialize_inlines_to_markdown(children: list[dict[str, Any]]) -> str:
         ctype = child.get("type", "")
         nested = child.get("children", [])
         text = child.get("raw", "") or child.get("text", "")
-        if ctype == "text":
+        if ctype in {"image", "link"} and isinstance(authored := child.get("_docwen_authored_inline"), str):
+            parts.append(authored)
+        elif ctype == "text":
             parts.append(text)
         elif ctype == "strong":
             parts.append(f"**{serialize_inlines_to_markdown(nested) or text}**")
