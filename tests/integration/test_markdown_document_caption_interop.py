@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches
 
@@ -32,9 +34,86 @@ from docwen_core.models.resolved_numbering import (
     ResolvedResourceOccurrence,
     canonicalize_numbering_plan,
 )
+from docwen_core.text.ocr import OcrOutcome, OcrStatus
 from tests.integration._round_trip_helper import _primary_path, _run, docx_to_md, md_to_docx
 
 pytestmark = [pytest.mark.integration, pytest.mark.pr_gate]
+
+
+@pytest.mark.parametrize(
+    ("container", "placement"),
+    [("paragraph", "main_md"), ("table", "main_md"), ("sdt", "main_md"), ("paragraph", "image_md")],
+)
+def test_linked_native_picture_keeps_hyperlink_when_ocr_is_exported(
+    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, container: str, placement: str
+) -> None:
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNUSFjAwMDAxAAGAA0qASTlOPBgAAAAAElFTkSuQmCC"
+    )
+    picture_path = tmp_path / "badge.png"
+    picture_path.write_bytes(png)
+    word = Document()
+    if container == "table":
+        table = word.add_table(rows=2, cols=1)
+        table.cell(0, 0).text = "Header"
+        paragraph = table.cell(1, 0).paragraphs[0]
+    else:
+        paragraph = word.add_paragraph()
+    paragraph.add_run("Before ")
+    picture_run = paragraph.add_run()
+    drawing = picture_run.add_picture(str(picture_path))
+    drawing._inline.docPr.set("descr", "Badge")
+    target = "https://example.invalid/diagram"
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(qn("r:id"), word.part.relate_to(target, RT.HYPERLINK, is_external=True))
+    hyperlink.append(picture_run._r)
+    paragraph._p.append(hyperlink)
+    paragraph.add_run(" after.")
+    if container == "sdt":
+        wrapper = OxmlElement("w:sdt")
+        content = OxmlElement("w:sdtContent")
+        wrapper.append(content)
+        paragraph._p.addprevious(wrapper)
+        content.append(paragraph._p)
+    source = tmp_path / "linked.docx"
+    word.save(source)
+    ocr_text = "First synthesized OCR line\nSecond synthesized OCR line"
+    monkeypatch.setattr(
+        "docwen_core.text.ocr.run_ocr_outcome",
+        lambda *_args, **_kwargs: OcrOutcome(OcrStatus.SUCCESS, text=ocr_text),
+    )
+
+    exported = _run(
+        round_trip_runtime,
+        "linked-image-ocr",
+        source,
+        source_format="docx",
+        target_format="md",
+        output_dir=tmp_path / "markdown",
+        options={"to_md_enable_ocr": True, "ocr_placement": placement},
+    )
+    markdown = _primary_path(exported)
+    primary = markdown.read_text(encoding="utf-8")
+    [linked_line] = [line for line in primary.splitlines() if "[![Badge](" in line]
+    assert f")]({target}) after." in linked_line
+    fragments = [artifact for artifact in exported.artifacts if artifact.metadata.get("ocr") is True]
+    if placement == "main_md":
+        assert not fragments
+        assert primary.index(linked_line) < primary.index("First synthesized OCR line")
+        assert "\n> First synthesized OCR line\n> Second synthesized OCR line" in primary
+    else:
+        assert "First synthesized OCR line" not in primary
+        [fragment] = fragments
+        companion = Path(fragment.staging_path).read_text(encoding="utf-8")
+        assert "First synthesized OCR line" in companion and "Second synthesized OCR line" in companion
+        assert "![Badge](" not in companion
+
+    reopened = Document(md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again"))
+    [native_link] = reopened.element.xpath("//w:hyperlink[w:r/w:drawing]")
+    assert reopened.part.rels[native_link.get(qn("r:id"))].target_ref == target
+    [blip] = native_link.xpath(".//a:blip")
+    assert reopened.part.related_parts[blip.get(qn("r:embed"))].blob == png
+    assert "synthesized" not in native_link.xml
 
 
 def test_structural_comment_body_is_absent_from_visible_docx(round_trip_runtime: Any, tmp_path: Path) -> None:

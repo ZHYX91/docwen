@@ -389,7 +389,7 @@ class TestEnexToMd:
 
         assert result.success
         content = Path(result.artifacts[0].staging_path).read_text(encoding="utf-8")
-        assert "![test_image.png](test_image.png)" in content
+        assert r"![test\_image.png](test_image.png)" in content
         assert "![[test_image.png]]" not in content
 
     @pytest.mark.integration
@@ -416,7 +416,7 @@ class TestEnexToMd:
         assert result.success
         assert [a.kind for a in result.artifacts].count("image") == 0
         content = Path(result.artifacts[0].staging_path).read_text(encoding="utf-8")
-        assert "![test_image.png](data:image/png;base64," in content
+        assert r"![test\_image.png](data:image/png;base64," in content
         assert "](test_image.png)" not in content
 
     @pytest.mark.integration

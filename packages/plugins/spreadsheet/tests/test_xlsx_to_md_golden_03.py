@@ -137,7 +137,7 @@ class TestSpreadsheetToMdPipeline:
         content = Path(markdown_artifact.staging_path).read_text(encoding="utf-8")
         assert str(Path(pipeline["ws_root"])) not in content
         assert str(output_dir) not in content
-        assert ".png" not in content
+        assert "](ImageSheet_image1.png)" not in content
         for token in expected["required_markdown_tokens"]:
             assert token in content
 

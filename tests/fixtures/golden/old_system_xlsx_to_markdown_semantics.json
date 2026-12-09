@@ -226,7 +226,7 @@
             "# ImageSheet",
             "Before image",
             "42",
-            "![ImageSheet_image1.png](ImageSheet_image1.png)"
+            "![ImageSheet\\_image1.png](ImageSheet_image1.png)"
           ]
         },
         "current_regression_test": "packages/plugins/spreadsheet/tests/test_xlsx_to_md_golden.py::TestSpreadsheetToMdPipeline::test_pipeline_xlsx_embedded_image_matches_old_system_projection",
@@ -318,8 +318,8 @@
             "42",
             "Second image",
             "84",
-            "![ImageSheet_image1.png](ImageSheet_image1.png)",
-            "![ImageSheet_image2.png](ImageSheet_image2.png)"
+            "![ImageSheet\\_image1.png](ImageSheet_image1.png)",
+            "![ImageSheet\\_image2.png](ImageSheet_image2.png)"
           ]
         },
         "current_regression_test": "packages/plugins/spreadsheet/tests/test_xlsx_to_md_golden.py::TestSpreadsheetToMdPipeline::test_pipeline_xlsx_multi_image_matches_old_system_projection",
@@ -419,8 +419,8 @@
             "# SecondSheet",
             "Second image",
             "22",
-            "![FirstSheet_image1.png](FirstSheet_image1.png)",
-            "![SecondSheet_image2.png](SecondSheet_image2.png)"
+            "![FirstSheet\\_image1.png](FirstSheet_image1.png)",
+            "![SecondSheet\\_image2.png](SecondSheet_image2.png)"
           ],
           "images_in_order": true
         },
@@ -478,13 +478,13 @@
           "artifact_count": 1,
           "image_artifact_count": 0,
           "markdown_image_count": 1,
-          "markdown_link_style": "wiki_embed_data_uri",
+          "markdown_link_style": "markdown_embed_data_uri",
           "markdown_output_parent_is_requested_output_dir": true,
           "required_markdown_tokens": [
             "# ImageSheet",
             "Before image",
             "42",
-            "![[data:image/png;base64,"
+            "![ImageSheet\\_image1.png](data:image/png;base64,"
           ]
         },
         "current_regression_test": "packages/plugins/spreadsheet/tests/test_xlsx_to_md_golden.py::TestSpreadsheetToMdPipeline::test_pipeline_xlsx_base64_image_mode_matches_old_system_projection",

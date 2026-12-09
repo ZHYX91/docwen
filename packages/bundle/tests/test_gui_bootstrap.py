@@ -292,7 +292,8 @@ class TestBootstrapGui:
             assert action == "activate"
             deadline = payload.get("_deadline_monotonic")
             assert isinstance(deadline, float)
-            assert 0 < deadline - time.monotonic() <= GUI_FORWARD_TIMEOUT_SECONDS
+            now = time.monotonic()
+            assert now < deadline <= now + GUI_FORWARD_TIMEOUT_SECONDS
         finally:
             server.stop()
             if decision1.instance_lock:
@@ -325,7 +326,8 @@ class TestBootstrapGui:
             assert payload.get("file") == test_file
             deadline = payload.get("_deadline_monotonic")
             assert isinstance(deadline, float)
-            assert 0 < deadline - time.monotonic() <= GUI_FORWARD_TIMEOUT_SECONDS
+            now = time.monotonic()
+            assert now < deadline <= now + GUI_FORWARD_TIMEOUT_SECONDS
         finally:
             server.stop()
             if decision1.instance_lock:

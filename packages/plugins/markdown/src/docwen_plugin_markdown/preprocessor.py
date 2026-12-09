@@ -23,6 +23,7 @@ from docwen_core.links import (
 # ── Wiki link patterns ───────────────────────────────────────────────────
 
 _IMAGE_PLACEHOLDER_RE = re.compile(r"\{\{IMAGE:([^{}\r\n]+)\}\}")
+_IMAGE_SOURCE_FRAGMENT = "#docwen-image-source="
 
 
 def _image_placeholder_re(image_scope: str | None) -> re.Pattern[str]:
@@ -122,12 +123,12 @@ def _replace_image_placeholders(
             if authored_alt is not None
             else Path(normalized_path).name.replace("[", r"\[").replace("]", r"\]")
         )
-        title_parts: list[str] = []
+        title = ""
         if width is not None or height is not None:
-            title_parts.append(f"docwen-size={width or ''}x{height or ''}")
+            title = f' "docwen-size={width or ""}x{height or ""}"'
         if source_token:
-            title_parts.append(source_token)
-        title = ' "' + " ".join(title_parts) + '"' if title_parts else ""
+            # A synthetic title would add whitespace and prevent subscript or superscript parsing.
+            markdown_path += _IMAGE_SOURCE_FRAGMENT + quote(source_token, safe="")
         return f"![{alt_text}](<{markdown_path}>{title})"
 
     def replace_source(match: re.Match[str]) -> str:
@@ -136,7 +137,7 @@ def _replace_image_placeholders(
         if source is None:
             return token
         if source[0] == RESOURCELESS_IMAGE_CARRIER:
-            return f'![image omitted](<> "{token}")'
+            return f"![image omitted](<{_IMAGE_SOURCE_FRAGMENT}{quote(token, safe='')}>)"
         placeholder = placeholder_re.fullmatch(source[1])
         return token if placeholder is None else replace(placeholder, token)
 
@@ -152,14 +153,11 @@ def restore_authored_image_nodes(nodes: list[dict[str, Any]], image_sources: Map
     for node in nodes:
         if node.get("type") == "image":
             attrs = node.get("attrs", {})
-            title, _, source_token = (attrs.get("title") or "").rpartition(" ")
-            source = image_sources.get(source_token)
+            path, separator, source_token = (attrs.get("url") or "").rpartition(_IMAGE_SOURCE_FRAGMENT)
+            source = image_sources.get(unquote(source_token)) if separator else None
             if source is not None:
                 node["_docwen_authored_inline"] = source[0]
-                if title:
-                    attrs["title"] = title
-                else:
-                    attrs.pop("title", None)
+                attrs["url"] = path
         restore_authored_image_nodes(node.get("children", []), image_sources)
 
 
