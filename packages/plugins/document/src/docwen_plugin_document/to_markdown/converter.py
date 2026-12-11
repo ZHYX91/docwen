@@ -19,7 +19,8 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING, Any
@@ -98,20 +99,8 @@ def _image_is_inside_hyperlink(info: ImageInfo) -> bool:
     return source is not None and next(source.iterancestors(qn("w:hyperlink")), None) is not None
 
 
-def _ocr_container_prefix(owner_lines: list[str]) -> str:
-    """Use the rendered block's opener, even when its image is on a lazy continuation."""
-    first = fallback = image_block = ""
-    for fragment in owner_lines:
-        if not fragment.strip():
-            first = ""
-            continue
-        if not first:
-            first = next(line for line in fragment.splitlines() if line.strip())
-            fallback = fallback or first
-        if "![" in fragment:
-            # Earlier fragments can close a preceding code accumulator.
-            image_block = first
-    first = image_block or fallback
+def _ocr_container_prefix(first: str) -> str:
+    """Project the rendered block opener into a continuation prefix."""
     prefix = ""
     cursor = 0
     while match := _OCR_CONTAINER_PREFIX_RE.match(first, cursor):
@@ -120,6 +109,12 @@ def _ocr_container_prefix(owner_lines: list[str]) -> str:
         cursor = match.end()
     remaining = first[cursor:]
     return prefix + remaining[: len(remaining) - len(remaining.lstrip(" \t"))]
+
+
+@dataclass
+class _ParagraphOcr:
+    blocks: list[str] = field(default_factory=list)
+    prefix: str | None = None
 
 
 def _rendered_list_marker_width(lines: list[str]) -> int | None:
@@ -184,7 +179,7 @@ def _take_ocr_only_content(visible_text: str, blocks: list[str] | None) -> str:
 
 def _prefix_ocr_only_content(content: str, first_prefix: str) -> str:
     first, *continuation = content.splitlines()
-    prefix = _ocr_container_prefix([first_prefix]) if first_prefix.strip() else first_prefix
+    prefix = _ocr_container_prefix(first_prefix) if first_prefix.strip() else first_prefix
     return "\n".join([first_prefix + first, *(prefix + line if line else "" for line in continuation)])
 
 
@@ -943,7 +938,7 @@ class DocxToMarkdownConverter:
                 )
                 self._inline_image_refs = {}
                 img_refs: list[str] = []
-                deferred_ocr: list[str] = []
+                paragraph_ocr = _ParagraphOcr()
                 primary_ocr_by_image: dict[Any, str] = {}
                 carrier = resource_less_image_marker(child) if preserve_image_owner else None
                 # Recognition and resource preservation are independent. OCR
@@ -977,7 +972,7 @@ class DocxToMarkdownConverter:
                                 _img_seq,
                                 ocr_placement,
                                 context,
-                                deferred_ocr=deferred_ocr,
+                                deferred_ocr=paragraph_ocr.blocks,
                                 primary_ocr_by_image=primary_ocr_by_image,
                                 ocr_language=ocr_language,
                                 current_locale=current_locale,
@@ -1010,7 +1005,7 @@ class DocxToMarkdownConverter:
                     diagnostic_sink=context.progress,
                     diagnostic_location=f"document.xml body element {idx}",
                     post_anchor_separators=trailing_separators if closes_container else None,
-                    deferred_image_ocr=deferred_ocr,
+                    paragraph_ocr=paragraph_ocr,
                     primary_ocr_by_image=primary_ocr_by_image,
                 )
                 if anchor_group is not None and anchor_group.anchor.block_kind == "image":
@@ -1023,8 +1018,7 @@ class DocxToMarkdownConverter:
                         anchor_group.anchor.source_id,
                     )
                 lines.extend(para_lines)
-                if deferred_ocr:
-                    _append_ocr_blocks(lines, deferred_ocr, prefix=_ocr_container_prefix(para_lines))
+                _append_ocr_blocks(lines, paragraph_ocr.blocks, prefix=paragraph_ocr.prefix or "")
                 self._inline_image_refs = {}
                 if list_item_level is not None:
                     active_list_context_level = list_item_level
@@ -1145,7 +1139,7 @@ class DocxToMarkdownConverter:
                     tbl_lines = [
                         f"{container_prefix}{line}" if line else container_prefix.rstrip() for line in tbl_lines
                     ]
-                table_ocr_prefix = _ocr_container_prefix(tbl_lines) if table_ocr else ""
+                table_ocr_prefix = _ocr_container_prefix(tbl_lines[0]) if table_ocr and tbl_lines else ""
                 for group_position, group in enumerate(anchor_groups):
                     if group.index == len(group.elements) - 1:
                         # The table ID must immediately follow the table. OCR sits
@@ -1365,7 +1359,7 @@ class DocxToMarkdownConverter:
                     )
                     else None
                 )
-                deferred_ocr: list[str] = []
+                paragraph_ocr = _ParagraphOcr()
                 para_lines, para_stats = self._process_paragraph(
                     inner,
                     para_by_element,
@@ -1380,12 +1374,11 @@ class DocxToMarkdownConverter:
                     continuation_list_level=continuation_list_level,
                     diagnostic_sink=diagnostic_sink,
                     diagnostic_location=f"structured document paragraph {inner_index}",
-                    deferred_image_ocr=deferred_ocr,
+                    paragraph_ocr=paragraph_ocr,
                     primary_ocr_by_image=primary_ocr_by_image,
                 )
                 lines.extend(para_lines)
-                if deferred_ocr:
-                    _append_ocr_blocks(lines, deferred_ocr, prefix=_ocr_container_prefix(para_lines))
+                _append_ocr_blocks(lines, paragraph_ocr.blocks, prefix=paragraph_ocr.prefix or "")
                 stats["paragraphs"] += para_stats.get("paragraphs", 0)
                 stats["headings"] += para_stats.get("headings", 0)
                 if list_item_level is not None:
@@ -1399,15 +1392,25 @@ class DocxToMarkdownConverter:
                     else None
                 )
                 # Tables inside SDT — process inline instead of silently dropping
+                table_ocr: list[str] = []
                 tbl_lines, tbl_images = self._process_table(
                     inner,
                     para_by_element=para_by_element,
                     table_merge_strategy=table_merge_strategy,
+                    image_renderer=partial(
+                        self._render_inline_images_with_ocr,
+                        primary_ocr_by_image=primary_ocr_by_image,
+                        deferred_ocr=table_ocr,
+                    )
+                    if primary_ocr_by_image
+                    else None,
                 )
                 if table_list_context_level is not None:
                     table_indent = " " * self._list_indent_spaces * (table_list_context_level + 1)
                     tbl_lines = [f"{table_indent}{line}" if line else line for line in tbl_lines]
                 lines.extend(tbl_lines)
+                if table_ocr and tbl_lines:
+                    _append_ocr_blocks(lines, table_ocr, prefix=_ocr_container_prefix(tbl_lines[0]))
                 stats["tables"] += 1
                 stats["images"] += tbl_images
                 if table_list_context_level is None:
@@ -1457,7 +1460,7 @@ class DocxToMarkdownConverter:
         diagnostic_sink: Any = None,
         diagnostic_location: str = "",
         post_anchor_separators: list[str] | None = None,
-        deferred_image_ocr: list[str] | None = None,
+        paragraph_ocr: _ParagraphOcr | None = None,
         primary_ocr_by_image: dict[Any, str] | None = None,
     ) -> tuple[list[str], dict[str, int]]:
         """Process a single ``<w:p>`` element.
@@ -1477,14 +1480,15 @@ class DocxToMarkdownConverter:
         # Get the Paragraph object for proper text extraction
         para = para_by_element.get(id(para_element))
 
-        def _render_image_with_ocr(element: Any) -> str:
-            # Only the visible run projection can place OCR in primary Markdown.
-            if deferred_image_ocr is not None and primary_ocr_by_image:
-                for node in element.iter():
-                    ocr_block = primary_ocr_by_image.pop(node, None)
-                    if ocr_block is not None:
-                        deferred_image_ocr.append(ocr_block)
-            return self._render_inline_images(element)
+        deferred_image_ocr = paragraph_ocr.blocks if paragraph_ocr is not None else None
+
+        def _append_paragraph_line(line: str) -> None:
+            # Separators and flushed fences belong to other blocks.
+            if paragraph_ocr is not None and paragraph_ocr.blocks and paragraph_ocr.prefix is None:
+                first_line = line.partition("\n")[0]
+                if first_line.strip():
+                    paragraph_ocr.prefix = _ocr_container_prefix(first_line)
+            lines.append(line)
 
         # The shared renderer owns the visible XML projection. An empty
         # projection is a valid result (for example an all-hidden paragraph).
@@ -1493,7 +1497,13 @@ class DocxToMarkdownConverter:
             preserve_formatting=False,
             style_detector_config=style_detector_config,
             escape_literal_text=False,
-            image_renderer=_render_image_with_ocr if primary_ocr_by_image else None,
+            image_renderer=partial(
+                self._render_inline_images_with_ocr,
+                primary_ocr_by_image=primary_ocr_by_image,
+                deferred_ocr=deferred_image_ocr,
+            )
+            if primary_ocr_by_image
+            else None,
         )
         paragraph_text = visible_paragraph_text.strip()
         semantic_bookmark_inventory = self._semantic_bookmark_inventory
@@ -1642,7 +1652,8 @@ class DocxToMarkdownConverter:
                 code_markdown = code_block_acc.finalize()
                 if code_markdown:
                     lines.extend((code_markdown, ""))
-            lines.extend((references, ""))
+            _append_paragraph_line(references)
+            lines.append("")
 
         def _finish_code_at_section_break() -> None:
             if not has_section_break or not self._section_break_separator:
@@ -1810,19 +1821,19 @@ class DocxToMarkdownConverter:
                         if marker and quote_ocr:
                             continuation_indent = " " * len(marker.expandtabs(4))
                         list_prefix = f"{list_indent}{marker or continuation_indent}"
-                        lines.append(f"{prefix} {list_prefix}{qline}".rstrip())
+                        _append_paragraph_line(f"{prefix} {list_prefix}{qline}".rstrip())
                     elif quote_inside_list:
                         if nested_list_type is not None and line_index == 0:
                             marker = _nested_list_prefix()
                             list_indent = " " * self._list_indent_spaces * nested_level
                             if quote_ocr:
                                 continuation_indent = list_indent + " " * len(marker.expandtabs(4))
-                            lines.append(f"{list_indent}{marker}{prefix} {qline}".rstrip())
+                            _append_paragraph_line(f"{list_indent}{marker}{prefix} {qline}".rstrip())
                         else:
-                            lines.append(f"{continuation_indent}{prefix} {qline}".rstrip())
+                            _append_paragraph_line(f"{continuation_indent}{prefix} {qline}".rstrip())
                     else:
                         quote_line = f"{prefix} {qline}" if qline else prefix
-                        lines.append(f"{quote_indent}{quote_line}" if quote_indent else quote_line)
+                        _append_paragraph_line(f"{quote_indent}{quote_line}" if quote_indent else quote_line)
                 lines.append("")
             if has_section_break and self._section_break_separator:
                 _append_block_separator(self._section_break_separator, destination=post_anchor_separators)
@@ -2109,11 +2120,11 @@ class DocxToMarkdownConverter:
                         _append_block_separator(part)
                     elif part:
                         inline_part = part.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
-                        lines.append(f"{prefix} {inline_part}")
+                        _append_paragraph_line(f"{prefix} {inline_part}")
                         lines.append("")
             else:
                 inline_title = display_text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
-                lines.append(f"{prefix} {inline_title}")
+                _append_paragraph_line(f"{prefix} {inline_title}")
                 lines.append("")
             if has_section_break and self._section_break_separator:
                 _append_block_separator(self._section_break_separator)
@@ -2185,7 +2196,7 @@ class DocxToMarkdownConverter:
                 page_parts = [("text", display), *(part for part in page_parts if part[0] == "separator")]
 
             def _append_display(part: str, prefix: str = "") -> None:
-                lines.append(_prefix_ocr_only_content(part, prefix) if ocr_only else prefix + part)
+                _append_paragraph_line(_prefix_ocr_only_content(part, prefix) if ocr_only else prefix + part)
 
             # Keep the established pStyle layout/removal policy while using
             # the concrete binding and the same counter as direct numPr.
@@ -2285,9 +2296,9 @@ class DocxToMarkdownConverter:
                         if part_type == "separator":
                             _append_block_separator(part)
                         else:
-                            lines.append(part)
+                            _append_paragraph_line(part)
                 else:
-                    lines.append(display)
+                    _append_paragraph_line(display)
 
             if has_section_break and self._section_break_separator:
                 _append_block_separator(self._section_break_separator)
@@ -2430,6 +2441,7 @@ class DocxToMarkdownConverter:
         preserve_formatting: bool = True,
         style_detector_config: Any = None,
         text_transform: Callable[[str], str] | None = None,
+        image_renderer: Callable[[Any], str] | None = None,
     ) -> str:
         """Render formulas and surrounding text through the shared run walker."""
         from docwen_plugin_document.shared.markdown_runs import render_paragraph_runs
@@ -2443,7 +2455,7 @@ class DocxToMarkdownConverter:
             style_detector_config=style_detector_config,
             math_renderer=self._render_formula,
             text_transform=text_transform,
-            image_renderer=self._render_inline_images,
+            image_renderer=image_renderer or self._render_inline_images,
             reference_spans=self._paragraph_reference_spans(para_element),
         )
 
@@ -2513,6 +2525,21 @@ class DocxToMarkdownConverter:
     def _render_inline_images(self, element: Any) -> str:
         """Render only successfully extracted occurrences at their XML positions."""
         return "".join(self._inline_image_refs.get(node, "") for node in element.iter())
+
+    def _render_inline_images_with_ocr(
+        self,
+        element: Any,
+        *,
+        primary_ocr_by_image: dict[Any, str] | None,
+        deferred_ocr: list[str] | None,
+    ) -> str:
+        # Only the visible run projection can place OCR in primary Markdown.
+        if deferred_ocr is not None and primary_ocr_by_image:
+            for node in element.iter():
+                ocr_block = primary_ocr_by_image.pop(node, None)
+                if ocr_block is not None:
+                    deferred_ocr.append(ocr_block)
+        return self._render_inline_images(element)
 
     def _image_names_for_output(self, output_dir: str) -> ImageExtractionNames:
         if self._image_names is None or str(self._image_names.directory) != output_dir:
@@ -2782,7 +2809,7 @@ class DocxToMarkdownConverter:
                 if (
                     primary_ocr_by_image is not None
                     and source is not None
-                    and next(source.iterancestors(qn("w:tbl")), None) is None
+                    and (linked or next(source.iterancestors(qn("w:tbl")), None) is None)
                 ):
                     primary_ocr_by_image[source] = ocr_block
                 elif linked:
@@ -2952,6 +2979,7 @@ class DocxToMarkdownConverter:
         table_merge_strategy: str = "fill",
         preserve_formatting: bool = True,
         paragraph_image_renderer: Callable[[Any], list[str]] | None = None,
+        image_renderer: Callable[[Any], str] | None = None,
     ) -> str:
         """Extract formatted text from a table cell (``<w:tc>``).
 
@@ -2979,6 +3007,7 @@ class DocxToMarkdownConverter:
                     _depth=_depth + 1,
                     table_merge_strategy=table_merge_strategy,
                     paragraph_image_renderer=paragraph_image_renderer,
+                    image_renderer=image_renderer,
                 )
                 if nested_lines:
                     for nl in nested_lines:
@@ -3000,6 +3029,7 @@ class DocxToMarkdownConverter:
                     para,
                     preserve_formatting=preserve_formatting,
                     style_detector_config=self._request_policy.style_detector,
+                    image_renderer=image_renderer,
                 )
                 if formula_text.strip():
                     cell_text_parts.append(formula_text.strip())
@@ -3023,6 +3053,7 @@ class DocxToMarkdownConverter:
                         preserve_formatting=preserve_formatting,
                         style_detector_config=self._request_policy.style_detector,
                         reference_spans=self._paragraph_reference_spans(para_elem),
+                        image_renderer=image_renderer,
                     )
                 else:
                     formatted = render_paragraph_runs(
@@ -3032,7 +3063,7 @@ class DocxToMarkdownConverter:
                         syntax_config=self._syntax_for_rendering(),
                         navigation=self._heading_navigation,
                         style_detector_config=self._request_policy.style_detector,
-                        image_renderer=self._render_inline_images,
+                        image_renderer=image_renderer or self._render_inline_images,
                     )
                 if formatted.strip():
                     cell_text_parts.append(formatted.strip())
@@ -3055,6 +3086,7 @@ class DocxToMarkdownConverter:
                     preserve_formatting=preserve_formatting,
                     style_detector_config=self._request_policy.style_detector,
                     reference_spans=self._paragraph_reference_spans(para_elem) if semantic_text is not None else None,
+                    image_renderer=image_renderer,
                 )
                 if text.strip():
                     cell_text_parts.append(text.strip())
@@ -3076,6 +3108,7 @@ class DocxToMarkdownConverter:
         _depth: int = 0,
         table_merge_strategy: str = "fill",
         paragraph_image_renderer: Callable[[Any], list[str]] | None = None,
+        image_renderer: Callable[[Any], str] | None = None,
     ) -> tuple[list[str], int]:
         """Process a ``<w:tbl>`` element into a Markdown table.
 
@@ -3124,6 +3157,7 @@ class DocxToMarkdownConverter:
                     self._preserve_table_header_formatting if row_index == 0 else self._preserve_formatting
                 ),
                 paragraph_image_renderer=paragraph_image_renderer,
+                image_renderer=image_renderer,
             ),
             strategy="marker" if use_merge_markers else table_merge_strategy,
             # Once the Structural Tables dialect is recognized, uncovered

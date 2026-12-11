@@ -66,6 +66,16 @@ def _assert_native_linked_picture(document: Any) -> None:
     assert "synthesized" not in native_link.xml
 
 
+def _add_native_linked_picture(word: Any, paragraph: Any, picture_path: Path) -> None:
+    picture_run = paragraph.add_run()
+    drawing = picture_run.add_picture(str(picture_path))
+    drawing._inline.docPr.set("descr", "Badge")
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(qn("r:id"), word.part.relate_to(_TARGET, RT.HYPERLINK, is_external=True))
+    hyperlink.append(picture_run._r)
+    paragraph._p.append(hyperlink)
+
+
 @pytest.mark.parametrize(
     ("container", "placement"),
     [("paragraph", "main_md"), ("table", "main_md"), ("sdt", "main_md"), ("paragraph", "image_md")],
@@ -83,13 +93,7 @@ def test_linked_native_picture_keeps_hyperlink_when_ocr_is_exported(
     else:
         paragraph = word.add_paragraph()
     paragraph.add_run("Before ")
-    picture_run = paragraph.add_run()
-    drawing = picture_run.add_picture(str(picture_path))
-    drawing._inline.docPr.set("descr", "Badge")
-    hyperlink = OxmlElement("w:hyperlink")
-    hyperlink.set(qn("r:id"), word.part.relate_to(_TARGET, RT.HYPERLINK, is_external=True))
-    hyperlink.append(picture_run._r)
-    paragraph._p.append(hyperlink)
+    _add_native_linked_picture(word, paragraph, picture_path)
     paragraph.add_run(" after.")
     if container == "sdt":
         wrapper = OxmlElement("w:sdt")
@@ -118,6 +122,57 @@ def test_linked_native_picture_keeps_hyperlink_when_ocr_is_exported(
 
     reopened = Document(md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again"))
     _assert_native_linked_picture(reopened)
+
+
+@pytest.mark.parametrize("placement", ["main_md", "image_md", None], ids=["primary", "sidecar", "no-ocr"])
+def test_linked_table_image_ocr_stays_with_its_table_inside_a_content_control(
+    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, placement: str | None
+) -> None:
+    picture = tmp_path / "badge.png"
+    picture.write_bytes(_PNG)
+    word = Document()
+    table = word.add_table(rows=2, cols=1)
+    table.cell(0, 0).text = "First table"
+    _add_native_linked_picture(word, table.cell(1, 0).paragraphs[0], picture)
+    tail = word.add_paragraph("Between tables.")
+    following_table = word.add_table(rows=1, cols=1)
+    following_table.cell(0, 0).text = "Second table"
+    control = OxmlElement("w:sdt")
+    content = OxmlElement("w:sdtContent")
+    control.append(content)
+    table._tbl.addprevious(control)
+    for element in (table._tbl, tail._p, following_table._tbl):
+        content.append(element)
+    source = tmp_path / "table-control.docx"
+    word.save(source)
+
+    exported = _export_with_ocr(
+        round_trip_runtime,
+        source,
+        tmp_path,
+        monkeypatch,
+        placement=placement or "main_md",
+        recognize_text=placement is not None,
+    )
+    markdown = _primary_path(exported)
+    body = markdown.read_text(encoding="utf-8").split("\n---\n", 1)[-1]
+    assert body.index(_TARGET) < body.index("Between tables.") < body.index("Second table")
+    for line in _OCR_LINES:
+        if placement == "main_md":
+            assert body.count(line) == 1
+            assert body.index(_TARGET) < body.index(line) < body.index("Between tables.")
+        else:
+            assert line not in body
+    sidecars = [artifact for artifact in exported.artifacts if artifact.metadata.get("ocr") is True]
+    assert len(sidecars) == int(placement == "image_md")
+    if sidecars:
+        assert all(line in Path(sidecars[0].staging_path).read_text(encoding="utf-8") for line in _OCR_LINES)
+
+    restored = Document(md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again"))
+    _assert_native_linked_picture(restored)
+    assert len(restored.tables) == 2
+    assert restored.tables[0]._tbl.xpath(".//w:hyperlink[w:r/w:drawing]")
+    assert not restored.tables[1]._tbl.xpath(".//w:hyperlink[w:r/w:drawing]")
 
 
 @pytest.mark.parametrize("quoted", [False, True], ids=["ordered-list", "ordered-list-in-quote"])
@@ -283,6 +338,41 @@ def test_ordinary_image_ocr_keeps_a_numbered_list_inside_a_content_control(
     assert len(items) == 3
     assert len({item.xpath("./w:pPr/w:numPr/w:numId/@w:val")[0] for item in items}) == 1
     assert len(items[1].xpath(".//w:drawing")) == int(preserve_resources)
+
+
+def test_ocr_without_an_image_reference_uses_the_list_item_after_a_code_block(
+    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "badge.png").write_bytes(_PNG)
+    authored = tmp_path / "list.md"
+    authored.write_text("9. First ![Badge](badge.png) item.\n10. Second.\n11. Third.\n\n^list\n", encoding="utf-8")
+    initial = md_to_docx(round_trip_runtime, authored, tmp_path / "initial-word")
+    word = Document(initial)
+    first_element = word.element.body[0]
+    code = word.add_paragraph("example_code()", style="代码块")
+    first_element.addprevious(code._p)
+    native = tmp_path / "code-list.docx"
+    word.save(native)
+
+    exported = _export_with_ocr(round_trip_runtime, native, tmp_path, monkeypatch, preserve_resources=False)
+    markdown = _primary_path(exported)
+    body = markdown.read_text(encoding="utf-8").split("\n---\n", 1)[-1]
+    assert body.index("example_code()") < body.index("9. First") < body.index(_OCR_LINES[0]) < body.index("10. Second.")
+    assert "\n   > " + _OCR_LINES[0] in body
+    tokens = MarkdownIt("commonmark").parse(body)
+    assert sum(token.type == "fence" for token in tokens) == 1
+    assert sum(token.type == "ordered_list_open" for token in tokens) == 1
+    assert sum(token.type == "list_item_open" for token in tokens) == 3
+
+    restored = md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again")
+    reopened = Document(restored)
+    items = reopened.element.xpath("//w:p[w:pPr/w:numPr/w:numId/@w:val > 0]")
+    assert len(items) == 3
+    assert len({item.xpath("./w:pPr/w:numPr/w:numId/@w:val")[0] for item in items}) == 1
+    recovery = DocxSemanticsV3Recovery.load(restored, reopened)
+    for item in items:
+        [group] = recovery.ordinary_anchor_groups(item)
+        assert (group.anchor.source_id, group.anchor.block_kind) == ("list", "list")
 
 
 def test_hidden_and_deleted_drawings_cannot_add_ocr_to_primary_markdown(
