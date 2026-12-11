@@ -245,6 +245,72 @@ def test_ordinary_image_ocr_keeps_the_whole_numbered_list_anchor(
     assert not recovery.ordinary_anchor_groups(tail)
 
 
+@pytest.mark.parametrize("preserve_resources", [True, False], ids=["with-picture", "without-picture"])
+def test_ordinary_image_ocr_keeps_a_numbered_list_inside_a_content_control(
+    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preserve_resources: bool
+) -> None:
+    (tmp_path / "badge.png").write_bytes(_PNG)
+    authored = tmp_path / "list.md"
+    authored.write_text("9. First.\n10. ![Badge](badge.png)\n11. Third.\n", encoding="utf-8")
+    initial = md_to_docx(round_trip_runtime, authored, tmp_path / "initial-word")
+    word = Document(initial)
+    items = word.element.xpath("//w:p[w:pPr/w:numPr/w:numId/@w:val > 0]")
+    assert len(items) == 3
+    control = OxmlElement("w:sdt")
+    content = OxmlElement("w:sdtContent")
+    control.append(content)
+    items[0].addprevious(control)
+    for item in items:
+        content.append(item)
+    native = tmp_path / "list-control.docx"
+    word.save(native)
+
+    exported = _export_with_ocr(
+        round_trip_runtime, native, tmp_path, monkeypatch, preserve_resources=preserve_resources
+    )
+    markdown = _primary_path(exported)
+    body = markdown.read_text(encoding="utf-8").split("\n---\n", 1)[-1]
+    assert body.index("10. ") < body.index(_OCR_LINES[0]) < body.index("11. Third.")
+    assert sum(artifact.kind == "image" for artifact in exported.artifacts) == int(preserve_resources)
+    tokens = MarkdownIt("commonmark").parse(body)
+    assert sum(token.type == "ordered_list_open" for token in tokens) == 1
+    assert sum(token.type == "list_item_open" for token in tokens) == 3
+    assert any(token.type == "blockquote_open" and token.level == 2 for token in tokens)
+
+    restored = md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again")
+    reopened = Document(restored)
+    items = reopened.element.xpath("//w:p[w:pPr/w:numPr/w:numId/@w:val > 0]")
+    assert len(items) == 3
+    assert len({item.xpath("./w:pPr/w:numPr/w:numId/@w:val")[0] for item in items}) == 1
+    assert len(items[1].xpath(".//w:drawing")) == int(preserve_resources)
+
+
+def test_hidden_and_deleted_drawings_cannot_add_ocr_to_primary_markdown(
+    round_trip_runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    picture = tmp_path / "badge.png"
+    picture.write_bytes(_PNG)
+    word = Document()
+    paragraph = word.add_paragraph("Visible text.")
+    hidden = paragraph.add_run()
+    hidden.font.hidden = True
+    hidden.add_picture(str(picture))
+    deleted = paragraph.add_run()
+    deleted.add_picture(str(picture))
+    deletion = OxmlElement("w:del")
+    paragraph._p.append(deletion)
+    deletion.append(deleted._r)
+    paragraph.add_run().add_picture(str(picture))
+    native = tmp_path / "visible.docx"
+    word.save(native)
+
+    exported = _export_with_ocr(round_trip_runtime, native, tmp_path, monkeypatch, preserve_resources=False)
+    body = _primary_path(exported).read_text(encoding="utf-8").split("\n---\n", 1)[-1]
+    assert "Visible text." in body
+    assert "![" not in body
+    assert all(body.count(line) == 1 for line in _OCR_LINES)
+
+
 @pytest.mark.parametrize(
     ("preserve_resources", "image_mode"), [(False, "file"), (True, "omit")], ids=["no-resources", "no-reference"]
 )

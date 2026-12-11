@@ -944,6 +944,7 @@ class DocxToMarkdownConverter:
                 self._inline_image_refs = {}
                 img_refs: list[str] = []
                 deferred_ocr: list[str] = []
+                primary_ocr_by_image: dict[Any, str] = {}
                 carrier = resource_less_image_marker(child) if preserve_image_owner else None
                 # Recognition and resource preservation are independent. OCR
                 # may use request-owned temporary image bytes without exporting
@@ -977,7 +978,7 @@ class DocxToMarkdownConverter:
                                 ocr_placement,
                                 context,
                                 deferred_ocr=deferred_ocr,
-                                defer_unlinked_ocr=True,
+                                primary_ocr_by_image=primary_ocr_by_image,
                                 ocr_language=ocr_language,
                                 current_locale=current_locale,
                                 retain_image_owner=preserve_image_owner,
@@ -1010,6 +1011,7 @@ class DocxToMarkdownConverter:
                     diagnostic_location=f"document.xml body element {idx}",
                     post_anchor_separators=trailing_separators if closes_container else None,
                     deferred_image_ocr=deferred_ocr,
+                    primary_ocr_by_image=primary_ocr_by_image,
                 )
                 if anchor_group is not None and anchor_group.anchor.block_kind == "image":
                     if not img_refs:
@@ -1170,6 +1172,7 @@ class DocxToMarkdownConverter:
                 rendered_list = None
                 self._inline_image_refs = {}
                 deferred_ocr = []
+                primary_ocr_by_image = {}
                 if process_images:
                     img_refs, infos = self._process_images_for_output(
                         child,
@@ -1189,6 +1192,7 @@ class DocxToMarkdownConverter:
                                 ocr_placement,
                                 context,
                                 deferred_ocr=deferred_ocr,
+                                primary_ocr_by_image=primary_ocr_by_image,
                                 ocr_language=ocr_language,
                                 current_locale=current_locale,
                             )
@@ -1214,6 +1218,7 @@ class DocxToMarkdownConverter:
                     heading_formatter=heading_formatter,
                     table_merge_strategy=table_merge_strategy,
                     diagnostic_sink=context.progress,
+                    primary_ocr_by_image=primary_ocr_by_image,
                 )
                 lines.extend(sdt_lines)
                 _append_ocr_blocks(lines, deferred_ocr)
@@ -1333,6 +1338,7 @@ class DocxToMarkdownConverter:
         remove_numbering: bool = False,
         heading_cleanup_rules: Any = (),
         diagnostic_sink: Any = None,
+        primary_ocr_by_image: dict[Any, str] | None = None,
     ) -> tuple[list[str], dict[str, int]]:
         """Process a structured document tag (SDT) by recursing into its content.
 
@@ -1359,6 +1365,7 @@ class DocxToMarkdownConverter:
                     )
                     else None
                 )
+                deferred_ocr: list[str] = []
                 para_lines, para_stats = self._process_paragraph(
                     inner,
                     para_by_element,
@@ -1373,8 +1380,12 @@ class DocxToMarkdownConverter:
                     continuation_list_level=continuation_list_level,
                     diagnostic_sink=diagnostic_sink,
                     diagnostic_location=f"structured document paragraph {inner_index}",
+                    deferred_image_ocr=deferred_ocr,
+                    primary_ocr_by_image=primary_ocr_by_image,
                 )
                 lines.extend(para_lines)
+                if deferred_ocr:
+                    _append_ocr_blocks(lines, deferred_ocr, prefix=_ocr_container_prefix(para_lines))
                 stats["paragraphs"] += para_stats.get("paragraphs", 0)
                 stats["headings"] += para_stats.get("headings", 0)
                 if list_item_level is not None:
@@ -1417,6 +1428,7 @@ class DocxToMarkdownConverter:
                     heading_formatter=heading_formatter,
                     table_merge_strategy=table_merge_strategy,
                     diagnostic_sink=diagnostic_sink,
+                    primary_ocr_by_image=primary_ocr_by_image,
                 )
                 lines.extend(nested_lines)
                 stats["paragraphs"] += nested_stats.get("paragraphs", 0)
@@ -1446,6 +1458,7 @@ class DocxToMarkdownConverter:
         diagnostic_location: str = "",
         post_anchor_separators: list[str] | None = None,
         deferred_image_ocr: list[str] | None = None,
+        primary_ocr_by_image: dict[Any, str] | None = None,
     ) -> tuple[list[str], dict[str, int]]:
         """Process a single ``<w:p>`` element.
 
@@ -1463,6 +1476,16 @@ class DocxToMarkdownConverter:
 
         # Get the Paragraph object for proper text extraction
         para = para_by_element.get(id(para_element))
+
+        def _render_image_with_ocr(element: Any) -> str:
+            # Only the visible run projection can place OCR in primary Markdown.
+            if deferred_image_ocr is not None and primary_ocr_by_image:
+                for node in element.iter():
+                    ocr_block = primary_ocr_by_image.pop(node, None)
+                    if ocr_block is not None:
+                        deferred_image_ocr.append(ocr_block)
+            return self._render_inline_images(element)
+
         # The shared renderer owns the visible XML projection. An empty
         # projection is a valid result (for example an all-hidden paragraph).
         visible_paragraph_text = self._extract_paragraph_text_formatted(
@@ -1470,6 +1493,7 @@ class DocxToMarkdownConverter:
             preserve_formatting=False,
             style_detector_config=style_detector_config,
             escape_literal_text=False,
+            image_renderer=_render_image_with_ocr if primary_ocr_by_image else None,
         )
         paragraph_text = visible_paragraph_text.strip()
         semantic_bookmark_inventory = self._semantic_bookmark_inventory
@@ -2456,6 +2480,7 @@ class DocxToMarkdownConverter:
         literal_text: bool = False,
         escape_literal_text: bool = True,
         text_transform: Callable[[str], str] | None = None,
+        image_renderer: Callable[[Any], str] | None = None,
     ) -> str:
         """Extract text with inline formatting markers.
 
@@ -2475,7 +2500,7 @@ class DocxToMarkdownConverter:
             literal_text=literal_text,
             escape_literal_text=escape_literal_text,
             text_transform=text_transform,
-            image_renderer=self._render_inline_images,
+            image_renderer=image_renderer or self._render_inline_images,
         )
 
     @staticmethod
@@ -2663,7 +2688,7 @@ class DocxToMarkdownConverter:
         context: Any,
         *,
         deferred_ocr: list[str],
-        defer_unlinked_ocr: bool = False,
+        primary_ocr_by_image: dict[Any, str] | None = None,
         ocr_language: str = "auto",
         current_locale: str = "zh_CN",
         retain_image_owner: bool = False,
@@ -2671,7 +2696,7 @@ class DocxToMarkdownConverter:
         """Run OCR on extracted images, producing primary blocks or sidecars.
 
         Returns image references or sidecar links and the updated sequence.
-        Body paragraphs defer OCR until their Markdown container is rendered.
+        Body and content-control paragraphs defer OCR until their visible runs render.
         Inside a table, unlinked images keep OCR in their original cells.
         """
         from docwen_core.detection import detect_content_format
@@ -2753,7 +2778,14 @@ class DocxToMarkdownConverter:
                 ocr_block = ocr_markdown or _format_main_ocr_blockquote(
                     ocr_text, self._request_policy.ocr_blockquote_title
                 )
-                if defer_unlinked_ocr or linked:
+                source = info.source_element
+                if (
+                    primary_ocr_by_image is not None
+                    and source is not None
+                    and next(source.iterancestors(qn("w:tbl")), None) is None
+                ):
+                    primary_ocr_by_image[source] = ocr_block
+                elif linked:
                     deferred_ocr.append(ocr_block)
                 else:
                     separator = "\n\n" if ocr_markdown else "\n"
