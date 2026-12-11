@@ -977,6 +977,7 @@ class DocxToMarkdownConverter:
                                 ocr_placement,
                                 context,
                                 deferred_ocr=deferred_ocr,
+                                defer_unlinked_ocr=True,
                                 ocr_language=ocr_language,
                                 current_locale=current_locale,
                                 retain_image_owner=preserve_image_owner,
@@ -2662,15 +2663,16 @@ class DocxToMarkdownConverter:
         context: Any,
         *,
         deferred_ocr: list[str],
+        defer_unlinked_ocr: bool = False,
         ocr_language: str = "auto",
         current_locale: str = "zh_CN",
         retain_image_owner: bool = False,
     ) -> tuple[list[str], int]:
         """Run OCR on extracted images, producing primary blocks or sidecars.
 
-        Returns updated *img_refs* (with OCR blockquotes or .md links) and the
-        new *img_seq* value. Linked images retain their references while newly
-        recognized primary content is appended to *deferred_ocr*.
+        Returns image references or sidecar links and the updated sequence.
+        Body paragraphs defer OCR until their Markdown container is rendered.
+        Inside a table, unlinked images keep OCR in their original cells.
         """
         from docwen_core.detection import detect_content_format
         from docwen_core.text.ocr import run_ocr_outcome
@@ -2751,7 +2753,7 @@ class DocxToMarkdownConverter:
                 ocr_block = ocr_markdown or _format_main_ocr_blockquote(
                     ocr_text, self._request_policy.ocr_blockquote_title
                 )
-                if linked:
+                if defer_unlinked_ocr or linked:
                     deferred_ocr.append(ocr_block)
                 else:
                     separator = "\n\n" if ocr_markdown else "\n"

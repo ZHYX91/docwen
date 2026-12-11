@@ -1,4 +1,4 @@
-"""Linked DOCX drawings preserve both their hyperlinks and OCR placement through conversion."""
+"""DOCX drawings retain their containing blocks and links when OCR is exported."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def _export_with_ocr(
     )
     return _run(
         runtime,
-        "linked-image-ocr",
+        "docx-image-ocr",
         source,
         source_format="docx",
         target_format="md",
@@ -181,6 +181,68 @@ def test_linked_image_ocr_keeps_bullet_item_with_lazy_continuation(
     _assert_native_linked_picture(reopened)
     [first, second] = reopened.element.xpath("//w:p[w:pPr/w:numPr/w:numId/@w:val > 0]")
     assert first.xpath("./w:pPr/w:numPr/w:numId/@w:val") == second.xpath("./w:pPr/w:numPr/w:numId/@w:val")
+
+
+@pytest.mark.parametrize("preserve_resources", [True, False], ids=["with-picture", "without-picture"])
+@pytest.mark.parametrize("inline", [False, True], ids=["standalone-picture", "inline-picture"])
+@pytest.mark.parametrize("quoted", [False, True], ids=["list", "quoted-list"])
+def test_ordinary_image_ocr_keeps_the_whole_numbered_list_anchor(
+    round_trip_runtime: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    preserve_resources: bool,
+    inline: bool,
+    quoted: bool,
+) -> None:
+    (tmp_path / "badge.png").write_bytes(_PNG)
+    image = "![Badge](badge.png)"
+    second = f"Before {image} after." if inline else image
+    authored_list = f"9. First.\n10. {second}\n11. Third.\n\n^owned-list"
+    expected_anchors = {"owned-list": "list"}
+    if quoted:
+        authored_list = "\n".join(f"> {line}" if line else ">" for line in authored_list.splitlines())
+        authored_list += "\n\n^owned-quote"
+        expected_anchors["owned-quote"] = "block_quote"
+    authored = tmp_path / "list.md"
+    authored.write_text(f"{authored_list}\n\nTail.\n", encoding="utf-8")
+    native = md_to_docx(round_trip_runtime, authored, tmp_path / "initial-word")
+
+    exported = _export_with_ocr(
+        round_trip_runtime, native, tmp_path, monkeypatch, preserve_resources=preserve_resources
+    )
+    markdown = _primary_path(exported)
+    body = markdown.read_text(encoding="utf-8").split("\n---\n", 1)[-1]
+    assert ("![" in body) is preserve_resources
+    assert sum(artifact.kind == "image" for artifact in exported.artifacts) == int(preserve_resources)
+    assert not any(artifact.metadata.get("ocr") is True for artifact in exported.artifacts)
+    assert all(body.count(line) == 1 for line in _OCR_LINES)
+    assert body.index(_OCR_LINES[0]) < body.index("11. Third.") < body.index("^owned-list") < body.index("Tail.")
+    if inline:
+        [image_item] = [
+            line.removeprefix("> ") for line in body.splitlines() if line.removeprefix("> ").startswith("10. ")
+        ]
+        assert image_item.startswith("10. Before ") and image_item.endswith(" after.")
+    tokens = MarkdownIt("commonmark").parse(body)
+    assert sum(token.type == "ordered_list_open" for token in tokens) == 1
+    assert sum(token.type == "list_item_open" for token in tokens) == 3
+    assert any(token.type == "blockquote_open" and token.level == (3 if quoted else 2) for token in tokens)
+    assert not any(token.type == "code_block" for token in tokens)
+
+    restored = md_to_docx(round_trip_runtime, markdown, tmp_path / "word-again")
+    reopened = Document(restored)
+    items = reopened.element.xpath("//w:p[w:pPr/w:numPr/w:numId/@w:val > 0]")
+    assert len(items) == 3
+    assert len({item.xpath("./w:pPr/w:numPr/w:numId/@w:val")[0] for item in items}) == 1
+    assert items[0].text == "First." and items[2].text == "Third."
+    assert len(items[1].xpath(".//w:drawing")) == int(preserve_resources)
+    assert not reopened.element.xpath("//w:hyperlink[w:r/w:drawing]")
+    recovery = DocxSemanticsV3Recovery.load(restored, reopened)
+    for item in items:
+        assert {
+            group.anchor.source_id: group.anchor.block_kind for group in recovery.ordinary_anchor_groups(item)
+        } == expected_anchors
+    [tail] = reopened.element.xpath("//w:p[w:r/w:t = 'Tail.']")
+    assert not recovery.ordinary_anchor_groups(tail)
 
 
 @pytest.mark.parametrize(
