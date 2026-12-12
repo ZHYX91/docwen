@@ -76,7 +76,7 @@ The v2 request methods are `initialize`, `capability/list`, `health/check`, `fil
 The server emits `task/progress` and exactly one of `task/completed`, `task/failed`, or `task/cancelled` for every
 accepted task.
 
-1. `initialize` fixes protocol `2.0`, feature support, the method set, Bundle schema, and concurrency.
+1. `initialize` fixes the exact requested protocol (`2.0` or `2.1`), feature support, the method set, Bundle schema, and concurrency.
 2. `capability/list` returns provider-specific capability IDs, typed input slots, capability-specific closed option schemas,
    dependency availability, and the expected artifact graph shape. Each `input_shape` declares unique roles and
    rejects undeclared roles. Ordinary capabilities have a required `source`. The resolved v4 Markdown-to-DOCX

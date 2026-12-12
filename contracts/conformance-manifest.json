@@ -85,6 +85,12 @@
       "expect": "valid"
     },
     {
+      "path": "fixtures/valid/machine.initialize.v2-1.request.json",
+      "schema": "machine",
+      "document_type": "message",
+      "expect": "valid"
+    },
+    {
       "path": "fixtures/valid/machine.initialize.response.json",
       "schema": "machine",
       "document_type": "message",

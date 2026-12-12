@@ -56,6 +56,7 @@ MACHINE_CONTRACT_PATHS = (
     "contracts/fixtures/invalid/machine.templates.invalid-path.json",
     "contracts/fixtures/invalid/machine.initialize.legacy-major.json",
     "contracts/fixtures/invalid/machine.initialize.future-minor.json",
+    "contracts/fixtures/valid/machine.initialize.v2-1.request.json",
     "contracts/fixtures/valid/semantic-bibliography.rich.json",
     "contracts/fixtures/invalid/semantic-bibliography.unknown-field.json",
     "contracts/fixtures/valid/machine.capability-list.response.json",

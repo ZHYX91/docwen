@@ -44,7 +44,8 @@ _METHODS = [
     "task/execute",
     "task/cancel",
 ]
-_SUPPORTED_PROTOCOL = {"name": "docwen.machine", "major": 2, "minor": 0}
+_SUPPORTED_PROTOCOL = {"name": "docwen.machine", "major": 2, "minor": 1}
+_V21_CAPABILITIES = frozenset({"analyze.markdown_source.resources", "convert.markdown_bound.to_docx"})
 _PROTOCOL_NAME_LIMIT = 128
 _PROGRESS_PHASE = "conversion"
 _PROGRESS_TOTAL = 100
@@ -116,7 +117,7 @@ class MachineProtocolServer:
         self._query_service = query_service
         self._close_callback = close_callback
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docwen-machine")
-        self._initialized = False
+        self._minor: int | None = None
         self._plan_operations: dict[
             str,
             tuple[Literal["conversion", "validation"], set[tuple[str, str]]],
@@ -157,6 +158,8 @@ class MachineProtocolServer:
             return
         try:
             self._validator.validate_message(message)
+            if method == "initialize" and not _is_protocol_identity_shape(message["params"]["protocol"]):
+                raise ValidationError("protocol identity requires integer version components")
         except ValidationError as exc:
             params = message.get("params")
             if (
@@ -170,7 +173,7 @@ class MachineProtocolServer:
                 self._write_error(
                     request_id,
                     -32602,
-                    "DocWen Machine Protocol 2.0 is required",
+                    "DocWen Machine Protocol 2.0 or 2.1 is required",
                     data={
                         "code": "incompatible_protocol",
                         "phase": "initialize",
@@ -199,16 +202,15 @@ class MachineProtocolServer:
             )
             return
 
-        if method != "initialize" and not self._initialized:
+        if method != "initialize" and self._minor is None:
             self._write_error(request_id, -32600, "initialize must be called first")
             return
         if method == "initialize":
-            self._handle_initialize(request_id)
+            self._handle_initialize(request_id, message["params"]["protocol"]["minor"])
         elif method == "capability/list":
-            self._write_result(
-                request_id,
-                {"capabilities": [item.to_dict() for item in self._service.list_capabilities()]},
-            )
+            catalog = (item.to_dict() for item in self._service.list_capabilities())
+            visible = [item for item in catalog if self._visible(item["capability_id"])]
+            self._write_result(request_id, {"capabilities": visible})
         elif method in {"health/check", "file/inspect", "resource/list"}:
             self._handle_query(request_id, str(method), message["params"])
         elif method in {"gui/status", "gui/activate", "gui/open"}:
@@ -266,15 +268,18 @@ class MachineProtocolServer:
             return
         self._write_result(request_id, result)
 
-    def _handle_initialize(self, request_id: str | int | None) -> None:
-        if self._initialized:
+    def _visible(self, capability_id: str) -> bool:
+        return self._minor == 1 or capability_id not in _V21_CAPABILITIES
+
+    def _handle_initialize(self, request_id: str | int | None, minor: int) -> None:
+        if self._minor is not None:
             self._write_error(request_id, -32600, "initialize may be called only once")
             return
-        self._initialized = True
+        self._minor = minor
         self._write_result(
             request_id,
             {
-                "protocol": dict(_SUPPORTED_PROTOCOL),
+                "protocol": {**_SUPPORTED_PROTOCOL, "minor": minor},
                 "server": {"name": "DocWen", "version": PRODUCT_VERSION},
                 "features": {"progress": True, "cancellation": True},
                 "methods": list(_METHODS),
@@ -294,6 +299,10 @@ class MachineProtocolServer:
             self._write_error(request_id, -32602, "Task planning failed", data={"task_error": error.to_dict()})
             return
         try:
+            if not self._visible(params["capability_id"]):
+                raise ConversionServiceError(
+                    "unsupported", "capability_not_found", f"unsupported capability: {params['capability_id']}"
+                )
             request = self._plan_request(params)
             plan = self._service.plan(request)
         except ConversionServiceError as exc:
@@ -319,12 +328,14 @@ class MachineProtocolServer:
             self._write_error(request_id, -32602, "Task admission failed", data={"task_error": error.to_dict()})
             return
         try:
+            if plan_id not in self._plan_operations:
+                raise ConversionServiceError("conflict", "plan_not_found", "plan is unknown or already consumed")
             task_id = self._service.accept(plan_id)
         except ConversionServiceError as exc:
             self._plan_operations.pop(plan_id, None)
             self._write_error(request_id, -32602, "Task admission failed", data={"task_error": exc.to_dict()})
             return
-        operation, accepted_inputs = self._plan_operations.pop(plan_id, ("conversion", set()))
+        operation, accepted_inputs = self._plan_operations.pop(plan_id)
         with self._progress_lock:
             self._task_progress[task_id] = _TaskProgressState(
                 operation=operation,

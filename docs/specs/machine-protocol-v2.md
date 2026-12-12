@@ -49,7 +49,11 @@ Machine 初始化，stdout 仍仅承载 Machine v2。125 表示清理未确认�
 
 ## Compatibility and template metadata / 兼容性与模板元数据
 
-The handshake requires exactly protocol 2.0. Template resources require `origin` (`builtin|custom`) and
+The handshake selects exactly 2.0 or 2.1 for the lifetime of one process. The server echoes the requested
+version. A second initialize cannot change this choice. Only 2.1 can discover or plan
+`analyze.markdown_source.resources` and `convert.markdown_bound.to_docx` when available.
+Clients must verify discovery before planning. Execution requires an unused plan from this session.
+The preferred version in mismatch diagnostics is 2.1. Template resources require `origin` (`builtin|custom`) and
 `is_default` (boolean), alongside canonical `id`, `name`, `description`, and `target` (`docx|xlsx`).
 The target matches the ID format segment. Consumers preserve the server's enabled-template order and
 execute by ID. Product version numbers cannot substitute for negotiation. Update the server and consumer
@@ -57,14 +61,15 @@ together; v1 and unknown minors fail at initialization, with no silent downgrade
 `incompatible_protocol` initialization error includes the bounded protocol identity actually received by
 DocWen, the protocol DocWen supports, and the running server product identity so consumers can present
 actionable diagnostics without inferring either side from a filename or folder name. This typed mismatch
-is emitted only for a structurally valid protocol descriptor whose identity differs from 2.0; malformed
+is emitted only for a structurally valid protocol descriptor whose identity is unsupported; malformed
 descriptors remain ordinary JSON-RPC `-32602 Invalid params` and are not mislabeled as version conflicts.
 
-握手要求协议 2.0。模板必须返回来源 `origin`、布尔默认标志 `is_default`，以及规范 ID、显示名、
+握手精确选择 2.0 或 2.1，服务端原样回显，同一进程不能二次协商。资源分析及绑定导出只在 2.1 可见，
+使用前须检查能力，执行只接受本会话尚未消费的计划。不匹配时返回的首选版本是 2.1。模板必须返回来源 `origin`、布尔默认标志 `is_default`，以及规范 ID、显示名、
 说明和目标格式；ID 中的格式必须与 `target` 一致。消费者保留服务端的启用模板顺序，执行时只用 ID。
 产品版本号不能代替协议协商；服务端和客户端需要一起更新，旧协议和未知次版本在初始化时明确失败。
 `incompatible_protocol` 初始化错误会返回 DocWen 实际收到的有界协议身份、服务端支持的协议以及正在运行的
-服务端产品身份，消费者无需从文件名或目录名推断任一方版本。只有结构合法但身份不等于 2.0 的协议描述符才使用
+服务端产品身份，消费者无需从文件名或目录名推断任一方版本。只有结构合法但身份不受支持 的协议描述符才使用
 这一类型化不兼容错误；结构畸形的描述符继续返回普通 JSON-RPC `-32602 Invalid params`，不会伪装成版本冲突。
 Artifact Bundle v3 的图结构不变；因生产者协议标识也是闭合字段，产物包同步升级主版本，
 当前唯一生产者协议身份为 `docwen.machine.v2`，旧版不进入执行路径。

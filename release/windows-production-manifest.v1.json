@@ -48,7 +48,7 @@
     "machineContractFiles": [
       {
         "path": "contracts/schemas/docwen.machine.v2.schema.json",
-        "sha256": "a816d6b31140746f4cdacbac55aea04e4bc4da6ce9a94225a4da1459b336f26b"
+        "sha256": "efbdbd05c2861ed8ea730fd5ea3591483da9409ac1070dbbe13b6e616ca847f5"
       },
       {
         "path": "contracts/schemas/docwen.machine.diagnostic_evidence.v1.schema.json",
@@ -68,7 +68,7 @@
       },
       {
         "path": "contracts/conformance-manifest.json",
-        "sha256": "b6b5a7b757785e93a54c84016e76497221268d44d2bde27798abf1aa442b7a70"
+        "sha256": "49cc70c5bab4a0ca1ac52b041d9c614fe9a9a29bc1e7729233ef6ceb744af51d"
       },
       {
         "path": "contracts/fixtures/invalid/machine.legacy-bundle-producer.trace.json",
@@ -112,6 +112,10 @@
       },
       {
         "path": "contracts/fixtures/invalid/machine.initialize.future-minor.json",
+        "sha256": "7a5ffbc9f202520d4976f191c42e2d9d538de26a5e54ccda4dd983187b1e30ac"
+      },
+      {
+        "path": "contracts/fixtures/valid/machine.initialize.v2-1.request.json",
         "sha256": "0f9384608e14a55aa51a0b24e968d3dc78e8bdff26e12ee031a537e741ec5791"
       },
       {

@@ -403,6 +403,7 @@ def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -
     """Validate request/response correlation and asynchronous task lifecycle semantics."""
 
     pending_requests: dict[str | int, str] = {}
+    handshakes: dict[str | int, dict[str, Any]] = {}
     used_request_ids: set[str | int] = set()
     accepted_tasks: set[str] = set()
     terminal_tasks: set[str] = set()
@@ -418,6 +419,8 @@ def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -
                 _fail("duplicate_request_id", f"request id {request_id!r} is reused within a trace")
             used_request_ids.add(request_id)
             pending_requests[request_id] = method
+            if method == "initialize":
+                handshakes[request_id] = message["params"]["protocol"]
             if method == "task/plan":
                 _validate_task_plan_inputs(message["params"], capabilities)
             continue
@@ -429,6 +432,12 @@ def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -
             request_method = pending_requests.pop(response_id, None)
             if request_method is None:
                 _fail("unmatched_response", f"response id {response_id!r} has no pending request")
+            if (
+                request_method == "initialize"
+                and "result" in message
+                and message["result"].get("protocol") != handshakes[response_id]
+            ):
+                _fail("protocol_mismatch", "initialize must echo the exact requested protocol")
             if request_method == "task/execute" and "result" in message:
                 task_id = message["result"]["task_id"]
                 if task_id in accepted_tasks:
