@@ -19,6 +19,11 @@ and input policies. Return the process owner synchronously from `start`. Report 
 startup via `owner.ready`. If creation throws, the launcher must reclaim any partial process.
 Use view `2.0` for baseline calls. Select `2.1` for resource analysis
 and bound export. Always check the returned catalog for both operations.
+Plan a bound export in the same session as the latest completed analysis.
+Reuse the same source handle, sparse options and segments. Only bindings and
+optional proofreading may be added. The client checks the analysis digest and
+effective options before returning a plan. Reanalyze after changing the source
+or settings.
 
 ```ts
 import { supportsCapability, withMachine, type SessionOptions } from "@zhyx91/docwen-machine-client";

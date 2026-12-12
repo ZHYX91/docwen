@@ -2,6 +2,8 @@ import { captureValidated, diagnostics } from "./bundle.js";
 import { encodeJsonObject, parseJsonObject } from "./json.js";
 import { fault, MachineError, type CloseReport } from "./session-errors.js";
 import { Router } from "./session-router.js";
+import { analyze, bound } from "./wire-options.js";
+import { equal } from "./wire-values.js";
 import { bounded } from "./transport.js";
 import type {
   Capability, JsonObject, Params, Plan, PlanInput, ReadMethod, ResultOf, Session, SessionOptions, Stage,
@@ -25,6 +27,16 @@ function validate(options: SessionOptions) {
 }
 
 type Binding = { request: PlanInput; stage: Stage; root: string };
+
+type Analysis = { source: PlanInput["inputs"][number]; options: JsonObject; effective: JsonObject; digest: string };
+
+function sharedOptions({ resource_bindings, proofread, ...shared }: JsonObject) {
+  return shared;
+}
+
+function requireAnalysis(matches: boolean) {
+  if (!matches) throw new MachineError("integrity", "task/plan", "markdown_analysis_mismatch");
+}
 
 export async function withMachine<T>(options: SessionOptions, work: (session: Session) => Promise<T>): Promise<T> {
   validate(options);
@@ -127,6 +139,7 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
     const plans = new Map<Plan, Binding>();
     const planIds = new Set<string>();
     const roots = new Set<string>();
+    let latestAnalysis: Analysis | undefined;
     const stages = new WeakSet<Stage>();
 
     const session: Session = {
@@ -146,6 +159,13 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
           const capability = input.capability;
           if (!capabilities.has(capability)) throw new MachineError("protocol", "task/plan", "unknown_capability");
           const request = Object.freeze({ capability, ...snapshot({ inputs: input.inputs, options: input.options }) }) as PlanInput;
+          const analysis = capability.capability_id === bound ? latestAnalysis : undefined;
+          if (capability.capability_id === bound) {
+            const bindings = request.options.resource_bindings as JsonObject | undefined;
+            requireAnalysis(!!analysis && bindings?.analysis_sha256 === analysis.digest &&
+              equal(request.inputs.find(item => item.role === "source"), analysis.source) &&
+              equal(sharedOptions(request.options), analysis.options));
+          }
           const root = stage.root;
           if (roots.has(root) || stages.has(stage)) throw new MachineError("integrity", "task/plan", "stage_reused");
           roots.add(root);
@@ -159,6 +179,7 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
             if (stage.root !== root) throw new MachineError("integrity", phase, "stage_changed");
           }) as Plan;
           check();
+          if (analysis) requireAnalysis(equal(sharedOptions(plan.effective_options), analysis.effective));
           diagnostics([...plan.warnings, ...plan.limitations], request.inputs, undefined, options.sourceLength ?? (() => NaN));
           if (planIds.has(plan.plan_id)) throw new MachineError("protocol", phase, "duplicate_plan");
           planIds.add(plan.plan_id);
@@ -186,7 +207,14 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
           checkRoot();
           const completed = await rpc.execute(request, plan, server, progress);
           checkRoot();
-          return track(() => captureValidated(completed, stage, signal, checkRoot));
+          const result = await track(() => captureValidated(completed, stage, signal, checkRoot));
+          if (plan.capability_id === analyze) {
+            latestAnalysis = {
+              source: request.inputs.find(item => item.role === "source")!,
+              options: request.options, effective: plan.effective_options, digest: result.bundle.artifacts[0]!.sha256,
+            };
+          }
+          return result;
         });
       },
     };
