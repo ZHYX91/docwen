@@ -45,6 +45,16 @@
       "name": "semantic_bibliography",
       "id": "urn:docwen:schema:semantic-bibliography:v1",
       "path": "schemas/docwen.semantic_bibliography.v1.schema.json"
+    },
+    {
+      "name": "markdown_resource_requests",
+      "id": "urn:docwen:schema:markdown-resource-requests:v1",
+      "path": "schemas/docwen.markdown_resource_requests.v1.schema.json"
+    },
+    {
+      "name": "markdown_resource_bindings",
+      "id": "urn:docwen:schema:markdown-resource-bindings:v1",
+      "path": "schemas/docwen.markdown_resource_bindings.v1.schema.json"
     }
   ],
   "fixtures": [
@@ -679,6 +689,108 @@
       "schema": "machine",
       "document_type": "message",
       "expect": "valid"
+    },
+    {
+      "path": "fixtures/valid/machine.markdown-bound.response.json",
+      "schema": "machine",
+      "document_type": "message",
+      "expect": "valid"
+    },
+    {
+      "path": "fixtures/valid/markdown-resource-requests.json",
+      "schema": "markdown_resource_requests",
+      "document_type": "markdown_resource_requests",
+      "expect": "valid",
+      "source_text": "😀é\r\n![图](a.png)"
+    },
+    {
+      "path": "fixtures/valid/markdown-resource-bindings.json",
+      "schema": "markdown_resource_bindings",
+      "document_type": "markdown_resource_bindings",
+      "expect": "valid",
+      "analysis": "fixtures/valid/markdown-resource-requests.json",
+      "linked_input_ids": [
+        "image"
+      ]
+    },
+    {
+      "path": "fixtures/invalid/markdown-resource-requests.bad-definition.json",
+      "schema": "markdown_resource_requests",
+      "document_type": "markdown_resource_requests",
+      "expect": "invalid_schema"
+    },
+    {
+      "path": "fixtures/invalid/markdown-resource-requests.bad-wiki.json",
+      "schema": "markdown_resource_requests",
+      "document_type": "markdown_resource_requests",
+      "expect": "invalid_schema"
+    },
+    {
+      "path": "fixtures/invalid/markdown-resource-requests.bad-unknown.json",
+      "schema": "markdown_resource_requests",
+      "document_type": "markdown_resource_requests",
+      "expect": "invalid_schema"
+    },
+    {
+      "path": "fixtures/invalid/markdown-resource-requests.token-digest.json",
+      "schema": "markdown_resource_requests",
+      "document_type": "markdown_resource_requests",
+      "expect": "invalid_semantic",
+      "source_text": "😀é\r\n![图](a.png)",
+      "error_code": "token_digest_mismatch"
+    },
+    {
+      "path": "fixtures/invalid/markdown-resource-bindings.bad-mixed.json",
+      "schema": "markdown_resource_bindings",
+      "document_type": "markdown_resource_bindings",
+      "expect": "invalid_schema"
+    },
+    {
+      "path": "fixtures/invalid/markdown-resource-bindings.stale.json",
+      "schema": "markdown_resource_bindings",
+      "document_type": "markdown_resource_bindings",
+      "expect": "invalid_semantic",
+      "analysis": "fixtures/valid/markdown-resource-requests.json",
+      "linked_input_ids": [
+        "image"
+      ],
+      "error_code": "analysis_digest_mismatch"
+    },
+    {
+      "path": "fixtures/invalid/markdown-resource-bindings.wrong-kind.json",
+      "schema": "markdown_resource_bindings",
+      "document_type": "markdown_resource_bindings",
+      "expect": "invalid_semantic",
+      "analysis": "fixtures/valid/markdown-resource-requests.json",
+      "linked_input_ids": [
+        "image"
+      ],
+      "error_code": "binding_kind_invalid"
+    },
+    {
+      "path": "fixtures/valid/markdown-resource-requests.segments.json",
+      "schema": "markdown_resource_requests",
+      "document_type": "markdown_resource_requests",
+      "expect": "valid",
+      "source_text": "![x][pic]\r\n[pic]: a.png\n\n[[笔记]] ![[Note]]"
+    },
+    {
+      "path": "fixtures/valid/markdown-resource-bindings.segments.json",
+      "schema": "markdown_resource_bindings",
+      "document_type": "markdown_resource_bindings",
+      "expect": "valid",
+      "analysis": "fixtures/valid/markdown-resource-requests.segments.json",
+      "linked_input_ids": [
+        "image"
+      ]
+    },
+    {
+      "path": "fixtures/invalid/markdown-resource-requests.cross-segment.json",
+      "schema": "markdown_resource_requests",
+      "document_type": "markdown_resource_requests",
+      "expect": "invalid_semantic",
+      "source_text": "![x][pic]\r\n[pic]: a.png\n\n[[笔记]] ![[Note]]",
+      "error_code": "definition_range_invalid"
     }
   ]
 }

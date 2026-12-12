@@ -1,4 +1,4 @@
-import type { Capability, Diagnostic } from "@zhyx91/docwen-machine-client";
+import type { Capability, Diagnostic, MarkdownBinding, MarkdownResourceRequest } from "@zhyx91/docwen-machine-client";
 
 declare const base: Omit<Capability, "operation" | "optimization_id">;
 const plain = { severity: "info", code: "note", message: "Note" } as const;
@@ -17,3 +17,11 @@ export function primaryRange(item: Diagnostic) {
   if (item.source) return item.range.start;
   return undefined;
 }
+
+const mixed = { id: "r1", input_id: "image", href: "https://example.org" };
+// @ts-expect-error a binding selects exactly one alternative, even through a variable
+export const ambiguous: MarkdownBinding = mixed;
+declare const inline: Extract<MarkdownResourceRequest, { syntax: "inline" }>;
+const withDefinition = { ...inline, definition_range: range };
+// @ts-expect-error only reference images have definition spans
+export const misplaced: MarkdownResourceRequest = withDefinition;

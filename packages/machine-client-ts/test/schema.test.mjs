@@ -9,7 +9,7 @@ test("Core schema fixtures separate structural and semantic failures", () => {
   const seen = new Set();
   for (const { path, schema, document_type, expect } of manifest.fixtures) {
     if (!Object.hasOwn(schemas, schema) || document_type === "framing") continue;
-    assert(["message", "trace", "bundle"].includes(document_type), path);
+    assert(["message", "trace", "bundle", "markdown_resource_requests", "markdown_resource_bindings"].includes(document_type), path);
     assert(["valid", "invalid_schema", "invalid_semantic"].includes(expect), path);
     const data = readContract(path);
     const values = document_type === "trace" ? data : [data];
@@ -17,7 +17,7 @@ test("Core schema fixtures separate structural and semantic failures", () => {
     assert.equal(values.every(value => matches(schemas[schema], value)), expect !== "invalid_schema", path);
     seen.add(document_type + "/" + expect);
   }
-  for (const kind of ["message", "trace", "bundle"]) {
+  for (const kind of ["message", "trace", "bundle", "markdown_resource_requests", "markdown_resource_bindings"]) {
     for (const expect of ["valid", "invalid_schema"]) assert(seen.has(kind + "/" + expect));
   }
 });

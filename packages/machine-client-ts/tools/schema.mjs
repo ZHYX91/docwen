@@ -15,6 +15,8 @@ const reviewed = {
   machine: "5f1bcbb962ffd753aab5463fc43b0621b32c452a65a83beb06aa1486556f65bf",
   artifact_bundle: "bd6950f9841f82e129dd0366a8e78e6146759da0ac3fa14b8855568f4c197e57",
   machine_diagnostic_evidence: "c56af570c97476fac4971447ac8248e383df9552f6149572c2b655380b544141",
+  markdown_resource_requests: "bd9c02ab86f2c9e1b4fc143217f082d3da957857c8c80383fe99b3e77205b931",
+  markdown_resource_bindings: "93dfb34bfaf35ff162a22f545ce5a3da1a12a9d49b7523259ddd1e2655181817",
 };
 
 export const manifest = readContract("conformance-manifest.json");
@@ -43,7 +45,7 @@ export function resolve(root, ref) {
   return [doc, name ? doc.$defs[name] : doc];
 }
 
-// Draft 2020-12 subset used by the three pinned schemas. Input is parsed JSON.
+// Draft 2020-12 subset used by the pinned schemas. Input is parsed JSON.
 // Evaluate siblings of $ref as well as the target, in their own document scope.
 export function matches(root, value, rule = root) {
   if (rule.$ref) {
@@ -54,7 +56,11 @@ export function matches(root, value, rule = root) {
   if (rule.oneOf && rule.oneOf.filter(accepts).length !== 1) return false;
   if (rule.anyOf && !rule.anyOf.some(accepts)) return false;
   if (rule.allOf && !rule.allOf.every(accepts)) return false;
-  if (rule.if && accepts(rule.if) && !accepts(rule.then)) return false;
+  if (rule.not && accepts(rule.not)) return false;
+  if (rule.if) {
+    const branch = accepts(rule.if) ? rule.then : rule.else;
+    if (branch && !accepts(branch)) return false;
+  }
   if (Object.hasOwn(rule, "const") && !isDeepStrictEqual(rule.const, value)) return false;
   if (rule.enum && !rule.enum.includes(value)) return false;
   const type = value === null ? "null" : Array.isArray(value) ? "array" : typeof value;

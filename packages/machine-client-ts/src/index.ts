@@ -4,3 +4,4 @@ export { MAX_HEADER_BYTES, containsMachineFrame, decodeFrames, encodeFrame } fro
 export { withMachine, MachineError, type CloseReport, type Category, type Terminal } from "./session.js";
 export * from "./text.js";
 export * from "./proofread.js";
+export * from "./markdown.js";

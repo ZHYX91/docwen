@@ -1,15 +1,10 @@
+import { isMarkdownNavigation } from "./markdown-navigation.js";
 import { encodeJsonObject } from "./json.js";
 import type { InputHandle, JsonObject } from "./types.js";
 import { analyze, bound } from "./wire-options.js";
 import { array, check, equal, identifier, object, text, uint } from "./wire-values.js";
 
 const digest = /^[0-9a-f]{64}$/u;
-
-function navigation(value: unknown): void {
-  const href = text(value, 1, 4096);
-  check(!/[\u0000-\u0020\u007f\\]|%(?![0-9a-f]{2})|%(?:0[0-9a-f]|1[0-9a-f]|7f)/iu.test(href));
-  check(/^(?:https?:\/\/[^/?#]+|mailto:[^?]+|obsidian:\/\/open\?.+)/iu.test(href));
-}
 
 // This layer checks only facts available on the wire. The source owner must
 // verify segment bytes, occurrence kinds and resolved targets before reading files.
@@ -51,7 +46,7 @@ export function validateBindings(id: string, options: JsonObject, inputs: readon
       check(linked.has(key));
       referenced.add(key);
     } else if (item.href !== undefined) {
-      navigation(item.href);
+      check(isMarkdownNavigation(text(item.href, 1, 4096)));
     } else {
       check(item.status === "literal");
     }

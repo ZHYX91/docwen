@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:docwen:schema:markdown-resource-bindings:v1",
+  "title": "DocWen Markdown resource bindings v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "source",
+    "analysis_sha256",
+    "items"
+  ],
+  "properties": {
+    "schema": {
+      "const": "docwen.markdown_resource_bindings.v1"
+    },
+    "source": {
+      "$ref": "urn:docwen:schema:machine-diagnostic-evidence:v1#/$defs/source"
+    },
+    "analysis_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 16384,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^r[1-9][0-9]{0,4}$"
+          },
+          "input_id": {
+            "$ref": "urn:docwen:schema:machine-diagnostic-evidence:v1#/$defs/identifier"
+          },
+          "href": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^[^\\u0000-\\u0020\\u007f\\\\]+$"
+          },
+          "status": {
+            "const": "literal"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "input_id"
+            ]
+          },
+          {
+            "required": [
+              "href"
+            ]
+          },
+          {
+            "required": [
+              "status"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

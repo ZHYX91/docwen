@@ -14,6 +14,19 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 from referencing import Registry, Resource
 
+from docwen_core.markdown_analysis import (
+    Consumption,
+    MarkdownAnalysis,
+    MarkdownAnalysisError,
+    ResourceOccurrence,
+    build_analysis,
+    canonical_json_bytes,
+    decode_source,
+    validate_bindings,
+)
+from docwen_core.markdown_extensions import MarkdownExtensions
+from docwen_core.models.result import DiagnosticRange
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONTRACTS_ROOT = REPO_ROOT / "contracts"
 TERMINAL_METHODS = frozenset({"task/completed", "task/failed", "task/cancelled"})
@@ -551,11 +564,59 @@ def _build_validators(
     return validators, schema_paths
 
 
-def _validate_document_semantics(document_type: str, payload: Any, *, requires_terminal: bool) -> None:
+def _replay_analysis(payload: dict[str, Any], text: str) -> MarkdownAnalysis:
+    """Rebuild the exact Core bytes from the vector's parser-selected occurrences."""
+    source = decode_source(
+        text.encode(),
+        input_id=payload["source"]["input_id"],
+        sha256=payload["source"]["sha256"],
+        source_segments=payload["source_segments"],
+    )
+    occurrences = [
+        ResourceOccurrence(
+            segment_id=item["segment_id"],
+            kind=item["kind"],
+            syntax=item["syntax"],
+            range=DiagnosticRange(**item["range"]),
+            target_range=DiagnosticRange(**item["target_range"]),
+            target=item["target"],
+            definition_range=DiagnosticRange(**item["definition_range"]) if "definition_range" in item else None,
+        )
+        for item in payload["requests"]
+    ]
+    analysis = build_analysis(
+        source,
+        occurrences=occurrences,
+        extensions=MarkdownExtensions(**payload["markdown_extensions"]["input"]),
+        consumption=Consumption(**payload["consumption"]),
+    )
+    for observed, expected in zip(payload["requests"], analysis.requests, strict=True):
+        if observed["token_sha256"] != expected.token_sha256:
+            _fail("token_digest_mismatch", "request digest must cover the exact source token")
+    if analysis.to_bytes() != canonical_json_bytes(payload):
+        _fail("analysis_mismatch", "request file differs from the canonical projection")
+    return analysis
+
+
+def _validate_document_semantics(record: dict[str, Any], payload: Any, analyses: dict[str, MarkdownAnalysis]) -> None:
+    document_type = record["document_type"]
     if document_type == "bundle":
         validate_bundle(payload)
     elif document_type == "trace":
-        validate_trace(payload, requires_terminal=requires_terminal)
+        validate_trace(payload, requires_terminal=record.get("requires_terminal", False))
+    elif document_type == "message" and "capabilities" in payload.get("result", {}):
+        _validate_capability_list(payload["result"]["capabilities"])
+    elif document_type in {"markdown_resource_requests", "markdown_resource_bindings"}:
+        try:
+            if document_type == "markdown_resource_requests":
+                analyses[record["path"]] = _replay_analysis(payload, record["source_text"])
+            else:
+                analysis = analyses.get(record.get("analysis", ""))
+                if analysis is None:
+                    raise ValueError(f"missing valid analysis for {record['path']}")
+                validate_bindings(analysis, payload, linked_input_ids=record["linked_input_ids"])
+        except MarkdownAnalysisError as exc:
+            raise SemanticContractError(exc.code, "Markdown conformance vector rejected") from exc
 
 
 def validate_contract_set(contracts_root: Path = DEFAULT_CONTRACTS_ROOT) -> ValidationSummary:
@@ -569,6 +630,8 @@ def validate_contract_set(contracts_root: Path = DEFAULT_CONTRACTS_ROOT) -> Vali
 
     fixture_records = manifest["fixtures"]
     recorded_fixture_paths = {(contracts_root / record["path"]).resolve() for record in fixture_records}
+    if len(recorded_fixture_paths) != len(fixture_records):
+        raise ValueError("duplicate fixture path in conformance manifest")
     actual_fixture_paths = {path.resolve() for path in (contracts_root / "fixtures").rglob("*.json")}
     if recorded_fixture_paths != actual_fixture_paths:
         missing = sorted(str(path) for path in actual_fixture_paths - recorded_fixture_paths)
@@ -581,7 +644,9 @@ def validate_contract_set(contracts_root: Path = DEFAULT_CONTRACTS_ROOT) -> Vali
 
     valid_count = 0
     invalid_count = 0
-    for record in fixture_records:
+    analyses: dict[str, MarkdownAnalysis] = {}
+    # Resolve bindings only against successfully replayed vectors in this inventory.
+    for record in sorted(fixture_records, key=lambda row: row["document_type"] == "markdown_resource_bindings"):
         path = contracts_root / record["path"]
         payload = _load_json(path)
         validator = validators[record["schema"]]
@@ -618,13 +683,14 @@ def validate_contract_set(contracts_root: Path = DEFAULT_CONTRACTS_ROOT) -> Vali
         for document in documents:
             validator.validate(document)
 
+        if record["schema"] in {"markdown_resource_requests", "markdown_resource_bindings"} and (
+            record["document_type"] != record["schema"] or path.read_bytes() != canonical_json_bytes(payload)
+        ):
+            raise AssertionError(f"invalid Markdown fixture identity or non-canonical bytes: {path}")
+
         if expectation == "invalid_semantic":
             try:
-                _validate_document_semantics(
-                    record["document_type"],
-                    payload,
-                    requires_terminal=record.get("requires_terminal", False),
-                )
+                _validate_document_semantics(record, payload, analyses)
             except SemanticContractError as exc:
                 if exc.code != record["error_code"]:
                     raise AssertionError(
@@ -636,11 +702,7 @@ def validate_contract_set(contracts_root: Path = DEFAULT_CONTRACTS_ROOT) -> Vali
 
         if expectation != "valid":
             raise ValueError(f"unknown fixture expectation {expectation!r} in {path}")
-        _validate_document_semantics(
-            record["document_type"],
-            payload,
-            requires_terminal=record.get("requires_terminal", False),
-        )
+        _validate_document_semantics(record, payload, analyses)
         valid_count += 1
 
     return ValidationSummary(

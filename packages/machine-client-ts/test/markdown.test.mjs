@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  buildMarkdownBindings, MarkdownError, MARKDOWN_ANALYSIS_LIMIT_BYTES, parseMarkdownAnalysis,
+} from "../dist/markdown.js";
+import { sourceSegments, verifyText } from "../dist/text.js";
+
+const fixture = name => readFileSync(new URL("../../../contracts/fixtures/valid/" + name + ".json", import.meta.url));
+const raw = fixture("markdown-resource-requests");
+const expected = JSON.parse(fixture("markdown-resource-bindings"));
+const authored = "😀e\u0301\r\n![图](a.png)";
+const sha256 = input => createHash("sha256").update(input).digest("hex");
+const verify = text => verifyText({
+  input_id: "source", size_bytes: Buffer.byteLength(text), sha256: sha256(text),
+}, text, { maxBytes: 1024 * 1024, sha256 });
+const image = {
+  input_id: "image", kind: "resource", role: "linked_resource", media_type: "image/png",
+  logical_path: "img.png", locator: { kind: "local_path", path: "/private/img.png" },
+  size_bytes: 3, sha256: "e".repeat(64),
+};
+const serialize = value => Buffer.from(JSON.stringify(value));
+const span = (start, end) => ({ start, end });
+
+async function example(texts = [authored]) {
+  const source = await verify(texts.join("\n\n"));
+  const parts = await Promise.all(texts.map(verify));
+  const report = JSON.parse(raw);
+  report.source.sha256 = source.sha256;
+  report.source_segments = sourceSegments(source, parts);
+  const options = {
+    source_segments: report.source_segments, template_name: report.consumption.template_id,
+    markdown_extensions: structuredClone(report.markdown_extensions),
+  };
+  const parse = (data = serialize(report), extra = {}) =>
+    parseMarkdownAnalysis(data, source, options, { sha256, parts, ...extra });
+  return { report, options, parse };
+}
+
+test("Python canonical bytes, scalar offsets and bindings match exactly; callers cannot forge snapshots", async () => {
+  const { parse } = await example();
+  const buffer = Buffer.from(raw);
+  const pending = parse(buffer, { sha256: async bytes => { await Promise.resolve(); return sha256(bytes); } });
+  buffer.fill(0);
+  const result = await pending;
+  assert.equal(result.analysis_sha256, "aca049e007f8fd13229a72af5455c029a9eb45f5b8aa454d2aa900e062bd1f7d");
+  assert.ok(Object.isFrozen(result.requests[0].range));
+  const bindings = buildMarkdownBindings(result, expected.items, [image]);
+  assert.deepEqual(bindings, expected);
+  assert.ok(Object.isFrozen(bindings.items[0]));
+  assert.throws(() => buildMarkdownBindings({ ...result }, expected.items, [image]), MarkdownError);
+  const spaced = Buffer.concat([raw, Buffer.from("\n")]);
+  assert.equal((await parse(spaced)).analysis_sha256, sha256(spaced));
+});
+
+test("closed JSON, template, effective dialect, source, coordinates and hashes", async () => {
+  const { report, parse } = await example();
+  for (const bad of [
+    Buffer.from([255]), Buffer.concat([Buffer.from("\ufeff"), raw]),
+    Buffer.from(raw.toString().replace('"requests":', '"requests":[],"requests":')),
+    Buffer.alloc(MARKDOWN_ANALYSIS_LIMIT_BYTES + 1),
+  ]) await assert.rejects(parse(bad), MarkdownError);
+  for (const mutate of [
+    x => x.extra = 1, x => x.grammar += "x", x => x.source.offset_base = false,
+    x => x.source.sha256 = "0".repeat(64), x => x.source_segments[0].range.start = 1,
+    x => x.consumption.template_id = "template.docx." + "e".repeat(64),
+    x => x.consumption.policy_sha256 = "A".repeat(64), x => x.markdown_extensions.input.typed_endnotes = true,
+    x => x.requests[0].range.start++, x => x.requests[0].target_range.end++,
+    x => x.requests[0].target = "other.png", x => x.requests[0].definition_range = span(0, 1),
+    x => x.requests[0].token_sha256 = "1".repeat(64), x => x.requests[0].id = "r2",
+    x => x.requests[0].kind = "wiki_embed", x => x.requests[0].extra = true,
+    x => x.requests.push({ ...x.requests[0], id: "r2" }),
+  ]) {
+    const copy = structuredClone(report);
+    mutate(copy);
+    await assert.rejects(parse(serialize(copy)), MarkdownError);
+  }
+});
+
+test("separate occurrences share a definition, cannot borrow another note's definition", async () => {
+  const text = "![甲][p] ![甲][p]\n\n[p]: img.png";
+  const { report, parse } = await example(["\ufeff😀", text, text]);
+  report.requests = [0, 8].map((start, i) => ({
+    id: "r" + (i + 1), segment_id: "s2", kind: "image", syntax: "full",
+    token_sha256: sha256("![甲][p]"), range: span(start + 4, start + 11),
+    definition_range: span(21, 33), target: "img.png", target_range: span(26, 33),
+  }));
+  const analysis = await parse();
+  const items = report.requests.map(({ id }) => ({ id, input_id: "image" }));
+  assert.deepEqual(buildMarkdownBindings(analysis, items, [image]).items, items);
+  assert.throws(() => buildMarkdownBindings(analysis, items.toReversed(), [image]), MarkdownError);
+  const second = { ...image, input_id: "second", logical_path: "other.png" };
+  items[1].input_id = "second";
+  assert.deepEqual(buildMarkdownBindings(analysis, items, [image, second]).items, items);
+  await assert.rejects(parse(undefined, { parts: undefined }), MarkdownError);
+  report.requests[1].definition_range = span(52, 64);
+  report.requests[1].target_range = span(57, 64);
+  await assert.rejects(parse(), MarkdownError);
+});
+
+test("typed binding alternatives and actual linked handle coverage", async () => {
+  const analysis = await (await example()).parse();
+  for (const handles of [[], [image, image], [{ ...image, media_type: "image/svg+xml" }],
+    [{ ...image, role: "source" }], [image, { ...image, input_id: "unused", logical_path: "x.png" }]]) {
+    assert.throws(() => buildMarkdownBindings(analysis, expected.items, handles), MarkdownError);
+  }
+  for (const items of [[], [{ id: "r1", status: "literal" }], [{ id: "r1", href: "https://example.com" }],
+    [{ id: "r1", input_id: "image", more: false }]]) {
+    assert.throws(() => buildMarkdownBindings(analysis, items, [image]), MarkdownError);
+  }
+});
+
+test("escaped bang navigation, note-only literal and safe links", async () => {
+  const { report, parse } = await example(["\\![[Note]] ![[Page]]"]);
+  report.requests = [
+    { id: "r1", segment_id: "s1", kind: "wiki_navigation", syntax: "wiki", token_sha256: sha256("[[Note]]"),
+      range: span(2, 10), target_range: span(4, 8), target: "Note" },
+    { id: "r2", segment_id: "s1", kind: "wiki_embed", syntax: "wiki", token_sha256: sha256("![[Page]]"),
+      range: span(11, 20), target_range: span(14, 18), target: "Page" },
+  ];
+  const analysis = await parse();
+  const bind = href => buildMarkdownBindings(analysis, [{ id: "r1", href }, { id: "r2", status: "literal" }], []);
+  for (const url of ["obsidian://open?file=dir%2Fnote%23part&vault=example", "https://example.com:80/path",
+    "mailto:test@example.com"]) assert.equal(bind(url).items[0].href, url);
+  for (const url of ["obsidian://open?vault=a&file=..%2Fx", "obsidian://open?vault=a&file=%2Fabs",
+    "obsidian://open?vault=a&file=x&cmd=y", "obsidian://open?vault=a&file=C%3A%2Fx", "file:///x",
+    "https://user@example.com", "https://x:65536", "https://x/%FF", "https://x/%00",
+    "https://x/" + "😀".repeat(4096)]) assert.throws(() => bind(url), MarkdownError);
+});
+
+test("empty sources and cancellation during hashing", async () => {
+  const { parse, report } = await example([""]);
+  report.requests = [];
+  assert.deepEqual(buildMarkdownBindings(await parse(), [], []).items, []);
+  const controller = new AbortController();
+  await assert.rejects(parse(undefined, {
+    signal: controller.signal, sha256(bytes) { controller.abort(); return sha256(bytes); },
+  }), { name: "AbortError" });
+});
+
+test("paired multi-segment Python requests and negative conformance vectors", async () => {
+  const invalid = name => readFileSync(new URL("../../../contracts/fixtures/invalid/markdown-resource-" + name + ".json", import.meta.url));
+  const multi = await example(["![x][pic]\r\n[pic]: a.png", "[[笔记]] ![[Note]]"]);
+  const bytes = fixture("markdown-resource-requests.segments");
+  multi.options.markdown_extensions = JSON.parse(bytes).markdown_extensions;
+  const analysis = await multi.parse(bytes);
+  const bindings = JSON.parse(fixture("markdown-resource-bindings.segments"));
+  assert.deepEqual(buildMarkdownBindings(analysis, bindings.items, [image]), bindings);
+  await assert.rejects(multi.parse(invalid("requests.cross-segment")), MarkdownError);
+
+  const { parse } = await example();
+  for (const name of ["bad-definition", "bad-unknown", "bad-wiki", "token-digest"]) {
+    await assert.rejects(parse(invalid("requests." + name)), MarkdownError);
+  }
+  const single = await parse();
+  for (const name of ["bad-mixed", "wrong-kind"]) {
+    assert.throws(() => buildMarkdownBindings(single, JSON.parse(invalid("bindings." + name)).items, [image]), MarkdownError);
+  }
+  const stale = JSON.parse(invalid("bindings.stale"));
+  assert.notEqual(buildMarkdownBindings(single, stale.items, [image]).analysis_sha256, stale.analysis_sha256);
+});
+
+test("binding limit counts UTF-8 bytes rather than code units", async () => {
+  const count = 350;
+  const { report, parse } = await example(["[[X]]".repeat(count)]);
+  const hash = sha256("[[X]]");
+  report.requests = Array.from({ length: count }, (_, i) => ({
+    id: "r" + (i + 1), segment_id: "s1", kind: "wiki_navigation", syntax: "wiki",
+    token_sha256: hash, range: span(i * 5, i * 5 + 5), target_range: span(i * 5 + 2, i * 5 + 3), target: "X",
+  }));
+  const analysis = await parse();
+  const href = "https://example.org/" + "字".repeat(4040);
+  assert.throws(() => buildMarkdownBindings(analysis, analysis.requests.map(({ id }) => ({ id, href })), []),
+    { code: "markdown_bindings_limit" });
+});

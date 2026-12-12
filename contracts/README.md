@@ -57,6 +57,25 @@ remain unchanged. Both wire identities advance because the producer protocol is 
 field; retaining the old Bundle identity would misrepresent compatibility. Previous Machine/Bundle
 versions are rejected, and no compatibility adapter is provided.
 
+## Markdown resource analysis and bound export
+
+Use one verified UTF-8 source of at most 32 MiB. Each of up to 256 ordered segments carries its own digest
+and a half-open Unicode code point range. Keep the source bytes, segments, explicit dialect and template
+unchanged from analysis through export. No transient path or host object belongs in a binding.
+
+1. Plan and execute `analyze.markdown_source.resources`. Capture the sole preferred document privately.
+   Verify its bytes and the [request document](schemas/docwen.markdown_resource_requests.v1.schema.json)
+   against the source, segment ownership and effective options before resolving any resources.
+   The analysis limit is 8 MiB, with up to 16,384 occurrences and targets of up to 4,096 code points.
+2. Walk the occurrences in order. For each supply exactly one declared image input ID, approved navigation
+   target, or literal status for a confirmed non-image note embed. Repeated uses may share an input.
+   Preserve every occurrence ID and provide an empty list when there are no requests.
+3. Plan `convert.markdown_bound.to_docx` with the same source, up to 255 linked inputs and the
+   [bindings](schemas/docwen.markdown_resource_bindings.v1.schema.json) including the SHA-256 of the original
+   analysis bytes. Compact UTF-8 bindings must fit 4 MiB and the complete request must fit one frame.
+   Core rechecks the analysis and the input identities. Restart on a change or missing binding.
+   Deliver the preferred DOCX only after successful execution, capture and process shutdown.
+
 ## Transport
 
 Machine Protocol v2 uses JSON-RPC 2.0 over the child process's stdin/stdout. Each message is UTF-8 JSON without
@@ -319,7 +338,9 @@ README and the conformance set in the same change.
 
 Consumers keep a self-contained `contracts/docwen/` test-data snapshot. From a checkout of this repository,
 `python tools/export_consumer_contracts.py <new-snapshot-directory> --revision <commit>` exports the complete
-conformance inventory from committed Git blobs. JSON whitespace is normalized; the snapshot records both
+conformance inventory from committed Git blobs. The exporter preserves exact bytes for Markdown resource request and
+binding fixtures because bindings include the SHA-256 of the raw analysis file. Other JSON whitespace is normalized.
+The snapshot records both
 original blob SHA-256 and exported SHA-256, plus the exact source commit. `--check` compares an existing
 snapshot without modifying it. Export never replaces an existing directory. Preserve the included license;
 the vendored schemas and examples are test data, not consumer runtime implementation.

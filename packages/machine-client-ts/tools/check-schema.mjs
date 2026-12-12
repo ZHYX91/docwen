@@ -37,7 +37,7 @@ function derive(doc, rule) {
     // The bundle reference sibling repeats the already constant producer protocol.
     return definition(root, rule.$ref.split("#/$defs/")[1] ?? "Root");
   }
-  if (rule.oneOf) return rule.oneOf.map(child).join(" | ");
+  if (rule.oneOf && !rule.properties) return rule.oneOf.map(child).join(" | ");
   if ("const" in rule) return (Array.isArray(rule.const) ? "readonly " : "") + JSON.stringify(rule.const);
   if (rule.enum) return rule.enum.map(value => JSON.stringify(value)).join(" | ");
   if (Array.isArray(rule.type)) return rule.type.map(type => child({ type })).join(" | ");
@@ -52,6 +52,24 @@ function derive(doc, rule) {
       "readonly " + JSON.stringify(name) + (forbidden.includes(name) ? "?: never"
         : (required.includes(name) ? ": " : "?: ") + child(value)));
     return "{ " + fields.join("; ") + " }";
+  }
+  if (rule === schemas.markdown_resource_bindings.properties.items.items) {
+    const choices = rule.oneOf.flatMap(choice => choice.required);
+    return choices.map(key => object(rule.properties, [...rule.required, key], choices.filter(k => k !== key))).join(" | ");
+  }
+  if (rule === schemas.markdown_resource_requests.$defs.request) {
+    const [wiki, reference] = rule.allOf;
+    const { kind, syntax } = rule.properties;
+    const image = { enum: kind.enum.filter(k => !wiki.if.properties.kind.enum.includes(k)) };
+    const wikiSyntax = wiki.then.properties.syntax;
+    const references = reference.if.properties.syntax;
+    const inline = { enum: syntax.enum.filter(s => s !== wikiSyntax.const && !references.enum.includes(s)) };
+    const forbidden = reference.else.not.required;
+    return [
+      object({ ...rule.properties, syntax: wikiSyntax }, rule.required, forbidden),
+      object({ ...rule.properties, kind: image, syntax: inline }, rule.required, forbidden),
+      object({ ...rule.properties, kind: image, syntax: references }, [...rule.required, ...reference.then.required]),
+    ].join(" | ");
   }
   if (rule === diagnostic) {
     const keys = rule.allOf[0].if.anyOf.flatMap(condition => condition.required);
@@ -111,12 +129,17 @@ compare("Public.PlanInput['inputs']", "machine_taskPlanRequest['params']['inputs
 compare("Public.PlanInput['options']", "machine_taskPlanRequest['params']['options']");
 compare("Public.Progress", "machine_taskProgressNotification['params']");
 compare("Public.StagedBundle['metrics']", "machine_metrics");
+compare("Public.MarkdownAnalysis", "markdown_resource_requests_Root & {readonly analysis_sha256: string}");
 for (const [name, reference] of Object.entries({
   JsonObject: "Dictionary", InputRole: "machine_inputHandle['role']",
   Diagnostic: "machine_diagnostic", Span: "machine_diagnostic_evidence_range",
   Capability: "machine_capability", InputHandle: "machine_inputHandle", OutputShape: "machine_outputShape",
   Artifact: "artifact_bundle_artifact", Entry: "artifact_bundle_entry", Relation: "artifact_bundle_relation",
   Bundle: "artifact_bundle_Root",
+  SourceSegment: "markdown_resource_requests_segment",
+  MarkdownResourceRequest: "markdown_resource_requests_request",
+  MarkdownBinding: "markdown_resource_bindings_Root['items'][number]",
+  MarkdownBindings: "markdown_resource_bindings_Root",
 })) compare("Public." + name, reference);
 
 const path = fileURLToPath(new URL("./reference.ts", import.meta.url));

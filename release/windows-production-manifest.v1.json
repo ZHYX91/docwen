@@ -67,8 +67,68 @@
         "sha256": "fdb25f27fc750f683aea9f6b7364437e8e0b832fa7d03f45b531bc938832b373"
       },
       {
+        "path": "contracts/fixtures/invalid/markdown-resource-bindings.bad-mixed.json",
+        "sha256": "587443b02e24320c55bfd87655d2e3bc95c648646ad83de83158802a2cddfe0c"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-bindings.stale.json",
+        "sha256": "ad9e6a3157fd1a8a2c78ea9144e31631e4e1646076d3220e759e96fa56824bac"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-bindings.wrong-kind.json",
+        "sha256": "81de056cea8ad8dca2a347197335529720afd6ee477f7b9c289e45f2a2d57088"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-requests.bad-definition.json",
+        "sha256": "ed5dcee6e277f73e749256bfede81cb96c8c9875cb43071496d5f5dbbd9fd507"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-requests.bad-unknown.json",
+        "sha256": "f285bde0dac48379a4523694de519951c6707cfa54ac0ecf77d281ca3826f700"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-requests.bad-wiki.json",
+        "sha256": "347153b9df7fc35f6ee6b4bc70757e0be2f23d3db746e2ff3e18da4f786be19f"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-requests.cross-segment.json",
+        "sha256": "8fee97baed921f5ad345e7787fe80db06d84d6791cdd6b7683eba2ae45b28cbe"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-requests.token-digest.json",
+        "sha256": "b7bf322b092c9f2546715c29f0a207cb0c5fc91a960b80a1fdb91a9c261c099d"
+      },
+      {
+        "path": "contracts/fixtures/valid/machine.markdown-bound.response.json",
+        "sha256": "c27acf27bbbd418c1881db74fb7bd89173a0189ee844fcf48219df7c696da9bb"
+      },
+      {
+        "path": "contracts/fixtures/valid/markdown-resource-bindings.json",
+        "sha256": "c1501ab38ed174aae48dab9acba10e2787c3dc50b68bc6a14648f957d09ded50"
+      },
+      {
+        "path": "contracts/fixtures/valid/markdown-resource-bindings.segments.json",
+        "sha256": "106841d29d9394c3143dbffe5d51ddcee97281e81bb8db80fd76c11e4e0f6643"
+      },
+      {
+        "path": "contracts/fixtures/valid/markdown-resource-requests.json",
+        "sha256": "aca049e007f8fd13229a72af5455c029a9eb45f5b8aa454d2aa900e062bd1f7d"
+      },
+      {
+        "path": "contracts/fixtures/valid/markdown-resource-requests.segments.json",
+        "sha256": "a08487cc11f5a8aab67fc311a4c9814d58fdfcbe02fa9760511a1c8a2796ce72"
+      },
+      {
+        "path": "contracts/schemas/docwen.markdown_resource_bindings.v1.schema.json",
+        "sha256": "ae4a3a49dfba7c8cb2bd2a1d404234ded2fa449b2721f4acbc784545b8498fb5"
+      },
+      {
+        "path": "contracts/schemas/docwen.markdown_resource_requests.v1.schema.json",
+        "sha256": "98b3426a09d129d5c3510a54a586c9f89004523e9d872bd927f7821f67de9c6c"
+      },
+      {
         "path": "contracts/conformance-manifest.json",
-        "sha256": "49cc70c5bab4a0ca1ac52b041d9c614fe9a9a29bc1e7729233ef6ceb744af51d"
+        "sha256": "3723e16168f454228cc2802e13440dc1c7e3c40162f2ec8f701a73560a029d08"
       },
       {
         "path": "contracts/fixtures/invalid/machine.legacy-bundle-producer.trace.json",

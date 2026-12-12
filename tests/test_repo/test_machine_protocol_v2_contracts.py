@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from jsonschema.exceptions import ValidationError
 pytestmark = pytest.mark.contract
 
 EXPECTED_SEMANTIC_CODES = {
+    "markdown_resource_requests": {"token_digest_mismatch", "definition_range_invalid"},
+    "markdown_resource_bindings": {"analysis_digest_mismatch", "binding_kind_invalid"},
     "bundle": {
         "dangling_entry",
         "dangling_relation",
@@ -84,9 +87,9 @@ def test_machine_protocol_v2_contract_set_is_conformant() -> None:
 
     summary = validator.validate_contract_set(contracts_root)
 
-    assert summary.schemas == 9
-    assert summary.valid_fixtures == 22
-    assert summary.invalid_fixtures == 73
+    assert summary.schemas == 11
+    assert summary.valid_fixtures == 27
+    assert summary.invalid_fixtures == 81
     manifest = validator_json(contracts_root / "conformance-manifest.json")
     assert {(record["name"], record["id"], record["path"]) for record in manifest["schemas"]} == {
         (
@@ -103,6 +106,16 @@ def test_machine_protocol_v2_contract_set_is_conformant() -> None:
             "machine_diagnostic_evidence",
             "urn:docwen:schema:machine-diagnostic-evidence:v1",
             "schemas/docwen.machine.diagnostic_evidence.v1.schema.json",
+        ),
+        (
+            "markdown_resource_requests",
+            "urn:docwen:schema:markdown-resource-requests:v1",
+            "schemas/docwen.markdown_resource_requests.v1.schema.json",
+        ),
+        (
+            "markdown_resource_bindings",
+            "urn:docwen:schema:markdown-resource-bindings:v1",
+            "schemas/docwen.markdown_resource_bindings.v1.schema.json",
         ),
         (
             "numbering_export_plan",
@@ -135,6 +148,29 @@ def test_machine_protocol_v2_contract_set_is_conformant() -> None:
             "schemas/docwen.semantic_bibliography.v1.schema.json",
         ),
     }
+
+
+def test_markdown_vectors_bind_exact_file_bytes_and_only_known_analyses(tmp_path: Path) -> None:
+    validator = _load_validator_module()
+    root = tmp_path / "contracts"
+    for directory in ("schemas", "fixtures"):
+        shutil.copytree(validator.DEFAULT_CONTRACTS_ROOT / directory, root / directory)
+    manifest = validator_json(validator.DEFAULT_CONTRACTS_ROOT / "conformance-manifest.json")
+    manifest["fixtures"].reverse()
+    inventory = root / "conformance-manifest.json"
+    inventory.write_text(json.dumps(manifest), encoding="utf-8")
+    validator.validate_contract_set(root)
+    analysis = root / "fixtures/valid/markdown-resource-requests.json"
+    original = analysis.read_bytes()
+    analysis.write_bytes(original + b"\n")
+    with pytest.raises(AssertionError, match="non-canonical"):
+        validator.validate_contract_set(root)
+    analysis.write_bytes(original)
+    binding = next(row for row in manifest["fixtures"] if row.get("analysis"))
+    binding["analysis"] = "fixtures/invalid/markdown-resource-requests.token-digest.json"
+    inventory.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="missing valid analysis"):
+        validator.validate_contract_set(root)
 
 
 def test_resolved_numbering_capability_is_exact_two_and_rejects_legacy_shape() -> None:

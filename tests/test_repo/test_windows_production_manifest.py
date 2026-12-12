@@ -267,11 +267,11 @@ def test_v4_toolchain_hashes_the_same_base_interpreter(tmp_path: Path, monkeypat
         v4_build._verify_base_toolchain(tmp_path, launcher, uv)
 
 
-def test_machine_contract_files_pin_exact_d2_closure() -> None:
+def test_machine_contract_files_pin_machine_and_markdown_evidence() -> None:
     manifest = production.read_manifest(MANIFEST)
     files = manifest["sourceContracts"]["machineContractFiles"]
     assert [item["path"] for item in files] == list(production.MACHINE_CONTRACT_PATHS)
-    assert len(files) == 43
+    assert len(files) == 58
     assert all(production.sha256_lf_source_file(ROOT / item["path"]) == item["sha256"] for item in files)
 
 

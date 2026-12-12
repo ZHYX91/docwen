@@ -42,6 +42,13 @@ snapshots before applying edits. For a v2 proofreading report, use
 `verifyProofreadSource` with the exact source and `parseProofreadReport` with the
 captured bytes, verified snapshot and effective checks. Reject invalid reports. Revalidate the original before writing.
 
+For bound Markdown export, capture the private analysis file and call
+`parseMarkdownAnalysis` with its original bytes, verified source, effective analysis
+options and segment snapshots. Resolve only the listed occurrences. Use
+`buildMarkdownBindings` with the ordered decisions and linked inputs. Keep the same
+source, segments, template and dialect through export. If either operation is absent
+or a snapshot changes, stop and ask the user to update or restart.
+
 ## Framed JSON
 
 ```ts
