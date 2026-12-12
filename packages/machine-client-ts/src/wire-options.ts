@@ -151,18 +151,23 @@ const fixed = new Map<string, JsonObject>([
   }],
 ]);
 
-export function validateOptions(capability: Capability, request: JsonObject, effective?: JsonObject): void {
-  const id = capability.capability_id;
+export function supportedOptions(capability: Capability) {
   validateSchema(capability.options_schema, true);
   const rule = Object.keys(capability.options_schema).length ? capability.options_schema :
     { type: "object", properties: {}, additionalProperties: false };
   const properties = object(rule.properties);
-  const additions = fixed.get(id) ?? {};
   const defaults = Object.fromEntries(Object.entries(properties).flatMap(([key, property]) => {
     const value = object(property).default;
     return value === undefined ? [] : [[key, value] as const];
   }));
   validateDefaults(capability, defaults);
+  return { rule, defaults };
+}
+
+export function validateOptions(capability: Capability, request: JsonObject, effective?: JsonObject): void {
+  const id = capability.capability_id;
+  const additions = fixed.get(id) ?? {};
+  const { rule, defaults } = supportedOptions(capability);
   const expected = { ...defaults, ...request };
   matches(expected, rule);
   validateContractOptions(capability, expected);

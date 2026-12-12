@@ -106,7 +106,8 @@ function markupAndSheetSidecars(
       if (relation.type === "resource_of" && keep) {
         if (/^image\//iu.test(media)) {
           if (relation.role === "image" && (mode === "file" || mode === "embed")) continue;
-        } else if (relation.role === "original" && plan.capability_id === "convert.enex.to_markdown") continue;
+        } else if (relation.role === "original" &&
+          (plan.capability_id === "convert.enex.to_markdown" || plan.capability_id === "convert.html.to_markdown")) continue;
       }
     }
     throw invalid("Unexpected Markdown sidecar.");

@@ -387,14 +387,14 @@ for (const source of ["html", "enex", "xlsx"]) {
     }
     resource.role = "original";
     file.media_type = "application/pdf";
-    if (source !== "enex") await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+    if (source === "xlsx") await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
     assert.deepEqual(calls, []);
   });
 }
 
-test("ENEX keeps original non-image attachments independently of image mode", async () => {
+for (const format of ["html", "enex"]) test(format + " keeps original non-image attachments when authorized", async () => {
   for (const mode of ["file", "omit", "base64"]) {
-    const { context, completed, resource, file, calls } = markdownScenario("enex", { mode, text: false, keep: false });
+    const { context, completed, resource, file, calls } = markdownScenario(format, { mode, text: false, keep: false });
     resource.role = "original";
     file.media_type = "application/pdf";
     await assert.rejects(capture(completed, context), { code: "invalid_bundle" });

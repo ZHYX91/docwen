@@ -154,6 +154,9 @@ test("hosts can hide unsupported descriptors before offering a task", () => {
   assert.ok(supportsCapability({ ...source, availability: "unavailable" }));
   assert.ok(!supportsCapability({ ...source, capability_id: "convert.future" }));
   assert.ok(!supportsCapability({ ...source, input_shape: resolved.input_shape }));
+  const unsupportedDefault = structuredClone(source);
+  unsupportedDefault.options_schema.properties.locale.default = "zh_CN";
+  assert.ok(!supportsCapability(unsupportedDefault));
   const future = structuredClone(source);
   future.options_schema.properties.newOption = { oneOf: [{ type: "string" }, { type: "integer" }] };
   assert.ok(!supportsCapability(future));

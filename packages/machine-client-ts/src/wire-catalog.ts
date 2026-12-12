@@ -1,7 +1,7 @@
 import { validateSlots } from "./wire-slots.js";
 import { diagnostics } from "./bundle.js";
 import type { Capability, InputHandle, JsonObject, View } from "./types.js";
-import { analyze, bound, validateSchema } from "./wire-options.js";
+import { analyze, bound, supportedOptions, validateSchema } from "./wire-options.js";
 import { array, check, distinct, enumeration, identifier, object, strings, text, uint, validateLogicalPath } from "./wire-values.js";
 
 const roles = "source linked_resource bibliography citation_style neutral_document numbering_export_plan";
@@ -164,7 +164,7 @@ export function resourceList(result: JsonObject, params: JsonObject): void {
 export function supportsCapability(item: Capability): boolean {
   try {
     validateSlots(item);
-    validateSchema(item.options_schema, true);
+    supportedOptions(item);
     return true;
   } catch {
     return false;
