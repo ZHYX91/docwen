@@ -1,5 +1,16 @@
 # Heading numbering
 
+## Number an existing Markdown file
+
+Use `number markdown FILE --operation add --scheme ID --output DIR` to review a copy, or
+`--operation remove` to remove numbering. Get the scheme ID from `resources list numbering-schemes`.
+`--output` selects a parent directory; the JSON response's `data.output` identifies the generated Markdown.
+
+This operation transforms one Markdown text file. Image and link targets keep their original spelling;
+referenced files are not copied or relocated. A copy opened elsewhere needs the same relative attachment
+layout. After reviewing the text, `--in-place` updates the original Markdown in its existing directory,
+where its relative links retain their original context. Attachments are not modified.
+
 ## Markdown to DOCX
 
 ### Remove existing numbering

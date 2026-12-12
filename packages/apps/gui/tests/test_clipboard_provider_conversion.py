@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QMimeData
+from tests.support.gui import shutdown_main_window
 
 from docwen_application.controller import ApplicationController
 from docwen_bundle.config_port import ConfigPortAdapter
@@ -47,7 +48,7 @@ def test_derived_office_clipboard_to_final_markdown(qapp, qtbot, tmp_path, produ
         view_model=MainWindowViewModel(controller=controller),
         clipboard_input_root=tmp_path / "clipboard-inputs",
     )
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=shutdown_main_window)
     window.show()
     try:
         config = controller.config_port

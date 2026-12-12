@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from packages.apps.gui.tests.test_structured_resource_main_window import _create_bundle, _select_docx_template
+from tests.support.gui import shutdown_main_window
 
 from docwen_application.controller import ApplicationController
 from docwen_core.detection import inspect_structured_clipboard_snapshot
@@ -107,7 +108,7 @@ def test_real_main_window_batch_keeps_valid_sibling_before_runtime(qapp, qtbot, 
     controller = ApplicationController(runtime_port=runtime)
     controller.start()
     window = create_main_window(controller=controller, clipboard_input_root=str(tmp_path / "clipboard"))
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=shutdown_main_window)
     window.show()
     monkeypatch.setattr(
         window._workflow,
