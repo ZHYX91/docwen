@@ -401,3 +401,70 @@ def test_table_cell_keeps_readable_list_and_quote_markers_and_reports_layout(tmp
     assert "1. first<br>2. second<br>> quote<br>" in output and "nested" in output
     [loss] = [d for d in result.diagnostics if d.code == "DOCX-CELL-BLOCK-LAYOUT"]
     assert "document.xml" in loss.location and "w:tc" in loss.location
+
+
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("%1.", ("1. before", "2. first", "3. second", "4. after")),
+        ("Section %1)", ("Section I) before", "Section II) first", "Section III) second", "Section IV) after")),
+        ("", ("before", "first", "second", "after")),
+    ],
+)
+def test_cell_numbers_share_body_sequence_and_effective_template(tmp_path, template, expected):
+    doc = Document()
+    numbering = doc.part.numbering_part.element
+    [concrete] = [node for node in numbering.findall(qn("w:num")) if node.get(qn("w:numId")) == "5"]
+    override = OxmlElement("w:lvlOverride")
+    override.set(qn("w:ilvl"), "0")
+    level = OxmlElement("w:lvl")
+    level.set(qn("w:ilvl"), "0")
+    for tag, value in (
+        ("numFmt", "upperRoman" if template.startswith("Section") else "decimal"),
+        ("lvlText", template),
+    ):
+        node = OxmlElement(f"w:{tag}")
+        node.set(qn("w:val"), value)
+        level.append(node)
+    override.append(level)
+    concrete.append(override)
+    before = doc.add_paragraph("before")
+    table = doc.add_table(rows=2, cols=1)
+    for index, text in enumerate(("first", "second")):
+        table.cell(index, 0).text = text
+    after = doc.add_paragraph("after")
+    for para in (before, table.cell(0, 0).paragraphs[0], table.cell(1, 0).paragraphs[0], after):
+        _inject_numpr(para, num_id="5")
+    output = _convert_document_fixture_to_markdown(tmp_path, doc, request_id="cell-number")
+    lines = [
+        line.strip(" |")
+        for line in output.splitlines()
+        if any(word in line for word in ("before", "first", "second", "after"))
+    ]
+    assert lines == list(expected)
+
+
+@pytest.mark.parametrize("structural", [False, True])
+def test_cell_numbers_count_merged_anchor_once_across_nested_and_separate_tables(tmp_path, structural):
+    doc = Document()
+    table = doc.add_table(rows=2, cols=2)
+    merged = table.cell(0, 0).merge(table.cell(1, 1))
+    merged.text = "merged"
+    merged.paragraphs[0].style = "List Number"
+    nested = merged.add_table(rows=1, cols=1).cell(0, 0)
+    nested.text = "nested"
+    _inject_numpr(nested.paragraphs[0], num_id="5")
+    merged.add_paragraph("continued", "List Number")
+    other = doc.add_table(rows=1, cols=1).cell(0, 0)
+    other.text = "another"
+    _inject_numpr(other.paragraphs[0], num_id="5")
+    _inject_numpr(doc.add_paragraph("tail"), num_id="5")
+    output = _convert_document_fixture_to_markdown(
+        tmp_path,
+        doc,
+        request_id="shared-list",
+        options={"markdown_extensions": {"output": {"structural_tables": structural}}},
+    )
+    for marker in ("1. merged", "2. nested", "3. continued"):
+        assert output.count(marker) == (1 if structural else 4)
+    assert "4. another" in output and "5. tail" in output

@@ -56,6 +56,8 @@ from docwen_plugin_document.to_markdown.image_ocr import ImageOcrState, primary_
 from docwen_plugin_document.to_markdown.metadata import build_yaml_header, extract_title_metadata
 
 if TYPE_CHECKING:
+    from docwen_core.docx_parsing.list_processing import ListCounterManager
+    from docwen_core.docx_parsing.numbering_index import NumberingIndex
     from docwen_core.protocols.execution_context import PluginExecutionContext
 
 from docwen_core.docx_bookmarks import DocxBookmarkInventory, build_docx_bookmark_inventory
@@ -223,6 +225,17 @@ def _nested_ordinary_anchor_marker_prefix(
         else:
             raise ValueError("nested ordinary anchor has an unsupported source container")
     return prefix
+
+
+def _ordered_list_prefix(numbering: NumberingIndex, counter: ListCounterManager, num_id: str, level: int) -> str:
+    """Advance one concrete Word item, regardless of its enclosing block."""
+    from docwen_core.docx_parsing.list_processing import format_list_marker
+
+    definition = numbering.lookup(num_id, level)
+    ordinal = counter.next(num_id, level, start=definition.start if definition else 1)
+    if definition is None:
+        return format_list_marker("ordered", ordinal) + " "
+    return numbering.render_numbering_text(definition, ordinal, parent_counters=counter.snapshot(num_id))
 
 
 class DocxToMarkdownConverter:
@@ -1188,6 +1201,7 @@ class DocxToMarkdownConverter:
                     table_merge_strategy=effective_table_merge_strategy,
                     content=content,
                     table=block,
+                    list_counter=list_counter,
                 )
                 if semantic_caption is not None or self._extensions.structural_tables:
                     metadata = content.table_metadata[child]
@@ -1685,15 +1699,7 @@ class DocxToMarkdownConverter:
 
                 def _nested_list_prefix() -> str:
                     if nested_list_type == "ordered" and nested_num_id is not None and list_counter is not None:
-                        native_level = numbering_index.lookup(nested_num_id, nested_level)
-                        ordinal = list_counter.next(
-                            nested_num_id, nested_level, start=native_level.start if native_level else 1
-                        )
-                        if native_level is not None:
-                            return numbering_index.render_numbering_text(
-                                native_level, ordinal, parent_counters=list_counter.snapshot(nested_num_id)
-                            )
-                        return format_list_marker("ordered", ordinal) + " "
+                        return _ordered_list_prefix(numbering_index, list_counter, nested_num_id, nested_level)
                     return format_list_marker("bullet", 0, self._unordered_list_marker_type) + " "
 
             layout.quote = (quote_indent, len(prefix))
@@ -2166,15 +2172,7 @@ class DocxToMarkdownConverter:
                 level = ilvl if isinstance(ilvl, int) else 0
                 indent = " " * self._list_indent_spaces * level
                 if list_type == "ordered":
-                    native_level = numbering_index.lookup(num_id, level)
-                    ordinal = list_counter.next(num_id, level, start=native_level.start if native_level else 1)
-                    first_prefix = (
-                        numbering_index.render_numbering_text(
-                            native_level, ordinal, parent_counters=list_counter.snapshot(num_id)
-                        )
-                        if native_level is not None
-                        else format_list_marker("ordered", ordinal) + " "
-                    )
+                    first_prefix = _ordered_list_prefix(numbering_index, list_counter, num_id, level)
                 else:
                     first_prefix = format_list_marker("bullet", 0, self._unordered_list_marker_type) + " "
                 layout.marker(first_prefix, indent)
@@ -2762,6 +2760,7 @@ class DocxToMarkdownConverter:
         self,
         cell: Any,
         para_by_element: dict[int, Any] | None,
+        list_counter: ListCounterManager,
         _depth: int = 0,
         table_merge_strategy: str = "fill",
         preserve_formatting: bool = True,
@@ -2801,13 +2800,15 @@ class DocxToMarkdownConverter:
                     location,
                 )
             )
+
+        def marker_for(owner: SemanticList) -> str:
+            if owner.ordered:
+                assert owner.numbering_id is not None and content is not None
+                return _ordered_list_prefix(content.numbering, list_counter, owner.numbering_id, owner.level)
+            return format_list_marker("bullet", 0, self._unordered_list_marker_type) + " "
+
         ordered = (
-            (
-                (content.native(block), block, prefix)
-                for block, prefix in cell_leaves(
-                    anchor.blocks, format_list_marker("bullet", 0, self._unordered_list_marker_type)
-                )
-            )
+            ((content.native(block), block, prefix) for block, prefix in cell_leaves(anchor.blocks, marker_for))
             if content and anchor
             else ((element, None, "") for element in block_children(cell))
         )
@@ -2817,6 +2818,7 @@ class DocxToMarkdownConverter:
                 nested_lines, _ = self._process_table(
                     child,
                     para_by_element=para_by_element,
+                    list_counter=list_counter,
                     _depth=_depth + 1,
                     table_merge_strategy=table_merge_strategy,
                     content=content,
@@ -2921,18 +2923,21 @@ class DocxToMarkdownConverter:
         table_merge_strategy: str = "fill",
         content: DocxContent | None = None,
         table: SemanticTable | None = None,
+        list_counter: ListCounterManager | None = None,
         image_renderer: Callable[[Any], str] | None = None,
     ) -> tuple[list[str], int]:
         """Render a semantic table with the same header boundaries used at import.
 
         Standalone native callers resolve those boundaries from the physical layout.
         """
+        from docwen_core.docx_parsing.list_processing import ListCounterManager
         from docwen_core.docx_parsing.table_extraction import (
             docx_table_layout,
             markdown_table_lines,
             render_docx_table_rows,
         )
 
+        counters = list_counter if list_counter is not None else ListCounterManager()
         table_metadata = (
             content.table_metadata[tbl_element]
             if content is not None
@@ -2964,6 +2969,7 @@ class DocxToMarkdownConverter:
             return self._get_cell_text(
                 cell,
                 para_by_element,
+                list_counter=counters,
                 _depth=_depth,
                 table_merge_strategy=table_merge_strategy,
                 preserve_formatting=self._preserve_table_header_formatting

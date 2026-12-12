@@ -167,16 +167,16 @@ def leaves(blocks: tuple[SemanticBlock, ...]) -> Iterator[SemanticParagraph | Se
 
 
 def cell_leaves(
-    blocks: tuple[SemanticBlock, ...], bullet: str, prefix: str = ""
+    blocks: tuple[SemanticBlock, ...], marker_for: Callable[[SemanticList], str], prefix: str = ""
 ) -> Iterator[tuple[SemanticParagraph | SemanticRaw | SemanticTable, str]]:
     """Keep block markers visible when a pipe table requires a single physical line."""
     for block in blocks:
         if isinstance(block, SemanticQuote):
-            yield from cell_leaves(block.blocks, bullet, prefix + "> ")
+            yield from cell_leaves(block.blocks, marker_for, prefix + "> ")
         elif isinstance(block, SemanticList):
-            for ordinal, item in enumerate(block.items, block.start):
-                marker = f"{ordinal}. " if block.ordered else bullet + " "
-                for index, (leaf, indent) in enumerate(cell_leaves(item.blocks, bullet)):
+            for item in block.items:
+                marker = marker_for(block)
+                for index, (leaf, indent) in enumerate(cell_leaves(item.blocks, marker_for)):
                     yield leaf, prefix + (marker if not index else "&nbsp;" * len(marker)) + indent
         else:
             yield block, prefix
