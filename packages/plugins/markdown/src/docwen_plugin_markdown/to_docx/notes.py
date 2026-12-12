@@ -130,7 +130,7 @@ def _rewrite_reference_segments(
     return "".join(output)
 
 
-def normalize_note_syntax(md_body: str, *, typed_endnotes: bool = True) -> str:
+def normalize_note_syntax(md_body: str, *, typed_endnotes: bool = True, segment_id: str = "") -> str:
     """Validate and normalize the frozen Obsidian note syntax for Mistune.
 
     The authored Markdown is never written back.  This request-local projection
@@ -238,20 +238,18 @@ def normalize_note_syntax(md_body: str, *, typed_endnotes: bool = True) -> str:
             kind, normalized_id = identity
             _note_syntax_invalid(f"Missing {kind} definition for normalized identifier '{normalized_id}'.")
 
-    ordered_identities: list[tuple[str, str]] = []
-    for identity in [*reference_identities, *definitions.keys()]:
-        if identity not in ordered_identities:
-            ordered_identities.append(identity)
+    ordered_identities = dict.fromkeys((*reference_identities, *definitions))
     internal_keys: dict[tuple[str, str], str] = {}
+    namespace = f"{segment_id.upper()}-" if segment_id else ""
     footnote_index = 0
     endnote_index = 0
     for identity in ordered_identities:
         if identity[0] == "footnote":
             footnote_index += 1
-            internal_keys[identity] = f"{_INTERNAL_FOOTNOTE_PREFIX_UC}{footnote_index}"
+            internal_keys[identity] = f"{_INTERNAL_FOOTNOTE_PREFIX_UC}{namespace}{footnote_index}"
         else:
             endnote_index += 1
-            internal_keys[identity] = f"{_INTERNAL_ENDNOTE_PREFIX_UC}{endnote_index}"
+            internal_keys[identity] = f"{_INTERNAL_ENDNOTE_PREFIX_UC}{namespace}{endnote_index}"
 
     rewritten: list[str] = []
     for index, line in enumerate(lines):

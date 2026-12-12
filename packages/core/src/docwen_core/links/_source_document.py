@@ -76,7 +76,12 @@ def markdown_source_context_lines(
 
 
 def _context_lines(
-    source: str, owners: list[MarkdownInlineSourceOwner], *, front_matter_end: int, extended_headings: bool
+    source: str,
+    owners: list[MarkdownInlineSourceOwner],
+    *,
+    front_matter_end: int,
+    extended_headings: bool,
+    context: MarkdownBlockContext | None = None,
 ) -> list[MarkdownBlockLine]:
     grammar = list(source)
     for owner in owners:
@@ -85,7 +90,8 @@ def _context_lines(
     grammar[:front_matter_end] = _blank(source[:front_matter_end])
     blocks = [owner for owner in owners if owner.kind == "block"]
     rows: list[MarkdownBlockLine] = []
-    context = MarkdownBlockContext(extended_headings=extended_headings)
+    if context is None:
+        context = MarkdownBlockContext(extended_headings=extended_headings)
     block_index = 0
     offset = 0
     for line in "".join(grammar).splitlines(keepends=True):

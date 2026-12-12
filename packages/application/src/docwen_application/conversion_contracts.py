@@ -15,6 +15,9 @@ from docwen_core.models import (
 
 MARKDOWN_TO_DOCX_CAPABILITY_ID = "convert.markdown.to_docx"
 MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID = "convert.markdown_source.to_docx"
+MARKDOWN_ANALYZE_CAPABILITY_ID = "analyze.markdown_source.resources"
+MARKDOWN_BOUND_TO_DOCX_CAPABILITY_ID = "convert.markdown_bound.to_docx"
+MARKDOWN_RESOURCE_REQUESTS_MEDIA_TYPE = "application/vnd.docwen.markdown-resource-requests+json"
 MARKDOWN_TO_XLSX_CAPABILITY_ID = "convert.markdown.to_xlsx"
 DOCX_TO_MARKDOWN_CAPABILITY_ID = "convert.docx.to_markdown"
 HTML_TO_MARKDOWN_CAPABILITY_ID = "convert.html.to_markdown"

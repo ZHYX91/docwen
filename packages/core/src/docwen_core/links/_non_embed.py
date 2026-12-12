@@ -407,6 +407,7 @@ def _inline_source_owners(
     include_link_syntax: bool = False,
     constructs: dict[int, MarkdownInlineLink] | None = None,
     offset: int = 0,
+    remaining_depth: int | None = None,
 ) -> list[MarkdownInlineSourceOwner]:
     """Collect exact source ranges with the same grammar used by link policy."""
     owners: list[MarkdownInlineSourceOwner] = []
@@ -422,6 +423,10 @@ def _inline_source_owners(
         if construct is None:
             construct = parse_inline_link(segment, index, image=False)
         if construct is not None:
+            if remaining_depth == 0:
+                from docwen_core.markdown_analysis import MarkdownAnalysisError
+
+                raise MarkdownAnalysisError("markdown_container_depth_exceeded")
             if constructs is not None:
                 constructs[offset + index] = replace(construct, end=offset + construct.end)
             if include_link_syntax:
@@ -438,6 +443,7 @@ def _inline_source_owners(
                     include_link_syntax=include_link_syntax,
                     constructs=constructs,
                     offset=offset + label_start,
+                    remaining_depth=remaining_depth - 1 if remaining_depth is not None else None,
                 ):
                     owners.append(
                         MarkdownInlineSourceOwner(label_start + owner.start, label_start + owner.end, owner.kind)
@@ -498,6 +504,7 @@ def markdown_inline_source_owners(
     include_link_syntax: bool = False,
     constructs: dict[int, MarkdownInlineLink] | None = None,
     offset: int = 0,
+    remaining_depth: int | None = None,
 ) -> list[MarkdownInlineSourceOwner]:
     """Return renderer literals and parsed link metadata at exact source offsets.
 
@@ -513,6 +520,7 @@ def markdown_inline_source_owners(
         include_link_syntax=include_link_syntax,
         constructs=constructs,
         offset=offset,
+        remaining_depth=remaining_depth,
     )
 
 

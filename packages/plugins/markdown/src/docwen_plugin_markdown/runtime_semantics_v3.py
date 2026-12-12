@@ -74,6 +74,9 @@ class RuntimeSemanticsV3Plan:
     body_start: int
     ordinary_anchor_parents: tuple[tuple[str, str | None], ...]
 
+    # Ordered local [start, end) edits with cumulative displacement after each marker.
+    edits: tuple[tuple[int, int, int], ...] = ()
+
     @property
     def source_sha256(self) -> str:
         return str(self.analysis.projection["source"]["sha256"])
@@ -236,13 +239,20 @@ def _prepare_analyzed_runtime_plan(
         )
         for index, (_start, _end, role, payload) in enumerate(marker_specs)
     )
-    shielded = source
-    for (start, end, _role, _payload), marker in reversed(list(zip(marker_specs, markers, strict=True))):
+    parts: list[str] = []
+    edits: list[tuple[int, int, int]] = []
+    cursor = displacement = 0
+    for (start, end, _role, _payload), marker in zip(marker_specs, markers, strict=True):
         replacement = marker.marker if end > start else f" {marker.marker}"
-        shielded = shielded[:start] + replacement + shielded[end:]
+        displacement += len(replacement) - (end - start)
+        edits.append((start, end, displacement))
+        parts.extend((source[cursor:start], replacement))
+        cursor = end
+    parts.append(source[cursor:])
     return RuntimeSemanticsV3Plan(
         analysis=analysis,
-        shielded_source=shielded,
+        shielded_source="".join(parts),
+        edits=tuple(edits),
         markers=markers,
         body_start=body_start,
         ordinary_anchor_parents=ordinary_anchor_parents,

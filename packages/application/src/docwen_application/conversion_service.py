@@ -23,11 +23,14 @@ from docwen_application.controller import CancellationScopeConflictError
 from docwen_application.conversion_capabilities import (
     CAPABILITY_BINDINGS,
     CAPABILITY_BY_ID,
+    MARKDOWN_ANALYSIS_BINDINGS,
     CapabilityBinding,
 )
 from docwen_application.conversion_contracts import (
     DOCX_TO_MARKDOWN_CAPABILITY_ID,
     DOCX_VALIDATE_CAPABILITY_ID,
+    MARKDOWN_ANALYZE_CAPABILITY_ID,
+    MARKDOWN_BOUND_TO_DOCX_CAPABILITY_ID,
     MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID,
     MARKDOWN_TO_DOCX_CAPABILITY_ID,
     ConversionPlan,
@@ -40,13 +43,19 @@ from docwen_application.conversion_contracts import (
 from docwen_application.conversion_options import resolve_conversion_options
 from docwen_application.conversion_requests import build_conversion_request
 from docwen_application.conversion_routes import resolve_conversion_route_plan
+from docwen_application.markdown_planning import analysis_artifact, analyze_request
 from docwen_application.optimization_catalog import parse_optimization_catalog
+from docwen_application.ports.markdown_analysis import MarkdownAnalysisPort
 from docwen_application.ports.runtime import ArtifactBundleCommitPort, ConfigPort
 from docwen_application.runtime_capability_catalog import RuntimeCapabilityCatalog
+from docwen_core.cancellation import CancellationToken
 from docwen_core.detection import FileAdmissionError, FileAdmissionPathError
+from docwen_core.errors import CancellationRequested
+from docwen_core.markdown_analysis import MarkdownAnalysis
 from docwen_core.models import (
     ArtifactBundleValidationError,
     ConversionDiagnostic,
+    ConversionErrorInfo,
     ConversionRequest,
     ConversionResult,
     validate_artifact_bundle_draft,
@@ -103,6 +112,7 @@ class _PlanRecord:
     public: ConversionPlan
     request: ConversionPlanRequest
     binding: CapabilityBinding
+    analysis_sha256: str | None
 
 
 @dataclass(slots=True)
@@ -112,14 +122,23 @@ class _TaskRecord:
     staging_root: str
     reservation: object
     binding: CapabilityBinding
+    markdown_plan: _PlanRecord | None = None
+    cancellation: CancellationToken | None = None
     state: str = "accepted"
 
 
 class ConversionService:
     """Own capability discovery, immutable planning, execution, and cancellation."""
 
-    def __init__(self, controller: _ExecutionController, bundle_committer: ArtifactBundleCommitPort) -> None:
+    def __init__(
+        self,
+        controller: _ExecutionController,
+        bundle_committer: ArtifactBundleCommitPort,
+        *,
+        markdown_analysis: MarkdownAnalysisPort | None = None,
+    ) -> None:
         self._controller = controller
+        self._markdown_analysis = markdown_analysis
         self._bundle_committer = bundle_committer
         self._lock = threading.Lock()
         self._plans: dict[str, _PlanRecord] = {}
@@ -150,7 +169,7 @@ class ConversionService:
 
     def plan(self, request: ConversionPlanRequest) -> ConversionPlan:
         request = deepcopy(request)
-        binding, effective_options = self._validate_plan_request(request)
+        binding, effective_options, analysis = self._validate_plan_request(request)
         plan = ConversionPlan(
             plan_id=f"plan.{uuid4().hex}",
             capability_id=request.capability_id,
@@ -158,8 +177,14 @@ class ConversionService:
             output_shape=binding.output_shape,
             limitations=deepcopy(binding.limitations),
         )
+        record = _PlanRecord(
+            public=deepcopy(plan),
+            request=request,
+            binding=deepcopy(binding),
+            analysis_sha256=analysis.sha256 if analysis is not None else None,
+        )
         with self._lock:
-            self._plans[plan.plan_id] = _PlanRecord(public=deepcopy(plan), request=request, binding=deepcopy(binding))
+            self._plans[plan.plan_id] = record
         return plan
 
     def accept(self, plan_id: str, task_id: str | None = None) -> str:
@@ -172,7 +197,9 @@ class ConversionService:
 
         task_id = task_id or f"task.{uuid4().hex}"
         self._validate_identifier(task_id, field_name="task_id")
-        binding, effective_options = self._validate_plan_request(record.request)
+        binding, effective_options, _ = self._validate_plan_request(
+            record.request, expected_sha256=record.analysis_sha256
+        )
         if binding != record.binding:
             raise ConversionServiceError("conflict", "capability_changed", "capability changed after planning")
         if effective_options != record.public.effective_options:
@@ -186,6 +213,7 @@ class ConversionService:
             record.request,
             binding,
             effective_options,
+            analysis_sha256=record.analysis_sha256,
         )
         captured: object | None = None
 
@@ -215,6 +243,8 @@ class ConversionService:
                     staging_root=record.request.output.staging_root,
                     reservation=reservation,
                     binding=binding,
+                    markdown_plan=record if record.analysis_sha256 is not None else None,
+                    cancellation=CancellationToken() if record.analysis_sha256 is not None else None,
                 )
                 self._tasks[task_id] = task
             except BaseException as error:
@@ -241,12 +271,15 @@ class ConversionService:
             task.state = "running"
 
         try:
-            self._validate_execution_snapshot(task.request, task.staging_root)
             try:
-                if task.binding.input_cardinality == "many":
-                    raw_result = self._controller.execute_aggregate(task.request, task.binding.action_name)
+                if task.markdown_plan is not None:
+                    raw_result = self._execute_markdown(task)
                 else:
-                    raw_result = self._controller.execute_single(task.request)
+                    self._validate_execution_snapshot(task.request, task.staging_root)
+                    if task.binding.input_cardinality == "many":
+                        raw_result = self._controller.execute_aggregate(task.request, task.binding.action_name)
+                    else:
+                        raw_result = self._controller.execute_single(task.request)
             except FileAdmissionError as exc:
                 raise ConversionServiceError("invalid_request", exc.error_type, str(exc)) from exc
             except FileAdmissionPathError as exc:
@@ -269,6 +302,33 @@ class ConversionService:
         )
         return replace(outcome, diagnostics=(*outcome.diagnostics, warning))
 
+    def _execute_markdown(self, task: _TaskRecord) -> ConversionResult:
+        record = task.markdown_plan
+        token = task.cancellation
+        if record is None or token is None:
+            raise ConversionServiceError("internal", "analysis_plan_missing", "Missing Markdown plan.")
+        try:
+            token.check()
+            binding, effective, analysis = self._validate_plan_request(
+                record.request,
+                expected_sha256=record.analysis_sha256,
+                cancellation_check=token.check,
+            )
+            if analysis is None or binding != record.binding or effective != record.public.effective_options:
+                raise ConversionServiceError(
+                    "conflict", "markdown_analysis_changed", "Markdown plan changed before execution."
+                )
+            token.check()
+            if binding.capability_id == MARKDOWN_ANALYZE_CAPABILITY_ID:
+                return analysis_artifact(task.request.request_id, Path(task.staging_root), analysis)
+            return self._controller.execute_single(task.request)
+        except CancellationRequested:
+            return ConversionResult(
+                task_id=task.request.request_id,
+                success=False,
+                error=ConversionErrorInfo(error_type="cancelled", message="Markdown task cancelled."),
+            )
+
     def _release_task(self, task_id: str, reservation: object) -> bool:
         """Retire task identity even when controller cleanup fails."""
         try:
@@ -287,6 +347,8 @@ class ConversionService:
             task = self._tasks.get(task_id)
             if task is None:
                 return "already_terminal" if task_id in self._tasks else "not_found"
+        if task.cancellation is not None:
+            task.cancellation.cancel()
         self._controller.cancel(task_id, reservation=task.reservation)
         return "cancellation_requested"
 
@@ -451,7 +513,13 @@ class ConversionService:
             # projects rejected paths as deliverables even if local cleanup is denied.
             return
 
-    def _validate_plan_request(self, request: ConversionPlanRequest) -> tuple[CapabilityBinding, dict[str, Any]]:
+    def _validate_plan_request(
+        self,
+        request: ConversionPlanRequest,
+        *,
+        expected_sha256: str | None = None,
+        cancellation_check: Callable[[], None] | None = None,
+    ) -> tuple[CapabilityBinding, dict[str, Any], MarkdownAnalysis | None]:
         discovery = self._discover_runtime()
         binding = next((item for item in discovery.bindings if item.capability_id == request.capability_id), None)
         if binding is None:
@@ -508,7 +576,10 @@ class ConversionService:
                     "proofread_no_rules_enabled",
                     "DOCX proofreading requires at least one enabled rule.",
                 )
-        elif binding.capability_id == MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID and "proofread" in effective_options:
+        elif (
+            binding.capability_id in (MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID, MARKDOWN_BOUND_TO_DOCX_CAPABILITY_ID)
+            and "proofread" in effective_options
+        ):
             # Omitted switches inherit configuration, so only four explicit
             # false values can prove that no validator is needed at admission.
             checks = effective_options["proofread"]
@@ -533,12 +604,28 @@ class ConversionService:
                 "unsupported_staging_policy",
                 "staging_policy must be require_empty",
             )
+        analysis = None
+        if binding.capability_id in (MARKDOWN_ANALYZE_CAPABILITY_ID, MARKDOWN_BOUND_TO_DOCX_CAPABILITY_ID):
+            if self._markdown_analysis is None:
+                raise ConversionServiceError("unavailable", "analysis_unavailable", "Markdown analysis is unavailable.")
+            source = next(handle for handle in request.inputs if handle.role == "source")
+            analysis = analyze_request(
+                self._markdown_analysis,
+                request,
+                self._input_path(source),
+                effective_options,
+                expected_sha256=expected_sha256,
+                cancellation_check=cancellation_check,
+            )
         for handle in request.inputs:
-            self._validate_input(handle)
+            if cancellation_check:
+                cancellation_check()
+            if analysis is None or handle.role != "source":
+                self._validate_input(handle)
         if binding.capability_id == MARKDOWN_TO_DOCX_CAPABILITY_ID:
             self._validate_resolved_numbering_inputs(request)
         self._validate_empty_staging_root(request.output.staging_root)
-        return binding, effective_options
+        return binding, effective_options, analysis
 
     @staticmethod
     def _validate_resolved_numbering_inputs(request: ConversionPlanRequest) -> None:
@@ -610,6 +697,8 @@ class ConversionService:
                 if isinstance(candidate, dict) and isinstance(candidate.get("id"), str)
             }
             bindings = composed_capability_bindings(optimizations, routes)
+            if self._markdown_analysis is not None and self._markdown_analysis.available:
+                bindings += MARKDOWN_ANALYSIS_BINDINGS
         except Exception:
             return _RuntimeDiscovery(
                 gates={},
@@ -738,7 +827,7 @@ class ConversionService:
                 )
         self._validate_empty_staging_root(staging_root)
 
-    def _validate_input(self, handle: LocalInputHandle) -> None:
+    def _input_path(self, handle: LocalInputHandle) -> Path:
         self._validate_identifier(handle.input_id, field_name="input_id")
         path = Path(handle.path)
         if not path.is_absolute():
@@ -750,7 +839,10 @@ class ConversionService:
                 "input_is_link",
                 "input must not be a link or junction",
             )
-        size_bytes, sha256 = self._file_integrity(io_path, code_prefix="input")
+        return io_path
+
+    def _validate_input(self, handle: LocalInputHandle) -> None:
+        size_bytes, sha256 = self._file_integrity(self._input_path(handle), code_prefix="input")
         if size_bytes != handle.size_bytes or sha256 != handle.sha256:
             raise ConversionServiceError(
                 "invalid_request",

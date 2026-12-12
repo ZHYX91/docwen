@@ -32,6 +32,7 @@ class NavigationResolution:
 
 @dataclass(frozen=True, slots=True)
 class _NavigationLink:
+    segment: str
     fragment: str
     fallback_mode: str
     fallback_text: str
@@ -48,10 +49,24 @@ class DocxNavigationLinks:
         self.links: dict[str, _NavigationLink] = {}
         self._external_source: dict[str, str] = {}
         self.hints: dict[str, str] = {}
-        self.targets: dict[str, str] = {}
+        self.targets: dict[tuple[str, str], str] = {}
+        self.unresolved_count = 0
+        self._segment = ""
+        self._explicit_counts: Counter[tuple[str, str]] = Counter()
         self.nodes: dict[int, tuple[str, str]] = {}
         self._heading_marker_prefix = ""
         self._heading_markers: dict[str, tuple[str, str]] = {}
+
+    def begin_segment(self, segment_id: str) -> None:
+        self._segment = segment_id
+        self._heading_markers.clear()
+
+    def end_segment(self, nodes: list[dict[str, Any]]) -> None:
+        """Keep heading ownership through heading merges and list reconstruction."""
+        for node in nodes:
+            if node.get("type") == "heading":
+                node["_docwen_navigation_segment"] = self._segment
+            self.end_segment(node.get("children", []))
 
     def mark_heading_ids(self, source: str, extensions: MarkdownExtensions) -> str:
         """Mint private tokens from authored ATX headings before link processing."""
@@ -86,6 +101,7 @@ class DocxNavigationLinks:
 
             marker = marker_prefix + str(len(self._heading_markers)) + "X"
             self._heading_markers[marker] = (match.group(1), match.group())
+            self._explicit_counts[self._segment, match.group(1)] += 1
             chunks.extend((source[cursor:start], " ", marker))
             cursor = heading.text_end
         chunks.append(source[cursor:])
@@ -138,14 +154,13 @@ class DocxNavigationLinks:
         visible = plain_link_label(label)
         fallback = target if mode == "extract_address" else visible if mode == "extract_text" else original
         token = self.prefix + str(len(self.links))
-        self.links[token] = _NavigationLink(unquote(target[1:]), mode, fallback, original)
+        self.links[token] = _NavigationLink(self._segment, unquote(target[1:]), mode, fallback, original)
         self.hints[token] = target
         return f"[{label}](<{token}>)"
 
     def prepare(self, nodes: list[dict[str, Any]], allocator: Any) -> None:
-        candidates: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        explicit_counts = Counter(identifier for identifier, _ in self._heading_markers.values())
-        explicit: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        candidates: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        explicit: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         parse_inline = create_extended_markdown().inline
 
         def visit(items: list[dict[str, Any]]) -> bool:
@@ -154,9 +169,10 @@ class DocxNavigationLinks:
                 children_contain_image = visit(node.get("children", []))
                 contains_authored_image |= children_contain_image
                 if node.get("type") == "heading":
+                    segment = node.get("_docwen_navigation_segment", "")
                     identifier = node.get("_docwen_heading_id")
                     if identifier is not None:
-                        explicit[identifier].append(node)
+                        explicit[segment, identifier].append(node)
                     if self.allow_implicit:
                         title = extract_text_content(node.get("children", []), include_math=True)
                         if prefix := node.get("_docwen_inserted_numbering_prefix"):
@@ -175,7 +191,7 @@ class DocxNavigationLinks:
                         keys = titles | {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-") for title in titles}
                         for key in keys:
                             if key and not key.startswith("^"):
-                                candidates[key].append(node)
+                                candidates[segment, key].append(node)
                 elif node.get("type") == "link":
                     attrs = node.get("attrs", {})
                     link = self.links.get(attrs.get("url", ""))
@@ -192,9 +208,9 @@ class DocxNavigationLinks:
 
         visit(nodes)
         for link in self.links.values():
-            fragment = link.fragment
-            if fragment in explicit_counts:
-                if explicit_counts[fragment] != 1:
+            fragment = (link.segment, link.fragment)
+            if fragment in self._explicit_counts:
+                if self._explicit_counts[fragment] != 1:
                     continue
                 matching = explicit.get(fragment, [])
             else:
@@ -224,4 +240,7 @@ class DocxNavigationLinks:
         entry = self.links.get(target)
         if entry is None:
             return None
-        return NavigationResolution(self.targets.get(entry.fragment), entry.fallback_mode, entry.fallback_text)
+        anchor = self.targets.get((entry.segment, entry.fragment))
+        if anchor is None:
+            self.unresolved_count += 1
+        return NavigationResolution(anchor, entry.fallback_mode, entry.fallback_text)

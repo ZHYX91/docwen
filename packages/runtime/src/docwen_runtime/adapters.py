@@ -22,6 +22,7 @@ from docwen_runtime._request_admission import admit_markdown_ocr_options
 if TYPE_CHECKING:
     from docwen_runtime.config.loader import ConfigLoader
     from docwen_runtime.engine.task_manager import TaskManager
+    from docwen_runtime.markdown_analysis import RuntimeMarkdownAnalysis
     from docwen_runtime.output.manifest import OutputManifestWriter
 
 _AGGREGATE_ACTIONS: frozenset[str] = frozenset(
@@ -70,6 +71,10 @@ class RuntimePortAdapter:
         self._capability_provider = capability_provider
         self._gui_capability_provider = gui_capability_provider
         self._output_manifest_writer = output_manifest_writer
+
+    @property
+    def markdown_analysis(self) -> RuntimeMarkdownAnalysis:
+        return self._task_manager.markdown_analysis(self._config_loader)
 
     def execute(self, request: Any) -> Any:
         """Execute a conversion request.

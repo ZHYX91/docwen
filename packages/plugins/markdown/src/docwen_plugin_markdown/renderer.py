@@ -1992,7 +1992,7 @@ class MdToDocxRenderer:
             alt=alt,
             width=width,
             height=height,
-            fail_closed=resolved_v4,
+            fail_closed=resolved_v4 or bool(getattr(self._declared_resource_resolver, "fail_closed", False)),
             inline=inline,
         )
 

@@ -114,7 +114,7 @@ def remove_md_numbering(
 
 def add_md_numbering(
     content: str,
-    scheme: str = "",
+    scheme: str | HeadingFormatter = "",
     registry: Any = None,
     *,
     extended_headings: bool = False,
@@ -129,7 +129,7 @@ def add_md_numbering(
 
     Args:
         content: Raw Markdown content.
-        scheme: Exact scheme ID (e.g. ``"gongwen_standard"``).
+        scheme: An exact scheme ID or the formatter frozen for this combined document.
         registry: Request-owned numbering scheme registry.
         added_prefixes: Optional insertion provenance in heading inventory order;
             empty prefixes still reserve their heading slot.
@@ -137,8 +137,11 @@ def add_md_numbering(
     Returns:
         Markdown content with heading numbers inserted.
     """
-    scheme_config = resolve_heading_numbering_scheme(scheme, registry)
-    formatter = HeadingFormatter(scheme_config)
+    formatter = (
+        scheme
+        if isinstance(scheme, HeadingFormatter)
+        else HeadingFormatter(resolve_heading_numbering_scheme(scheme, registry))
+    )
     return _apply_numbering(
         content,
         formatter,

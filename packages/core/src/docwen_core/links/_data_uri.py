@@ -15,14 +15,51 @@ import os
 import re
 import tempfile
 import warnings
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageSequence
 
+from docwen_core.markdown_analysis import MarkdownAnalysisError
+
 logger = logging.getLogger(__name__)
 
 _MAX_DATA_URI_IMAGE_BYTES = 10 * 1024 * 1024
+_MAX_INLINE_DOCUMENT_BYTES = 32 * 1024 * 1024
+
+
+class InlineImageBudget:
+    """Machine 2.1 decode limits shared across all segments of a single operation."""
+
+    def __init__(self) -> None:
+        self._remaining = _MAX_INLINE_DOCUMENT_BYTES
+        self._validated: set[bytes] = set()
+
+    def validate(self, target: str) -> None:
+        """Analysis retains just the same identities the writer caches by path."""
+        identity = sha256(target.encode("utf-8")).digest()
+        if identity not in self._validated:
+            self.decode(target)
+            self._validated.add(identity)
+
+    def decode(self, target: str) -> tuple[bytes, str]:
+        payload = target.partition(",")[2]
+        size = _estimate_base64_decoded_size(payload.translate({ord(c): None for c in " \r\n\t"}))
+        if size > _MAX_DATA_URI_IMAGE_BYTES:
+            raise MarkdownAnalysisError("inline_image_invalid")
+        if size > self._remaining:
+            raise MarkdownAnalysisError("inline_image_total_exceeded")
+        decoded = _decode_docx_raster_data_uri(target)
+        if decoded is None:
+            raise MarkdownAnalysisError("inline_image_invalid")
+        # A normalized JPEG may be larger than its authored bytes.
+        cost = max(size, len(decoded[0]))
+        if cost > self._remaining:
+            raise MarkdownAnalysisError("inline_image_total_exceeded")
+        self._remaining -= cost
+        return decoded
+
 
 _DATA_URI_IMAGE_MIME_TO_EXT: dict[str, str] = {
     "png": ".png",
@@ -147,7 +184,11 @@ def _decode_docx_raster_data_uri(data_uri: str) -> tuple[bytes, str] | None:
 
 
 def resolve_data_uri_image_to_temp_file(
-    data_uri: str, *, temp_dir: str | None = None, docx_raster: bool = False
+    data_uri: str,
+    *,
+    temp_dir: str | None = None,
+    docx_raster: bool = False,
+    inline_budget: InlineImageBudget | None = None,
 ) -> str | None:
     """Decode a base64 data URI image into an explicitly owned directory.
 
@@ -166,7 +207,10 @@ def resolve_data_uri_image_to_temp_file(
     if not temp_root.is_absolute() or not temp_root.is_dir():
         logger.warning("data URI image temp directory is not an existing absolute directory: %s", temp_root)
         return None
-    decoded = _decode_docx_raster_data_uri(data_uri) if docx_raster else decode_data_uri_image(data_uri)
+    if inline_budget is not None:
+        decoded = inline_budget.decode(data_uri)
+    else:
+        decoded = _decode_docx_raster_data_uri(data_uri) if docx_raster else decode_data_uri_image(data_uri)
     if decoded is None:
         return None
     image_bytes, ext = decoded

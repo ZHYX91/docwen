@@ -65,6 +65,7 @@ def _collect_source_owners(
     extended_headings: bool = False,
     references: dict[str, MarkdownReferenceDefinition] | None = None,
     constructs: dict[int, MarkdownInlineLink] | None = None,
+    max_inline_depth: int | None = None,
     cancellation_check: Callable[[], None] | None = None,
 ) -> list[MarkdownInlineSourceOwner]:
     """Scan a document with its known body start, or an inline fragment (None)."""
@@ -134,6 +135,7 @@ def _collect_source_owners(
                     include_link_syntax=full_document,
                     constructs=constructs,
                     offset=base + region_start,
+                    remaining_depth=max_inline_depth,
                 )
             finally:
                 _ACTIVE_REFERENCE_IMAGE_SOURCE.reset(source_token)

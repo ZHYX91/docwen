@@ -56,7 +56,7 @@ def create_machine_server(
         config_port=ConfigPortAdapter(config_loader),
     )
     controller.start()
-    service = ConversionService(controller, ArtifactBundleCommitter())
+    service = ConversionService(controller, ArtifactBundleCommitter(), markdown_analysis=runtime.markdown_analysis)
     query_service = MachineQueryService(controller, gui_control)
     binary_reader: Any = reader if reader is not None else sys.stdin.buffer
     binary_writer: Any = writer if writer is not None else sys.stdout.buffer

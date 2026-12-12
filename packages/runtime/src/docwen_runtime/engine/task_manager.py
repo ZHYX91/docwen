@@ -30,6 +30,7 @@ from docwen_core.events.task_events import (
     make_task_progress,
     make_task_started,
 )
+from docwen_core.markdown_analysis import MarkdownAnalysisError
 from docwen_core.models.document_node import ConversionIdentity
 from docwen_core.models.file_ref import (
     MANAGED_INPUT_SHA256_METADATA_KEY,
@@ -47,6 +48,7 @@ from docwen_core.models.task import TaskEvent
 from docwen_runtime._request_admission import admit_markdown_ocr_options
 from docwen_runtime.config.document_styles import DocumentStyleCatalogError
 from docwen_runtime.engine.route_resolver import RouteResolutionError
+from docwen_runtime.markdown_analysis import RuntimeMarkdownAnalysis, prepare_bound_request
 from docwen_runtime.output.finalizer import OutputPreflightError
 from docwen_runtime.output.identity import conversion_identity
 from docwen_runtime.output.manifest import OutputManifestWriter
@@ -62,6 +64,7 @@ from docwen_runtime.workspace.manager import TypedInputIntegrityError, Workspace
 
 if TYPE_CHECKING:
     from docwen_runtime._execution_context import RuntimeExecutionContext
+    from docwen_runtime.config.loader import ConfigLoader
     from docwen_runtime.engine.route_resolver import RouteResolver
     from docwen_runtime.output.finalizer import OutputFinalizer
     from docwen_runtime.plugin_registry.registry import PluginRegistry
@@ -158,6 +161,9 @@ class TaskManager:
         self._cancellation_lock = threading.Lock()
 
     # ── Public API ──────────────────────────────────────────────────
+
+    def markdown_analysis(self, config_loader: ConfigLoader | None) -> RuntimeMarkdownAnalysis:
+        return RuntimeMarkdownAnalysis(self._plugins, self._numbering_registry, config_loader)
 
     def execute_single(
         self,
@@ -277,6 +283,15 @@ class TaskManager:
                 ),
                 metrics=ConversionMetrics(input_bytes=input_ref.size_bytes),
             )
+        except MarkdownAnalysisError as exc:
+            return self._known_failure_result(
+                state,
+                ConversionErrorInfo(
+                    error_type="invalid_input",
+                    message="Markdown input or policy changed. Analyze and confirm again.",
+                    diagnostic_code=exc.code,
+                ),
+            )
         except TemplateResolutionError as exc:
             return self._known_failure_result(
                 state,
@@ -381,8 +396,18 @@ class TaskManager:
         if plugin is None:
             raise RuntimeError(f"Plugin {plugin_id!r} not found in registry")
 
-        self._validate_route_options(state.request, route_spec)
-        state.request = self._resolve_template_options(state.request)
+        if "resource_bindings" in state.request.options or (
+            {"markdown_analysis", "markdown_analysis_sha256"} & state.input_ref.metadata.keys()
+        ):
+            state.request = prepare_bound_request(
+                state.request,
+                plugin=plugin,
+                numbering_registry=self._numbering_registry,
+                cancellation_check=state.token.check,
+            )
+        else:
+            self._validate_route_options(state.request, route_spec)
+            state.request = self._resolve_template_options(state.request)
         self._emit(
             state.on_event,
             make_task_progress(state.task_id, state.next_sequence(), 0.0, "Preparing output folder"),

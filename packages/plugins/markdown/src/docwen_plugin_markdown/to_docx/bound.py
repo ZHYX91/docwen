@@ -1,0 +1,196 @@
+"""Occurrence-bound projection into the existing Markdown writer. No path fallback."""
+
+from __future__ import annotations
+
+import re
+import secrets
+import tempfile
+import warnings
+from collections.abc import Callable
+from hashlib import sha256
+from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import unquote
+
+from PIL import Image, ImageSequence
+
+from docwen_core.links import DeclaredResourceResolver, InlineImageBudget
+from docwen_core.links._markdown_inline import escape_markdown_source_literal
+from docwen_core.links.resource_occurrences import reference_label_source
+from docwen_core.markdown_analysis import (
+    MarkdownAnalysis,
+    MarkdownAnalysisError,
+    MarkdownSource,
+    ResourceBinding,
+    ResourceRequest,
+    SourceSegment,
+    validate_bindings,
+)
+from docwen_core.models.file_ref import FileRef
+from docwen_core.models.result import DiagnosticRange
+from docwen_core.yaml_tools import yaml_front_matter_end
+
+if TYPE_CHECKING:
+    from docwen_plugin_markdown.runtime_semantics_v3 import RuntimeSemanticsV3Plan
+
+_FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/bmp": "BMP", "image/gif": "GIF", "image/webp": "WEBP"}
+
+
+def _raster(ref: FileRef, staging: Path, check: Callable[[], None]) -> str:
+    """Validate the actual staged raster against its declared type before rendering."""
+    fmt = _FORMATS.get(ref.media_type)
+    if not fmt:
+        raise MarkdownAnalysisError("linked_image_type_invalid")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(ref.path, formats=[fmt]) as image:
+                image.verify()
+            with Image.open(ref.path, formats=[fmt]) as image:
+                pixels = 0
+                for frame in ImageSequence.Iterator(image):
+                    check()
+                    pixels += frame.width * frame.height
+                    if Image.MAX_IMAGE_PIXELS is not None and pixels > Image.MAX_IMAGE_PIXELS:
+                        raise MarkdownAnalysisError("linked_image_size_invalid")
+                    frame.load()
+                if fmt == "WEBP":
+                    image.seek(0)
+                    with tempfile.NamedTemporaryFile(suffix=".png", dir=staging, delete=False) as out:
+                        image.save(out, format="PNG")
+                        return out.name
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, SyntaxError) as exc:
+        raise MarkdownAnalysisError("linked_image_invalid") from exc
+    return ref.path
+
+
+class BoundMarkdown:
+    """Translate authorized spans to private handles; each may be consumed only once."""
+
+    fail_closed = True
+
+    def __init__(
+        self,
+        source_ref: FileRef,
+        inputs: tuple[FileRef, ...],
+        bindings: object,
+        staging: Path,
+        check: Callable[[], None],
+    ):
+        meta = source_ref.metadata
+        self.source: MarkdownSource = meta["markdown_source"]
+        self.analysis: MarkdownAnalysis = meta["markdown_analysis"]
+        self.template_bytes: bytes = meta["markdown_template_bytes"]
+        if (
+            sha256(self.template_bytes).hexdigest() != self.analysis.consumption.template_sha256
+            or self.analysis.source != self.source.source
+            or self.source.segments != self.analysis.segments
+            or self.analysis.sha256 != meta["markdown_analysis_sha256"]
+        ):
+            raise MarkdownAnalysisError("analysis_digest_mismatch")
+        refs = {ref.metadata["machine_input_id"]: ref for ref in inputs if ref.input_role == "linked_resource"}
+        validated = validate_bindings(self.analysis, bindings, linked_input_ids=refs)
+        self.selections: dict[str, list[tuple[ResourceRequest, ResourceBinding]]] = {}
+        for request, binding in zip(self.analysis.requests, validated, strict=True):
+            self.selections.setdefault(request.segment_id, []).append((request, binding))
+        self.refs = refs
+        self.check = check
+        self.staging = staging
+        self.paths: dict[str, str] = {}
+        self.inline = DeclaredResourceResolver(
+            source_logical_path=source_ref.logical_path,
+            resources={},
+            staging_dir=staging,
+            inline_budget=InlineImageBudget(),
+        )
+        self.prefix = "DW" + secrets.token_hex(20) + "R"
+        self.fields: dict[str, tuple[str, str]] = {}
+        self.images: dict[str, str] = {}
+        self.links: dict[str, str] = {}
+        self.originals: dict[str, str] = {}
+        self.pattern = re.compile(re.escape(self.prefix) + r"[0-9]+Z")
+        self.authorized: dict[str, str] = {}
+
+    def project(self, segment: SourceSegment, plan: RuntimeSemanticsV3Plan | None) -> str:
+        from docwen_plugin_markdown.to_docx.segments import shielded_range
+
+        source = self.source.text[segment.range.start : segment.range.end]
+        text = plan.shielded_source if plan else source
+        front_end = yaml_front_matter_end(source)
+        pieces = []
+        cursor = 0
+        for item, binding in self.selections.get(segment.id, ()):
+            local = DiagnosticRange(item.range.start - segment.range.start, item.range.end - segment.range.start)
+            span = shielded_range(plan, local) if plan else local
+            token = source[local.start : local.end]
+            if text[span.start : span.end] != token:
+                raise MarkdownAnalysisError("bound_source_changed")
+            handle = self.prefix + item.id[1:] + "Z"
+            if binding.status == "literal":
+                replacement = escape_markdown_source_literal(token)
+            elif binding.href:
+                alias = token[2:-2].partition("|")[2].strip() or item.target
+                if local.start < front_end:
+                    self.fields[handle] = (alias, binding.href)
+                    replacement = handle
+                else:
+                    self.links[handle] = binding.href
+                    replacement = f"[[{handle}\\|{alias}]]"
+            else:
+                assert binding.input_id is not None
+                # The Wiki renderer derives absent alt text from the last component.
+                # Preserve it without letting an authored path resolve a file.
+                key = handle + "/" + item.target if item.syntax == "wiki" else handle + ".png"
+                if item.definition_range:
+                    replacement = f"![{reference_label_source(token)}](<{key}>)"
+                else:
+                    replacement = (
+                        token[: item.target_range.start - item.range.start]
+                        + key
+                        + token[item.target_range.end - item.range.start :]
+                    )
+                self.images[key] = binding.input_id
+                self.originals[replacement] = token
+            pieces.extend((text[cursor : span.start], replacement))
+            cursor = span.end
+        pieces.append(text[cursor:])
+        return "".join(pieces)
+
+    def field_links(self, value: str, issue: Callable[[str, str], str]) -> str:
+        def emit(match: re.Match[str]) -> str:
+            return issue(*self.fields.pop(match.group()))
+
+        return self.pattern.sub(emit, value)
+
+    def resolve_wiki_link(self, authored_token: str, target: str) -> str | None:
+        if target.startswith("#"):
+            return None
+        if target not in self.links:
+            raise MarkdownAnalysisError("unplanned_wiki_link")
+        return self.links.pop(target)
+
+    def resolve_image(self, authored_token: str, target: str) -> str:
+        if target.startswith("data:"):
+            path = self.inline.resolve_image(authored_token, target)
+        else:
+            if target not in self.images:
+                raise MarkdownAnalysisError("unplanned_image")
+            input_id = self.images.pop(target)
+            if input_id not in self.paths:
+                self.paths[input_id] = _raster(self.refs[input_id], self.staging, self.check)
+            path = self.paths[input_id]
+        self.authorized[path.replace("\\", "/")] = path
+        return path
+
+    def resolve(self, target: str) -> str:
+        path = unquote(target).replace("\\", "/")
+        if path not in self.authorized:
+            raise MarkdownAnalysisError("unplanned_image")
+        return self.authorized[path]
+
+    def owns_inline_image(self, path: str) -> bool:
+        return self.inline.owns_inline_image(path)
+
+    def verify(self) -> None:
+        if self.images or self.links or self.fields:
+            raise MarkdownAnalysisError("binding_not_consumed")

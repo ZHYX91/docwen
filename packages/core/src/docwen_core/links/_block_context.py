@@ -197,8 +197,9 @@ class MarkdownBlockContext:
     Callers disable new containers inside literals so sample markers stay data.
     """
 
-    def __init__(self, *, extended_headings: bool = False) -> None:
+    def __init__(self, *, extended_headings: bool = False, max_depth: int = _MAX_CONTAINER_DEPTH) -> None:
         self._extended_headings = extended_headings
+        self._max_depth = max_depth
         self._containers: tuple[_Container, ...] = ()
         self._next_identity = 0
         self._paragraph_open = False
@@ -256,7 +257,7 @@ class MarkdownBlockContext:
 
         paragraph_continuation = self._paragraph_open and tuple(active) == self._containers
         if allow_new and not literal and not lazy:
-            while offset < len(line) and len(active) < _MAX_CONTAINER_DEPTH:
+            while offset < len(line) and len(active) < self._max_depth:
                 quote = _QUOTE.match(line, offset)
                 if quote is not None:
                     child = line[quote.end() :].rstrip("\r\n")

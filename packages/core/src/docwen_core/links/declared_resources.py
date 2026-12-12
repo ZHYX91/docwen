@@ -9,7 +9,7 @@ from itertools import chain
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
-from docwen_core.links._data_uri import resolve_data_uri_image_to_temp_file
+from docwen_core.links._data_uri import InlineImageBudget, resolve_data_uri_image_to_temp_file
 from docwen_core.links._markdown_inline import parse_inline_link
 from docwen_core.links._markdown_references import parse_markdown_image
 from docwen_core.links._non_embed import _map_visible_markdown, _visible_markdown_images
@@ -65,6 +65,7 @@ class DeclaredResourceResolver:
     bindings: dict[str, str] = field(default_factory=dict)
     wiki_links: dict[str, str] = field(default_factory=dict)
     staging_dir: Path | None = None
+    inline_budget: InlineImageBudget | None = None
     _inline_paths: dict[bytes, str] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def with_bindings(
@@ -177,7 +178,9 @@ class DeclaredResourceResolver:
         identity = hashlib.sha256(target.encode("utf-8")).digest()
         if identity in self._inline_paths:
             return self._inline_paths[identity]
-        path = resolve_data_uri_image_to_temp_file(target, temp_dir=str(self.staging_dir), docx_raster=True)
+        path = resolve_data_uri_image_to_temp_file(
+            target, temp_dir=str(self.staging_dir), docx_raster=True, inline_budget=self.inline_budget
+        )
         if path is None:
             raise DeclaredResourceError("inline image is not a supported base64 raster within the size limit")
         self._inline_paths[identity] = path

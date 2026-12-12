@@ -7,7 +7,8 @@ from collections.abc import Callable
 from urllib.parse import unquote
 
 from docwen_core.export_semantics import LinkRuntimeConfig
-from docwen_core.links._data_uri import _decode_docx_raster_data_uri
+from docwen_core.links._block_context import MarkdownBlockContext
+from docwen_core.links._data_uri import InlineImageBudget
 from docwen_core.links._markdown_inline import (
     MarkdownInlineLink,
     _is_backslash_escaped,
@@ -16,6 +17,7 @@ from docwen_core.links._markdown_inline import (
 )
 from docwen_core.links._markdown_references import MarkdownReferenceDefinition, _reference_image_target
 from docwen_core.links._patterns import IMAGE_EXTENSIONS, RESOURCELESS_IMAGE_CARRIER
+from docwen_core.links._source_document import _context_lines
 from docwen_core.links._source_ownership import _collect_source_owners
 from docwen_core.links._wiki import match_wiki_embed, match_wiki_link
 from docwen_core.markdown_analysis import (
@@ -29,6 +31,64 @@ from docwen_core.markdown_analysis import (
 from docwen_core.markdown_extensions import MarkdownExtensions
 from docwen_core.models.result import DiagnosticRange
 from docwen_core.yaml_tools import yaml_front_matter_end
+
+_MAX_CONTAINER_DEPTH = 128
+
+
+def validate_container_depth(
+    text: str, extensions: MarkdownExtensions, cancellation_check: Callable[[], None] | None = None
+) -> None:
+    """Check authored Markdown nesting before renderer depth truncation, only for 2.1.
+
+    Each quote, list-item prefix and containing link contributes one level.
+    Punctuation in a literal, comment, or front matter cannot open a container.
+    """
+    if sum(text.count(marker) for marker in ">-+*.)[") <= _MAX_CONTAINER_DEPTH:
+        return
+    front = yaml_front_matter_end(text)
+    constructs: dict[int, MarkdownInlineLink] = {}
+    owners = _collect_source_owners(
+        text,
+        body_start=front,
+        structural_tables=extensions.structural_tables,
+        extended_headings=extensions.extended_headings,
+        constructs=constructs,
+        max_inline_depth=_MAX_CONTAINER_DEPTH,
+        cancellation_check=cancellation_check,
+    )
+    # The ordinary source projection deliberately matches Mistune's 20 levels.
+    # This independent ceiling must see one level beyond the admission limit.
+    rows = _context_lines(
+        text,
+        owners,
+        front_matter_end=front,
+        extended_headings=extensions.extended_headings,
+        context=MarkdownBlockContext(
+            extended_headings=extensions.extended_headings, max_depth=_MAX_CONTAINER_DEPTH + 1
+        ),
+    )
+    links = iter(
+        owner.start
+        for owner in owners
+        if owner.kind == "link_metadata" and owner.start in constructs and not constructs[owner.start].is_image
+    )
+    start = next(links, None)
+    active: list[int] = []
+    end = 0
+    for row in rows:
+        if cancellation_check is not None:
+            cancellation_check()
+        end += row.content_start + len(row.content)
+        depth = len(row.containers)
+        if depth > _MAX_CONTAINER_DEPTH:
+            raise MarkdownAnalysisError("markdown_container_depth_exceeded")
+        while start is not None and start < end:
+            while active and active[-1] <= start:
+                active.pop()
+            active.append(constructs[start].end)
+            if depth + len(active) > _MAX_CONTAINER_DEPTH:
+                raise MarkdownAnalysisError("markdown_container_depth_exceeded")
+            start = next(links, None)
 
 
 def reference_label_source(token: str) -> str:
@@ -55,7 +115,7 @@ def _image_target(
     image: MarkdownInlineLink,
     definition: MarkdownReferenceDefinition | None,
     offset: int,
-    validated_data: set[str],
+    inline_budget: InlineImageBudget,
 ) -> tuple[DiagnosticRange, str] | None:
     if definition is not None:
         angle = definition.target.startswith("<")
@@ -75,10 +135,7 @@ def _image_target(
     if text[target_start : target_start + len(raw)] != raw:
         raise MarkdownAnalysisError("image_destination_range_invalid")
     if target.startswith("data:"):
-        if target not in validated_data:
-            if _decode_docx_raster_data_uri(target) is None:
-                raise MarkdownAnalysisError("inline_image_invalid")
-            validated_data.add(target)
+        inline_budget.validate(target)
         return None
     _require_local(target)
     return DiagnosticRange(offset + target_start, offset + target_start + len(raw)), target
@@ -131,6 +188,7 @@ def resource_occurrences(
     extensions: MarkdownExtensions,
     link_config: LinkRuntimeConfig,
     field: bool = False,
+    inline_budget: InlineImageBudget | None = None,
     cancellation_check: Callable[[], None] | None = None,
 ) -> tuple[ResourceOccurrence, ...]:
     """Read one complete segment or one selected YAML scalar at its global code-point base."""
@@ -153,6 +211,7 @@ def resource_occurrences(
             extended_headings=extensions.extended_headings,
             references=definitions,
             constructs=constructs,
+            max_inline_depth=_MAX_CONTAINER_DEPTH,
             cancellation_check=cancellation_check,
         )
 
@@ -173,7 +232,8 @@ def resource_occurrences(
         owners = scan("".join(masked))
 
     result: list[ResourceOccurrence] = []
-    validated_data: set[str] = set()
+    if inline_budget is None:
+        inline_budget = InlineImageBudget()
     reference_targets: dict[str, tuple[DiagnosticRange, str] | None] = {}
     image_end = link_end = 0
     for owner in owners:
@@ -194,14 +254,14 @@ def resource_occurrences(
             definition_range = None
             label = construct.reference_label
             if label is None:
-                destination = _image_target(text, start, construct, None, offset, validated_data)
+                destination = _image_target(text, start, construct, None, offset, inline_budget)
             else:
                 definition = definitions[label]
                 tail = start + 3 + len(construct.label)
                 syntax = "shortcut" if tail == image_end else "collapsed" if text.startswith("[]", tail) else "full"
                 definition_range = DiagnosticRange(offset + definition.start, offset + definition.end)
                 if label not in reference_targets:
-                    reference_targets[label] = _image_target(text, start, construct, definition, offset, validated_data)
+                    reference_targets[label] = _image_target(text, start, construct, definition, offset, inline_budget)
                 destination = reference_targets[label]
             if destination is None:
                 continue

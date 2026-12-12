@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
@@ -43,8 +44,15 @@ class YamlLinkProjection:
     """Only issued link tokens become hyperlinks; all other text stays literal."""
 
     def __init__(
-        self, source: str, config: LinkRuntimeConfig, *, declared_inputs: bool = False, navigation_links: Any = None
+        self,
+        source: str,
+        config: LinkRuntimeConfig,
+        *,
+        declared_inputs: bool = False,
+        navigation_links: Any = None,
+        bound_links: Callable[[str, Callable[[str, str], str]], str] | None = None,
     ) -> None:
+        self.bound_links = bound_links
         self.navigation_links = navigation_links
         self.source = source
         self.config = config
@@ -59,6 +67,8 @@ class YamlLinkProjection:
             return type(value)(self.project(item) for item in value)
         if not isinstance(value, str):
             return value
+        if self.bound_links is not None:
+            value = self.bound_links(value, self._link)
         if self.declared_inputs:
             reject_declared_input_link_lookups(value, wiki_mode=self.config.non_embed_wiki_mode)
         return project_field_links(

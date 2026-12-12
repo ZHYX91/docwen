@@ -23,8 +23,11 @@ from docwen_application.conversion_contracts import (
     IMAGES_MERGE_TO_TIFF_CAPABILITY_ID,
     JPEG_MEDIA_TYPE,
     JSON_MEDIA_TYPE,
+    MARKDOWN_ANALYZE_CAPABILITY_ID,
+    MARKDOWN_BOUND_TO_DOCX_CAPABILITY_ID,
     MARKDOWN_MEDIA_TYPE,
     MARKDOWN_NUMBERING_CAPABILITY_ID,
+    MARKDOWN_RESOURCE_REQUESTS_MEDIA_TYPE,
     MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID,
     MARKDOWN_TABLES_TO_CSV_CAPABILITY_ID,
     MARKDOWN_TO_DOCX_CAPABILITY_ID,
@@ -65,6 +68,13 @@ from docwen_core.formats import (
     CATEGORY_SPREADSHEET,
 )
 from docwen_core.links.declared_resources import MARKDOWN_RESOURCE_BINDINGS_SCHEMA
+from docwen_core.markdown_analysis import (
+    BINDING_SCHEMA,
+    MAX_REQUESTS,
+    MAX_SEGMENTS,
+    MAX_SOURCE_BYTES,
+    MAX_TARGET_LENGTH,
+)
 from docwen_core.markdown_extensions import MARKDOWN_EXTENSIONS_OPTIONS_SCHEMA
 from docwen_core.models.resolved_numbering import (
     NUMBERING_EXPORT_PLAN_MEDIA_TYPE,
@@ -821,3 +831,88 @@ CAPABILITY_BINDINGS = (
 
 
 CAPABILITY_BY_ID = {binding.capability_id: binding for binding in CAPABILITY_BINDINGS}
+
+
+def _analysis_options(*, bound: bool) -> dict[str, Any]:
+    """Publish the closed Machine option vocabulary, without server-only snapshot metadata."""
+
+    def closed(**properties: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+
+    short_id = {"type": "string", "minLength": 1, "maxLength": 128}
+    digest = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    offset = {"type": "integer", "minimum": 0, "maximum": MAX_SOURCE_BYTES}
+    mandatory = ("markdown_extensions", "source_segments", "template_name")
+    properties = {
+        key: spec
+        for key, spec in _MARKDOWN_SOURCE_TO_DOCX_OPTIONS["properties"].items()
+        if key not in {"markdown_resource_bindings", "proofread"}
+    }
+    properties["markdown_extensions"] = closed(input=MARKDOWN_EXTENSIONS_OPTIONS_SCHEMA["properties"]["input"])
+    properties["source_segments"] = {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MAX_SEGMENTS,
+        "items": closed(id=short_id, range=closed(start=offset, end=offset), sha256=digest),
+    }
+    if bound:
+        mandatory += ("resource_bindings",)
+        properties["proofread"] = _MARKDOWN_SOURCE_TO_DOCX_OPTIONS["properties"]["proofread"]
+        # The wire vocabulary cannot express oneOf. The source-aware validator enforces
+        # the one legal alternative per occurrence, including order and complete coverage.
+        item = closed(
+            id=short_id,
+            input_id=short_id,
+            href={"type": "string", "minLength": 1, "maxLength": MAX_TARGET_LENGTH},
+            status={"type": "string", "const": "literal"},
+        )
+        item["required"] = ["id"]
+        properties["resource_bindings"] = closed(
+            schema={"type": "string", "const": BINDING_SCHEMA},
+            source=closed(
+                input_id=short_id,
+                sha256=digest,
+                encoding={"type": "string", "const": "utf-8"},
+                coordinate_system={"type": "string", "const": "unicode_code_point"},
+                offset_base={"type": "integer", "const": 0},
+                range_end={"type": "string", "const": "exclusive"},
+            ),
+            analysis_sha256=digest,
+            items={"type": "array", "maxItems": MAX_REQUESTS, "items": item},
+        )
+    return _strict_options(properties, required=mandatory)
+
+
+# Both operations use the Markdown writer's actual dependency chain. An injected
+# runtime must additionally implement the matching projection and writer.
+_SOURCE_DOCX = CAPABILITY_BY_ID[MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID]
+MARKDOWN_ANALYSIS_BINDINGS = (
+    CapabilityBinding(
+        capability_id=MARKDOWN_ANALYZE_CAPABILITY_ID,
+        operation="inspect",
+        input_media_type=MARKDOWN_MEDIA_TYPE,
+        input_format="markdown",
+        input_category=CATEGORY_MARKDOWN,
+        target_format="docx",
+        runtime_route_id=_SOURCE_DOCX.runtime_route_id,
+        output_media_type=MARKDOWN_RESOURCE_REQUESTS_MEDIA_TYPE,
+        options_schema=_analysis_options(bound=False),
+    ),
+    CapabilityBinding(
+        capability_id=MARKDOWN_BOUND_TO_DOCX_CAPABILITY_ID,
+        input_media_type=MARKDOWN_MEDIA_TYPE,
+        input_format="markdown",
+        input_category=CATEGORY_MARKDOWN,
+        target_format="docx",
+        runtime_route_id=_SOURCE_DOCX.runtime_route_id,
+        output_media_type=DOCX_MEDIA_TYPE,
+        declared_inputs=InputShape(
+            slots=(
+                _MARKDOWN_INPUTS.slots[0],
+                InputSlot("linked_resource", "resource", _MARKDOWN_INPUTS.slots[1].media_types, 0, 255),
+            )
+        ),
+        options_schema=_analysis_options(bound=True),
+        limitations=_DOCUMENT_SEMANTICS_MACHINE_LIMITATIONS,
+    ),
+)

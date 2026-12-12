@@ -520,6 +520,52 @@ def has_supported_filename_declaration(file_path: str) -> bool:
     return not extension or extension in _SUPPORTED_EXTENSIONS
 
 
+def _inspect_bound_markdown(file_path: str, metadata: dict[str, Any]) -> FileInspection:
+    """The typed source is declared Markdown, including empty and suffixless snapshots."""
+    from docwen_core.markdown_analysis import MAX_SOURCE_BYTES, MarkdownAnalysisError, decode_source
+
+    path = filesystem_path(Path(file_path))
+    options = metadata.get("markdown_analysis_options")
+    if not isinstance(options, dict) or not path.is_file():
+        raise MarkdownAnalysisError("source_identity_invalid")
+    before = path.stat()
+    if before.st_size != metadata.get("machine_input_size_bytes") or before.st_size > MAX_SOURCE_BYTES:
+        raise MarkdownAnalysisError("source_size_invalid")
+    with path.open("rb") as stream:
+        data = stream.read(before.st_size + 1)
+    if len(data) != before.st_size or _file_identity(path.stat()) != _file_identity(before):
+        raise MarkdownAnalysisError("source_identity_invalid")
+    source = decode_source(
+        data,
+        input_id=metadata.get("machine_input_id", ""),
+        sha256=metadata.get("machine_input_sha256", ""),
+        source_segments=options.get("source_segments"),
+    )
+    category = get_category("markdown")
+    return FileInspection(
+        file_path=file_path,
+        size_bytes=before.st_size,
+        mtime_ns=before.st_mtime_ns,
+        extension=path.suffix.lower(),
+        declared_format="markdown",
+        declared_category=category,
+        detected_format="markdown",
+        detected_category=category,
+        workflow_category=category,
+        detection_method=DetectionMethod.SYNTHETIC_MARKDOWN,
+        confidence=DetectionConfidence.CERTAIN,
+        structure_status=StructureStatus.NOT_APPLICABLE,
+        relation=FormatRelation.EXACT_MATCH,
+        decision=AdmissionDecision.ALLOW,
+        declared_supported=True,
+        detected_supported=True,
+        device_id=before.st_dev,
+        inode=before.st_ino,
+        ctime_ns=before.st_ctime_ns,
+        content_sha256=source.source.sha256,
+    )
+
+
 def enforce_file_admission(request: Any) -> Any:
     """Enforce current content-derived facts before runtime execution.
 
@@ -546,7 +592,17 @@ def enforce_file_admission(request: Any) -> Any:
         structured_clipboard = (
             isinstance(raw, dict) and raw.get("detection_method") == DetectionMethod.STRUCTURED_CLIPBOARD.value
         )
-        if synthetic_markdown:
+        if (
+            "markdown_analysis_sha256" in metadata
+            and "resource_bindings" in request.options
+            and request.target_format == "docx"
+            and not request.action_name
+            and ref.format == "markdown"
+            and ref.input_kind == "document"
+            and ref.media_type == "text/markdown"
+        ):
+            inspection = _inspect_bound_markdown(current_path, metadata)
+        elif synthetic_markdown:
             inspection = inspect_utf8_markdown_snapshot(current_path)
         elif structured_clipboard:
             inspection = inspect_structured_clipboard_snapshot(current_path)

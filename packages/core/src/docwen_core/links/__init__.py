@@ -12,6 +12,7 @@ from docwen_core.links._anchor import (
 )
 from docwen_core.links._block_context import markdown_table_cell_ranges, markdown_table_delimiter
 from docwen_core.links._data_uri import (
+    InlineImageBudget,
     decode_data_uri_image,
     is_data_uri_image,
     resolve_data_uri_image_to_temp_file,
@@ -102,6 +103,7 @@ __all__ = [
     "DeclaredResourceResolver",
     "EmbeddedImageMode",
     "EmbeddedMdMode",
+    "InlineImageBudget",
     "LinkErrorKind",
     "MarkdownBlockLine",
     "MarkdownHeadingRange",

@@ -14,6 +14,8 @@ from typing import Any, BinaryIO, Literal, cast
 from jsonschema import ValidationError
 
 from docwen_application.conversion_contracts import (
+    MARKDOWN_ANALYZE_CAPABILITY_ID,
+    MARKDOWN_BOUND_TO_DOCX_CAPABILITY_ID,
     ConversionPlanRequest,
     ConversionServiceError,
     ConversionTaskOutcome,
@@ -45,7 +47,7 @@ _METHODS = [
     "task/cancel",
 ]
 _SUPPORTED_PROTOCOL = {"name": "docwen.machine", "major": 2, "minor": 1}
-_V21_CAPABILITIES = frozenset({"analyze.markdown_source.resources", "convert.markdown_bound.to_docx"})
+_V21_CAPABILITIES = frozenset({MARKDOWN_ANALYZE_CAPABILITY_ID, MARKDOWN_BOUND_TO_DOCX_CAPABILITY_ID})
 _PROTOCOL_NAME_LIMIT = 128
 _PROGRESS_PHASE = "conversion"
 _PROGRESS_TOTAL = 100
