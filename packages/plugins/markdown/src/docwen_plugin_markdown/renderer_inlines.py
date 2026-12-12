@@ -32,7 +32,7 @@ from docwen_plugin_markdown.renderer_utils import (
     apply_run_east_asian_font,
     apply_run_shading,
 )
-from docwen_plugin_markdown.text_tokens import visible_text
+from docwen_plugin_markdown.text_tokens import literal_text, visible_text
 
 logger = logging.getLogger(__name__)
 
@@ -1243,6 +1243,49 @@ def render_unlinked_label(
         paragraph.add_run("".join(text))
 
 
+_STYLE_MARKERS = {
+    "strong": ("**", "**"),
+    "emphasis": ("*", "*"),
+    "strikethrough": ("~~", "~~"),
+    "highlight": ("==", "=="),
+    "mark": ("==", "=="),
+    "superscript": ("^", "^"),
+    "subscript": ("~", "~"),
+    "underline": ("<u>", "</u>"),
+    "insert": ("<u>", "</u>"),
+    "codespan": ("`", "`"),
+}
+
+
+def project_inline_formatting(children: list[dict[str, Any]], *, keep: bool) -> list[dict[str, Any]]:
+    """Transform style delimiters only. Resource and reference nodes still own native output."""
+    projected = []
+    for child in children:
+        kind = child.get("type", "")
+        nested = child.get("children", [])
+        if kind in _STYLE_MARKERS:
+            opening, closing = _STYLE_MARKERS[kind]
+            if keep:
+                projected.append(literal_text(opening))
+            if nested:
+                projected.extend(project_inline_formatting(nested, keep=keep))
+            else:
+                projected.append(literal_text(visible_text(child)))
+            if keep:
+                projected.append(literal_text(closing))
+        elif kind == "link":
+            label = project_inline_formatting(nested, keep=keep)
+            # A literal authored link may be reconstructed in keep mode. Wiki
+            # destinations and image paths belong to the renderer, never to prose.
+            if keep and not child.get("_docwen_wiki_link") and all(token.get("type") == "text" for token in label):
+                projected.append(literal_text(serialize_inlines_to_markdown([child])))
+            else:
+                projected.append({**child, "children": label})
+        else:
+            projected.append(child)
+    return projected
+
+
 def serialize_inlines_to_markdown(children: list[dict[str, Any]]) -> str:
     """Best-effort reconstruction of inline Markdown markers from AST nodes.
 
@@ -1260,14 +1303,9 @@ def serialize_inlines_to_markdown(children: list[dict[str, Any]]) -> str:
             parts.append(authored)
         elif ctype == "text":
             parts.append(visible_text(child))
-        elif ctype == "strong":
-            parts.append(f"**{serialize_inlines_to_markdown(nested) or text}**")
-        elif ctype == "emphasis":
-            parts.append(f"*{serialize_inlines_to_markdown(nested) or text}*")
-        elif ctype == "strikethrough":
-            parts.append(f"~~{serialize_inlines_to_markdown(nested) or text}~~")
-        elif ctype == "codespan":
-            parts.append(f"`{text}`")
+        elif ctype in _STYLE_MARKERS:
+            opening, closing = _STYLE_MARKERS[ctype]
+            parts.append(opening + (serialize_inlines_to_markdown(nested) or text) + closing)
         elif ctype == "link":
             url = child.get("attrs", {}).get("url", "")
             parts.append(f"[{serialize_inlines_to_markdown(nested) or text}]({url})")
@@ -1281,14 +1319,6 @@ def serialize_inlines_to_markdown(children: list[dict[str, Any]]) -> str:
             parts.append(serialize_formula(text, block=ctype == "block_math", compact=True))
         elif ctype == "inline_html":
             parts.append(text)
-        elif ctype in ("highlight", "mark"):
-            parts.append(f"=={serialize_inlines_to_markdown(nested) or text}==")
-        elif ctype == "superscript":
-            parts.append(f"^{serialize_inlines_to_markdown(nested) or text}^")
-        elif ctype == "subscript":
-            parts.append(f"~{serialize_inlines_to_markdown(nested) or text}~")
-        elif ctype in ("underline", "insert"):
-            parts.append(f"<u>{serialize_inlines_to_markdown(nested) or text}</u>")
         elif ctype == "footnote_ref":
             parts.append(f"[^{text}]")
         elif ctype == "semantic_cross_reference":

@@ -120,7 +120,7 @@ def test_keep_formatting_displays_the_authored_navigation_link(option: str, bloc
     assert "".join(text.text or "" for text in hyperlinks[0].iter(qn("w:t"))) == "Body"
 
 
-def test_keep_formatting_retains_the_authored_external_image_link_and_title(tmp_path: Path) -> None:
+def test_keep_formatting_preserves_style_markers_around_native_linked_images(tmp_path: Path) -> None:
     source = tmp_path / "linked-image.md"
     (tmp_path / "badge.png").write_bytes(_TINY_PNG)
     destination = "https://example.invalid/badge"
@@ -128,14 +128,14 @@ def test_keep_formatting_retains_the_authored_external_image_link_and_title(tmp_
     source.write_text(f"## **{link}**\n\n{link}\n", encoding="utf-8")
     observation = _convert_docx(source, _link_config(), options={"heading_formatting_mode": "keep"})
 
-    assert f"**{link}**" in observation.text
+    assert "****" in observation.text and "badge.png" not in observation.text
     assert "docwen-navigation:" not in observation.document_xml
     assert str(tmp_path) not in observation.document_xml
     assert observation.hyperlink_targets == {destination}
     root = ET.fromstring(observation.document_xml)
     hyperlinks = list(root.iter(qn("w:hyperlink")))
-    assert len(hyperlinks) == 1
-    assert list(hyperlinks[0].iter(qn("w:drawing")))
+    assert len(hyperlinks) == 2
+    assert all(list(link.iter(qn("w:drawing"))) for link in hyperlinks)
 
 
 def test_duplicate_explicit_id_shadows_an_unrelated_implicit_title(tmp_path: Path) -> None:

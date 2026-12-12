@@ -506,3 +506,103 @@ def test_circular_heading_fallback_declines_resource_lookup():
     fixed = "# X {#topic}\n\n# [![X](a.png)](#topic)"
     result = _analyze(_template(), fixed, config={"link": {"non_embed_links": {"markdown_hyperlink_fallback": "keep"}}})
     assert [item.target for item in result.requests] == ["a.png"]
+
+
+@pytest.mark.parametrize("mode", ["apply", "keep", "remove"])
+@pytest.mark.parametrize("bound", [False, True])
+def test_formatting_preserves_semantic_inlines_in_each_owner(tmp_path, mode, bound):
+    from docx.oxml.ns import qn
+    from PIL import Image
+
+    from docwen_plugin_markdown.to_docx.converter import MdToDocxConverter
+
+    from .conftest import make_context
+
+    Image.new("RGB", (10, 10), "red").save(tmp_path / "a.png")
+    (tmp_path / "note.md").write_text("target", encoding="utf8")
+    label = "Units $x+y$ **bold** [![x](a.png)](https://example.org) after [[note]]"
+    text = f"## {label}[^a]\n\n{label}[^b]\n\n| {label}[^c] |\n| --- |\n| row |\n\n[^a]: heading\n\n[^b]: body\n\n[^c]: cell"
+    config = {
+        "conversion": {
+            "md_to_docx": {
+                "formatting_mode": mode,
+                "heading_formatting_mode": mode,
+                "table_header_formatting_mode": mode,
+            }
+        }
+    }
+    if bound:
+        result = _convert(
+            tmp_path,
+            _template(),
+            [text],
+            [{"input_id": "a.png"}, {"href": "https://example.org/note"}] * 3,
+            config=config,
+        )
+    else:
+        path = tmp_path / "local.md"
+        path.write_text(text, encoding="utf8")
+        context, _ = make_context(str(path), target_format="docx", config_values=config)
+        result = MdToDocxConverter().convert(context)
+    assert result.success, result.error
+    doc = Document(result.artifacts[0].staging_path)
+    assert "docwen-navigation:" not in doc.element.xml
+    assert len(set(doc.element.xpath("//w:footnoteReference/@w:id"))) == 3
+    heading, body = [p for p in doc.paragraphs if "Units" in p.text]
+    header = doc.tables[0].cell(0, 0).paragraphs[0]
+    for paragraph in (heading, body, header):
+        assert ("**bold**" in paragraph.text) == (mode == "keep")
+        assert len(paragraph._p.xpath(".//w:footnoteReference")) == 1
+        [bold] = [run for run in paragraph.runs if run.text == "bold"]
+        assert bool(bold.bold) == (mode == "apply")
+        assert len(paragraph._p.xpath(".//m:oMath")) == 1
+        assert len(paragraph._p.xpath("w:hyperlink/w:r/w:drawing")) == 1
+        outer, wiki = paragraph.hyperlinks
+        assert outer.address == "https://example.org"
+        assert wiki.text == "note"
+        assert wiki.address == "https://example.org/note" if bound else wiki.address.endswith("note.md")
+        [image] = paragraph._p.xpath(".//a:blip")
+        assert doc.part.related_parts[image.get(qn("r:embed"))].blob == (tmp_path / "a.png").read_bytes()
+
+
+@pytest.mark.parametrize("mode", ["apply", "keep", "remove"])
+@pytest.mark.parametrize("combined", [False, True])
+def test_formatting_preserves_scoped_footnotes_and_their_media(tmp_path, mode, combined):
+    from xml.etree import ElementTree as ET
+    from zipfile import ZipFile
+
+    from docx.oxml.ns import qn
+    from PIL import Image
+
+    from docwen_plugin_markdown.to_docx.converter import MdToDocxConverter
+
+    from .conftest import make_context
+
+    Image.new("RGB", (8, 8), "blue").save(tmp_path / "note.png")
+    source = "a[^1]\n\n[^1]: note ![badge](note.png)"
+    config = {"conversion": {"md_to_docx": {"formatting_mode": mode}}}
+    if combined:
+        result = _convert(
+            tmp_path, _template(), [source, "b[^1]\n\n[^1]: second"], [{"input_id": "note.png"}], config=config
+        )
+    else:
+        path = tmp_path / "local.md"
+        path.write_text(source, encoding="utf8")
+        context, _ = make_context(str(path), target_format="docx", config_values=config)
+        result = MdToDocxConverter().convert(context)
+    assert result.success, result.error
+    path = result.artifacts[0].staging_path
+    doc = Document(path)
+    references = doc.element.xpath("//w:footnoteReference/@w:id")
+    assert len(set(references)) == len(references) == 1 + int(combined)
+    assert "DOCWEN-FN" not in doc.element.xml
+    with ZipFile(path) as archive:
+        root = ET.fromstring(archive.read("word/footnotes.xml"))
+        notes = {node.get(qn("w:id")): node for node in root}
+        assert "note" in "".join(notes[references[0]].itertext())
+        if combined:
+            assert "second" in "".join(notes[references[1]].itertext())
+        [image] = notes[references[0]].iter(qn("a:blip"))
+        rels = ET.fromstring(archive.read("word/_rels/footnotes.xml.rels"))
+        target = next(rel.attrib["Target"] for rel in rels if rel.get("Id") == image.get(qn("r:embed")))
+        assert archive.read("word/" + target) == (tmp_path / "note.png").read_bytes()

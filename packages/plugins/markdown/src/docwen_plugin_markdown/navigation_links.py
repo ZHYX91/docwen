@@ -63,6 +63,7 @@ class DocxNavigationLinks:
         self.prefix = "docwen-navigation:" + secrets.token_hex(20)
         self.links: dict[str, _NavigationLink] = {}
         self._external_source: dict[str, str] = {}
+        self._wiki_tokens: set[str] = set()
         self.hints: dict[str, str] = {}
         self.targets: dict[tuple[str, str], str] = {}
         self.projection: MarkdownProjection | None = None
@@ -169,18 +170,22 @@ class DocxNavigationLinks:
         origin = self.projection.current_link if self.projection else None
         if not target.startswith("#"):
             destination = encode_markdown_angle_destination(target)
-            if syntax != "markdown" or "![" not in original:
+            if syntax != "wiki" and "![" not in original:
                 return f"[{label}](<{destination}>)"
             # Carry the wrapper through image materialization without modifying its URL.
             token = f"{self.prefix}source{len(self._external_source)}"
             if origin:
                 self.origins[token] = origin
             self._external_source[token] = original
+            if syntax == "wiki":
+                self._wiki_tokens.add(token)
             return f'[{label}](<{destination}> "{token}")'
         mode = self.config.wiki_hyperlink_fallback if syntax == "wiki" else self.config.markdown_hyperlink_fallback
         visible = plain_link_label(label)
         fallback = target if mode == "extract_address" else visible if mode == "extract_text" else original
         token = self._anchor(target, mode, fallback, original, origin)
+        if syntax == "wiki":
+            self._wiki_tokens.add(token)
         return f"[{label}](<{token}>)"
 
     def _anchor(
@@ -204,6 +209,10 @@ class DocxNavigationLinks:
             if node.get("type") == "link":
                 attrs = node.get("attrs", {})
                 source = self.origins.get(attrs.get("url")) or self.origins.get(attrs.get("title"))
+                if attrs.get("url") in self._wiki_tokens or attrs.get("title") in self._wiki_tokens:
+                    node["_docwen_wiki_link"] = True
+                    if attrs.get("title") in self._wiki_tokens:
+                        attrs.pop("title")
                 if source:
                     node["_markdown_source"] = source
                 elif node.get("ref") and self.config.non_embed_markdown_mode == "hyperlink":
