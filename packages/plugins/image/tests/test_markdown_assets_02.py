@@ -299,14 +299,16 @@ class TestImageConverterPathUtilsConsumption:
             assert len(md_text) > 0
             assert "---" in md_text  # YAML frontmatter present
 
-    def test_plugin_common_reuses_core_input_stem(self, sample_png_path: Path) -> None:
-        """The image common module imports, rather than copies, the core helper."""
-        from docwen_core.paths import input_stem as core_input_stem
-        from docwen_plugin_image._common import input_stem as plugin_input_stem
+    def test_image_names_follow_the_admitted_request(self, sample_png_path: Path, tmp_path: Path) -> None:
+        from docwen_plugin_image.to_markdown.converter import ImageToMarkdownConverter
 
-        assert plugin_input_stem is core_input_stem
-        assert core_input_stem(str(sample_png_path)) == plugin_input_stem(str(sample_png_path))
-        assert core_input_stem("/a/b/财务报告.pdf") == "财务报告"
+        context = _build_fake_context(
+            str(sample_png_path), str(tmp_path), "md", {"image_mode": "file", "to_md_enable_ocr": False}
+        )
+        result = ImageToMarkdownConverter().convert(context)
+        assert result.success
+        assert context.request.source_stem == "sample"
+        assert {item.suggested_name for item in result.artifacts} >= {"sample.md", "sample.png"}
 
     def test_input_name_from_core_paths(self, sample_png_path: Path) -> None:
         """``input_name`` from core paths gives the full filename."""
