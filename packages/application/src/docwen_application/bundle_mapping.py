@@ -651,9 +651,14 @@ def _build_partition_documents(
             "empty_output_bundle",
             "PDF partition capability did not produce an artifact",
         )
+    if len(artifacts) != 2 or not artifacts[0].is_primary or artifacts[1].is_primary:
+        raise BundleMappingError(
+            "conversion_failed",
+            "partition_output_shape_invalid",
+            "PDF partition requires the preferred selection followed by its complement",
+        )
     entries: list[BundleEntry] = []
     draft_artifacts: list[BundleDraftArtifact] = []
-    preferred_count = 0
     seen_pages: set[int] = set()
     for ordinal, artifact in enumerate(artifacts):
         pages = artifact.metadata.get("pages")
@@ -663,6 +668,7 @@ def _build_partition_documents(
             or not isinstance(pages, list)
             or not pages
             or any(not isinstance(page, int) or isinstance(page, bool) or page < 1 for page in pages)
+            or len(set(pages)) != len(pages)
             or seen_pages.intersection(pages)
         ):
             raise BundleMappingError(
@@ -672,15 +678,8 @@ def _build_partition_documents(
                 details={"artifact_id": artifact.artifact_id},
             )
         seen_pages.update(pages)
-        preferred_count += int(artifact.is_primary)
         draft_artifacts.append(_draft_artifact(artifact, "document"))
         entries.append(BundleEntry(artifact.artifact_id, "section", ordinal, artifact.is_primary))
-    if preferred_count != 1:
-        raise BundleMappingError(
-            "conversion_failed",
-            "preferred_output_count",
-            "PDF partition capability must identify exactly one preferred artifact",
-        )
     return BundleDraft(artifacts=tuple(draft_artifacts), entries=tuple(entries))
 
 

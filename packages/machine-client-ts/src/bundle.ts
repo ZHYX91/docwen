@@ -6,6 +6,8 @@ import type {
   SessionOptions, Stage, StagedBundle,
 } from "./types.js";
 
+import { physicalMarkdown } from "./wire-slots.js";
+
 export { diagnostics };
 
 type Context = {
@@ -135,7 +137,9 @@ function gongwenSidecars(
 function output(bundle: Bundle, { request, plan }: Pick<Context, "request" | "plan">, messages: readonly Diagnostic[]): void {
   const shape = plan.output_shape;
   const id = plan.capability_id;
+  const isPhysical = physicalMarkdown.test(id);
   if (id !== request.capability.capability_id || shape.atomic_bundle !== true ||
+    (!isPhysical && shape.relation_payloads?.length) ||
     (shape.cardinality === "one" && bundle.artifacts.length !== 1) ||
     bundle.artifacts.some(item => !shape.artifact_kinds.includes(item.kind)) ||
     bundle.relations.some(item => !shape.relation_types.includes(item.type) ||
@@ -173,6 +177,7 @@ function output(bundle: Bundle, { request, plan }: Pick<Context, "request" | "pl
     // one preferred output and a contiguous zero-based series.
     const kind = ordered.role === "section" ? "document" : "resource";
     if (!selected || shape.cardinality !== "many" || bundle.entries.length !== bundle.artifacts.length ||
+      (id === "split.pdf.partition" && (bundle.entries.length !== 2 || selected.ordinal !== 0)) ||
       bundle.relations.length || bundle.artifacts.some(item => item.kind !== kind || item.media_type !== ordered.media) ||
       bundle.entries.some(entry => entry.role !== ordered.role || entry.ordinal >= bundle.entries.length)) {
       throw invalid("Invalid ordered output series.");
@@ -194,7 +199,7 @@ function output(bundle: Bundle, { request, plan }: Pick<Context, "request" | "pl
       (id === "analyze.markdown_source.resources" && bytes > MARKDOWN_ANALYSIS_LIMIT_BYTES)) limit();
     return;
   }
-  const isPhysical = /^convert\.(pdf|ofd|xps|tiff)\.to_markdown$/u.test(id);
+
   const isWord = wordToMarkdown.test(id);
   const isImage = id === "convert.png.to_ocr_markdown";
   const isMarkupOrSheet = /^convert\.(html|enex|xlsx)\.to_markdown$/u.test(id);

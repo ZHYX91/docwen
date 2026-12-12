@@ -92,6 +92,7 @@ test("merge verifies its minimum and the complete advertised media set independe
     input_shape: { slots: [slot], undeclared_roles: "reject" } };
   const images = media_types.map((media_type, i) =>
     ({ ...scan.params.inputs[0], input_id: "image" + i, logical_path: "image" + i, media_type }));
+  merge.output_shape = { ...pdf.output_shape, relation_payloads: [] };
   plan(merge, images);
   assert.throws(() => plan(merge, images.slice(0, 1)));
   slot.min_items = 1;
@@ -154,6 +155,10 @@ test("hosts can hide unsupported descriptors before offering a task", () => {
   assert.ok(supportsCapability({ ...source, availability: "unavailable" }));
   assert.ok(!supportsCapability({ ...source, capability_id: "convert.future" }));
   assert.ok(!supportsCapability({ ...source, input_shape: resolved.input_shape }));
+  const pages = structuredClone(source);
+  pages.output_shape.relation_payloads = ["page_resource"];
+  assert.ok(!supportsCapability(pages));
+  assert.throws(() => plan(pages, [note]));
   const unsupportedDefault = structuredClone(source);
   unsupportedDefault.options_schema.properties.locale.default = "zh_CN";
   assert.ok(!supportsCapability(unsupportedDefault));

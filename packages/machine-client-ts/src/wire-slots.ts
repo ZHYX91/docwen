@@ -83,11 +83,14 @@ function optimizer(cap: Capability): Route {
   return single(type, "document", "transform");
 }
 
+export const physicalMarkdown = /^convert\.(pdf|ofd|xps|tiff)\.to_markdown$/u;
+
 // Check a selected route independently of the peer's declared permissions.
 // Discovery may include newer routes. They cannot authorize input handles.
 export function validateSlots(cap: Capability): void {
   const route = cap.optimization_id === undefined ? routes.get(cap.capability_id) : optimizer(cap);
   check(route && route.operation === cap.operation && cap.input_shape.undeclared_roles === "reject");
+  check(!cap.output_shape.relation_payloads?.length || physicalMarkdown.test(cap.capability_id));
   const slots = cap.input_shape.slots;
   check(slots.length === route.slots.length);
   for (const expected of route.slots) {

@@ -280,3 +280,23 @@ for (const [literal, quoted] of [
     });
   }
 }
+
+for (const [prefix, name, label] of [["![[", "photo.png", "|300"], ["![[", "photo.png", "\\|300"], ["[[", "Note", "|Alias"]]) {
+  test("wiki target ends before the label in " + prefix + name + label + "]]", async () => {
+    const mark = prefix + name + label + "]]";
+    const { report, parse } = await example([mark]);
+    const item = {
+      id: "r1", segment_id: "s1", kind: prefix === "[[" ? "wiki_navigation" : "image", syntax: "wiki",
+      token_sha256: sha256(mark), range: span(0, mark.length),
+      target_range: span(prefix.length, prefix.length + name.length), target: name,
+    };
+    report.requests = [item];
+    assert.equal((await parse()).requests[0].target, name);
+    if (item.kind === "image") item.kind = "wiki_embed";
+    for (const suffix of label.startsWith("\\") ? ["\\", label] : [label]) {
+      item.target = name + suffix;
+      item.target_range.end = prefix.length + item.target.length;
+      await assert.rejects(parse(), MarkdownError);
+    }
+  });
+}

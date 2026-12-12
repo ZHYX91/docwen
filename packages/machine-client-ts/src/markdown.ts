@@ -203,6 +203,7 @@ function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, 
     const end = mark.end - 2;
     requireThat(token.startsWith(prefix) && token.endsWith("]]") && destination.start >= start && destination.end <= end &&
       !text.slice(start, destination.start).trim() && !item.target.startsWith("#") &&
+      /^(?:[^|\]\\]|\\(?!\|).)+$/u.test(item.target) &&
       text.slice(destination.start, destination.end) === item.target);
     const tail = text.slice(destination.end, end).trimStart();
     requireThat(!tail || tail.startsWith("|") || tail.startsWith("\\|"));

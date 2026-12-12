@@ -125,8 +125,9 @@ test("reject malformed notifications and ambiguous or unroutable responses", () 
 
 test("fixed server options never become caller permissions", () => {
   const render = { ...pdf, capability_id: "render.pdf.to_png", operation: "render", options_schema: {} };
+  render.output_shape = { ...pdf.output_shape, relation_payloads: [] };
   const params = { ...plan.params, capability_id: render.capability_id, options: {} };
-  const result = { ...planned.result, capability_id: render.capability_id, effective_options: { render_dpi: 150 } };
+  const result = { ...planned.result, output_shape: render.output_shape, capability_id: render.capability_id, effective_options: { render_dpi: 150 } };
   validateRequest(request("task/plan", params), "2.0", render);
   validateResult("task/plan", result, params, "2.0", render);
   assert.throws(() => validateRequest(request("task/plan", { ...params, options: { render_dpi: 150 } }), "2.0", render));

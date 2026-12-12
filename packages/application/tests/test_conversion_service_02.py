@@ -503,3 +503,29 @@ def test_docx_to_markdown_maps_images_and_ocr_sidecars_without_leaking_technical
         ("resource_of", "image", 0),
         ("fragment_of", "ocr_text", 0),
     ]
+
+
+@pytest.mark.parametrize(
+    ("groups", "preferred"),
+    [([[1]], 0), ([[1], [2], [3]], 0), ([[1], [2]], 1), ([[1, 1], [2]], 0)],
+)
+def test_partition_requires_exactly_two_disjoint_parts_with_selection_first(
+    groups: list[list[int]], preferred: int
+) -> None:
+    from docwen_application.bundle_mapping import BundleMappingError, build_bundle_draft
+
+    artifacts = [
+        ArtifactManifest(
+            artifact_id=f"artifact.part.{index}",
+            kind="primary",
+            staging_path=f"part-{index}.pdf",
+            suggested_name=f"part-{index}.pdf",
+            media_type=PDF_MEDIA_TYPE,
+            metadata={"pages": pages, "split_mode": "custom"},
+            is_primary=index == preferred,
+        )
+        for index, pages in enumerate(groups)
+    ]
+    with pytest.raises(BundleMappingError) as caught:
+        build_bundle_draft(profile="partition_documents", output_media_type=PDF_MEDIA_TYPE, artifacts=artifacts)
+    assert caught.value.code == "partition_output_shape_invalid"

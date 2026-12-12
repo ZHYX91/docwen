@@ -253,7 +253,7 @@ for (const [id, media, role = "primary", cardinality = "one"] of [
   ["convert.xlsx.to_csv", "text/csv", "worksheet", "many"],
   ["convert.markdown_tables.to_csv", "text/csv", "supplementary", "many"],
   ["render.pdf.to_png", "image/png", "image", "many"], ["convert.tiff_frames.to_png", "image/png", "image", "many"],
-  ["split.pdf.every_page", "application/pdf", "section", "many"], ["split.pdf.partition", "application/pdf", "section", "many"],
+  ["split.pdf.every_page", "application/pdf", "section", "many"],
   ...["docx", "doc", "wps", "rtf", "odt", "xlsx", "html", "enex"].map(source =>
     ["convert." + source + ".to_markdown", "text/markdown", "primary", "many"]),
   ["opaque.optimizer", "text/markdown", "primary", "many"],
@@ -315,6 +315,34 @@ test("generic peers may omit preference, while named PDF split requires exactly 
   bundle.entries[1].preferred = true;
   const result = await capture(completed, context);
   assert.deepEqual(result.bundle.entries.map(e => [e.ordinal, e.preferred]), [[1, false], [0, true]]);
+});
+
+test("partition requires both selected and remaining parts and prefers the selection", async () => {
+  for (const [count, selected] of [[1, 0], [3, 0], [2, 1], [2, 0]]) {
+    const { context, completed, bundle, calls } = scenario();
+    context.plan.capability_id = context.request.capability.capability_id = "split.pdf.partition";
+    context.request.capability.output_media_types = ["application/pdf"];
+    Object.assign(context.plan.output_shape, { artifact_kinds: ["document"], relation_types: [] });
+    bundle.artifacts.length = count;
+    bundle.relations = [];
+    bundle.entries = bundle.artifacts.map((item, ordinal) => {
+      Object.assign(item, { kind: "document", media_type: "application/pdf" });
+      return { artifact_id: item.artifact_id, role: "section", ordinal, preferred: ordinal === selected };
+    }).reverse();
+    if (count === 2 && selected === 0) assert.equal((await capture(completed, context)).captures.size, 2);
+    else {
+      await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+      assert.deepEqual(calls, []);
+    }
+  }
+});
+
+test("a peer cannot authorize page payloads for DOCX", async () => {
+  const { context, completed, resource, calls } = markdownScenario("docx");
+  context.plan.output_shape.relation_payloads = ["page_resource"];
+  resource.page_resource = { source_page: 7 };
+  await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+  assert.deepEqual(calls, []);
 });
 
 test("DOCX recognition and image OCR cannot invent unauthorized sidecars", async () => {
