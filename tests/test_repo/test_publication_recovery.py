@@ -646,3 +646,38 @@ def test_job_readback_rejects_a_substituted_release_before_download(session, cha
         reader.bind_readback("" if change == "empty" else binding)
         reader.validate_release(api.release)
     assert not api.downloads
+
+
+@pytest.mark.parametrize("change", ["prerelease", "notes", "title", "asset"])
+def test_readback_rechecks_release_after_last_download(session, monkeypatch, change):
+    from tools import workspace_cleanup
+
+    api, create, receipt, _ = session
+    publisher = create()
+    publisher.publish(notes="Original")
+    reader = ReleaseSession(api, api.directory, receipt.with_name("verify.json"), **api.args)
+    reader.expected_notes = "Original"
+    reader.save(releaseId=reader.load_release()["id"])
+    original = api.download_identity
+
+    def change_release(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if len(api.downloads) == len(reader.assets):
+            if change == "asset":
+                api.release["assets"][0]["id"] += 999
+            elif change == "notes":
+                api.release["body"] = api.release["body"].replace("Original", "Changed")
+            elif change == "title":
+                api.release["name"] = "other"
+            else:
+                api.release["prerelease"] = True
+        return result
+
+    monkeypatch.setattr(api, "download_identity", change_release)
+    monkeypatch.setattr(
+        workspace_cleanup, "plan_published_candidate", lambda *a, **kw: pytest.fail("premature cleanup")
+    )
+    with pytest.raises(PublicationError, match=r"release (asset IDs|identity|notes|title)"):
+        reader.verify_published()
+    assert len(api.downloads) == len(reader.assets)
+    assert read_object(reader.receipt)["stage"] != "verified"

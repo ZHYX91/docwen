@@ -150,7 +150,7 @@ Wait for the original progress owner to finish. Select its exact `docwen-publica
 
 原进度所有者须已结束。使用精确的 `docwen-publication-progress-RUN-ATTEMPT` ID 和摘要，并保留原候选、原验收两组参数。[发布会话](../scripts/release/publication_session.py)复核三组身份，先读回结果不明的标签、草稿、上传和发布操作，只补齐匹配草稿缺失的文件。公开资产不得覆盖。所需制品过期即停止恢复，新候选重新验收。工作流申请保留制品 30 天。
 
-进度和回读文件必须放在候选目录之外。恢复和公开回验核对版本标题、完整发布说明和对应源码链接，仅接受换行格式差异。自动回验从发布任务取得发布 ID 和草稿创建标识，读取远端前锁定两者。回执的 creationBasis 为 created 表示有原创建进度，已有公开版本或独立手动回验的 observed 仅证明观测一致。若运行器中断导致进度制品未保存，停止续发。保留草稿、标签和已上传资产，记录运行 ID、草稿 ID 和当前摘要，由仓库所有者核对原始运行与写入结果。没有可验证的原进度制品时不能接管草稿或重放创建请求，也不能通过修改标记继续发布。
+进度和回读文件必须放在候选目录之外。恢复和公开回验核对版本标题、完整发布说明和对应源码链接，仅接受换行格式差异。自动回验从发布任务取得发布 ID 和草稿创建标识，读取远端前锁定两者。七项资产由独立回验任务使用 curl 从公开下载地址匿名取回，逐项核对长度和 SHA-256。下载后再次核对发布状态、说明和资产 ID，再签发回执。回执的 creationBasis 为 created 表示有原创建进度，已有公开版本或独立手动回验的 observed 仅证明观测一致。若运行器中断导致进度制品未保存，停止续发。保留草稿、标签和已上传资产，记录运行 ID、草稿 ID 和当前摘要，由仓库所有者核对原始运行与写入结果。没有可验证的原进度制品时不能接管草稿或重放创建请求，也不能通过修改标记继续发布。
 
 Historical `docwen-publication-candidate-v2` inventories have four source inputs and five native archives. Use the compatible retrieval and readback tools for inspection only. The write path rejects v2, including interrupted v2 drafts. A platform receipt or `candidate-verified` inspection cannot authorize publication.
 

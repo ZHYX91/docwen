@@ -8,6 +8,7 @@ import math
 import os
 import re
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -192,23 +193,41 @@ class GitHub:
             finally:
                 error.close()
 
-    def download_identity(self, path: str, *, timeout: float) -> dict[str, Any]:
+    def download_identity(self, path: str, *, timeout: float, size: int) -> dict[str, Any]:
+        """Exercise the same public download as a signed-out user with no CLI credentials."""
         import hashlib
 
-        try:
-            result = subprocess.run(
-                ["gh", "api", path, "-H", "Accept: application/octet-stream"],
-                capture_output=True,
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired as error:
-            raise PendingRead(
-                command_diagnostic(f"asset download timed out: {path}", "timeout", error.stderr)
-            ) from None
-        if result.returncode:
-            diagnostic = command_diagnostic(f"asset download failed: {path}", result.returncode, result.stderr)
-            match = re.search(rb"HTTP (\d{3})", result.stderr)
-            if match:
-                raise ApiError(int(match[1]), diagnostic=diagnostic)
-            raise PendingRead(diagnostic)
-        return {"bytes": len(result.stdout), "sha256": hashlib.sha256(result.stdout).hexdigest()}
+        command = [
+            "curl",
+            "--disable",
+            "--silent",
+            "--show-error",
+            "--fail",
+            "--location",
+            "--proto",
+            "=https",
+            "--max-filesize",
+            str(size),
+            "--write-out",
+            "%{stderr}HTTP %{http_code}",
+            f"https://github.com{path}",
+        ]
+        env = {k: v for k, v in os.environ.items() if k.upper() not in {"GH_TOKEN", "GITHUB_TOKEN"}}
+        with tempfile.TemporaryFile() as output:
+            try:
+                result = subprocess.run(command, stdout=output, stderr=subprocess.PIPE, timeout=timeout, env=env)
+            except subprocess.TimeoutExpired as error:
+                raise PendingRead(
+                    command_diagnostic(f"asset download timed out: {path}", "timeout", error.stderr)
+                ) from None
+            if result.returncode:
+                diagnostic = command_diagnostic(f"asset download failed: {path}", result.returncode, result.stderr)
+                status = re.search(rb"HTTP ([45]\d\d)$", result.stderr)
+                if status:
+                    raise ApiError(int(status[1]), diagnostic=diagnostic)
+                raise PendingRead(diagnostic)
+            if not result.stderr.endswith(b"HTTP 200"):
+                raise PublicationError("public release asset did not return HTTP 200")
+            length = output.tell()
+            output.seek(0)
+            return {"bytes": length, "sha256": hashlib.file_digest(output, "sha256").hexdigest()}

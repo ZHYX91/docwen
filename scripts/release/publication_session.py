@@ -515,6 +515,7 @@ class ReleaseSession:
             )
             require(type(asset.get("id")) is int and asset["id"] > 0, "asset ID missing")
             result[name] = asset
+        require(len({entry["id"] for entry in result.values()}) == len(result), "duplicate release asset ID")
         if complete and set(result) != set(self.assets):
             raise PendingRead("release inventory is not complete yet")
         return result
@@ -678,10 +679,18 @@ class ReleaseSession:
         self.verify_tag()
         release, assets = self.observe(published=True, complete=True)
         self.save(stage="published-awaiting-readback", pending=None)
+        verified_ids = {name: asset["id"] for name, asset in assets.items()}
         self.verify_remote_bytes(assets)
         self.verify_tag()
+        # GitHub still allows release metadata edits while the assets are immutable.
+        release, assets = self.observe(published=True, complete=True)
+        require(
+            verified_ids == {name: asset["id"] for name, asset in assets.items()},
+            "release asset IDs changed during readback",
+        )
         self.save(
             stage="verified",
+            downloadAccess="anonymous",
             releaseUrl=release.get("html_url"),
             **self._creation_evidence(),
             assets={name: {"id": record["id"], **self.assets[name]} for name, record in assets.items()},
@@ -704,11 +713,13 @@ class ReleaseSession:
         return self.state
 
     def verify_remote_bytes(self, assets: dict[str, Any]) -> None:
-        for name, record in assets.items():
+        for name in assets:
+            path = f"/{self.repository}/releases/download/{self.version}/{quote(name, safe='')}"
             observed = read_with_retry(
-                lambda timeout, record=record: self.api.download_identity(
-                    f"{self.prefix}/releases/assets/{record['id']}", timeout=timeout
+                lambda timeout, path=path, size=self.assets[name]["bytes"]: self.api.download_identity(
+                    path, timeout=timeout, size=size
                 ),
-                budget=read_budget(),
+                budget=data_timeout(),
+                allow_missing=True,
             )
             require(observed == self.assets[name], f"remote bytes mismatch: {name}")

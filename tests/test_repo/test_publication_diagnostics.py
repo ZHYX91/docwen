@@ -68,7 +68,7 @@ def test_public_asset_download_keeps_error_type_and_processed_diagnostics(monkey
     stderr = _STDERR.encode() + (f"HTTP {status}".encode() if status else b"")
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=17, stderr=stderr))
     with pytest.raises(ApiError if status else PendingRead) as caught:
-        api.download_identity("/repos/example/docwen/releases/assets/42", timeout=3)
+        api.download_identity("/example/docwen/releases/download/1.0.0/assets/42", timeout=3, size=10)
     _assert_reason(caught.value, "assets/42")
     if status:
         assert caught.value.status == status
@@ -123,3 +123,27 @@ def test_exhausted_read_retains_last_download_diagnostic_without_changing_retry_
         read_with_retry(fail, budget=1, clock=lambda: 0)
     _assert_reason(caught.value, "assets/42")
     assert calls == [1]
+
+
+def test_signed_out_asset_download_uses_no_ambient_github_auth(monkeypatch):
+    import hashlib
+
+    monkeypatch.setenv("GH_TOKEN", "synthetic")
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic")
+    api = GitHub(REPOSITORY)
+    path = f"/{REPOSITORY}/releases/download/{VERSION}/archive.zip"
+
+    def run(command, *, stdout, stderr, timeout, env):
+        assert not {"GH_TOKEN", "GITHUB_TOKEN"} & set(env)
+        assert command[:2] == ["curl", "--disable"]
+        assert command[-1] == "https://github.com" + path
+        assert "--header" not in command and "-H" not in command
+        assert command[command.index("--max-filesize") + 1] == "7"
+        stdout.write(b"archive")
+        return SimpleNamespace(returncode=0, stderr=b"HTTP 200")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert api.download_identity(path, timeout=30, size=7) == {
+        "bytes": 7,
+        "sha256": hashlib.sha256(b"archive").hexdigest(),
+    }

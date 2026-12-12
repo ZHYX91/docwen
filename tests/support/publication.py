@@ -194,8 +194,11 @@ class FakeGitHub(GitHub):
             raise TimeoutError("response lost after remote write")
         return copy.deepcopy(self.release)
 
-    def download_identity(self, path: str, *, timeout: float) -> dict:
+    def download_identity(self, path: str, *, timeout: float, size: int) -> dict:
         self.downloads.append(path)
-        data = self.bytes[int(path.rsplit("/", 1)[1])]
+        assert self.release and path.startswith(f"/{self.repository}/releases/download/{VERSION}/")
+        record = next(a for a in self.release["assets"] if a["name"] == path.rsplit("/", 1)[1])
+        data = self.bytes[record["id"]]
+        assert size == len(data)
         corrupt = self.bad_download and self.release is not None and self.release.get("draft") is False
         return {"bytes": len(data), "sha256": "0" * 64 if corrupt else hashlib.sha256(data).hexdigest()}
