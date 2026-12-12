@@ -108,9 +108,7 @@ def _validate_option_value(key: str, value: Any, schema: dict[str, Any]) -> None
                 if isinstance(item_schema, dict):
                     _validate_option_value(f"{key}.{name}", item, item_schema)
     if not invalid and isinstance(value, list) and isinstance(schema.get("items"), dict):
-        if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", math.inf) or (
-            schema.get("uniqueItems") is True and any(value[index] in value[:index] for index in range(len(value)))
-        ):
+        if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", math.inf):
             invalid = True
         else:
             try:
@@ -118,6 +116,11 @@ def _validate_option_value(key: str, value: Any, schema: dict[str, Any]) -> None
                     _validate_option_value(f"{key}[{index}]", item, schema["items"])
             except ConversionServiceError:
                 invalid = True
+            else:
+                # Machine uniqueItems applies to scalars. Validate each member
+                # before hashing so malformed inputs receive the option error.
+                if schema.get("uniqueItems") is True:
+                    invalid = len(set(value)) != len(value)
     if invalid:
         raise ConversionServiceError(
             "invalid_request",

@@ -280,7 +280,7 @@ def test_server_echoes_distinct_large_integer_ids_across_negotiation(minor: int)
     assert responses[0]["result"]["protocol"] == init["params"]["protocol"]
     assert [reply["id"] for reply in responses] == [request["id"] for request in requests]
     assert all("result" in reply and type(reply["id"]) is int for reply in responses)
-    validate_trace([*requests, *responses], requires_terminal=False)
+    validate_trace([item for pair in zip(requests, responses, strict=True) for item in pair], requires_terminal=False)
 
 
 @pytest.mark.parametrize("minor", [0, 1])
@@ -316,7 +316,8 @@ def test_initialize_discovery_plan_execute_and_terminal_trace() -> None:
     validator = MachineContractValidator()
     for message in responses:
         validator.validate_message(message)
-    validate_trace([*requests, *responses], requires_terminal=True)
+    trace = [item for pair in zip(requests, responses[:4], strict=True) for item in pair]
+    validate_trace([*trace, *responses[4:]], requires_terminal=True)
 
 
 @pytest.mark.parametrize("minor", [0, 1])

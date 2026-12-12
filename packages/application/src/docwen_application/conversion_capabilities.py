@@ -82,6 +82,7 @@ from docwen_core.models.resolved_numbering import (
     RESOLVED_DOCUMENT_MEDIA_TYPE,
 )
 from docwen_core.options import TABLE_MERGE_MODES
+from docwen_core.page_selection import MAX_PDF_SPLIT_PAGES
 
 
 def _strict_options(properties: dict[str, Any], *, required: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -405,8 +406,9 @@ _PDF_SPLIT_PARTITION_OPTIONS = _strict_options(
         "pages": {
             "type": "array",
             "minItems": 1,
+            "maxItems": MAX_PDF_SPLIT_PAGES,
             "uniqueItems": True,
-            "items": {"type": "integer", "minimum": 1},
+            "items": {"type": "integer", "minimum": 1, "maximum": MAX_PDF_SPLIT_PAGES},
         }
     },
     required=("pages",),
