@@ -126,6 +126,34 @@
       "requires_terminal": true
     },
     {
+      "path": "fixtures/valid/machine.markdown-analysis.trace.json",
+      "schema": "machine",
+      "document_type": "trace",
+      "expect": "valid",
+      "requires_terminal": true
+    },
+    {
+      "path": "fixtures/invalid/machine.plan-capability-mismatch.trace.json",
+      "schema": "machine",
+      "document_type": "trace",
+      "expect": "invalid_semantic",
+      "error_code": "plan_capability_mismatch"
+    },
+    {
+      "path": "fixtures/invalid/machine.unknown-execute-plan.trace.json",
+      "schema": "machine",
+      "document_type": "trace",
+      "expect": "invalid_semantic",
+      "error_code": "unknown_execute_plan"
+    },
+    {
+      "path": "fixtures/invalid/machine.duplicate-plan-id.trace.json",
+      "schema": "machine",
+      "document_type": "trace",
+      "expect": "invalid_semantic",
+      "error_code": "duplicate_plan_id"
+    },
+    {
       "path": "fixtures/valid/machine.task-failed.trace.json",
       "schema": "machine",
       "document_type": "trace",

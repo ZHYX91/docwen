@@ -128,7 +128,7 @@
       },
       {
         "path": "contracts/conformance-manifest.json",
-        "sha256": "3723e16168f454228cc2802e13440dc1c7e3c40162f2ec8f701a73560a029d08"
+        "sha256": "e1bf4f5680c2e714557376318d8ba5eb7625765c992be32a81847088cbe93a64"
       },
       {
         "path": "contracts/fixtures/invalid/machine.legacy-bundle-producer.trace.json",
@@ -193,6 +193,22 @@
       {
         "path": "contracts/fixtures/valid/machine.task-lifecycle.trace.json",
         "sha256": "c2519f51da0acff35dedba1f8a10484c279c74f58a2a38f5bb92813cf110d0df"
+      },
+      {
+        "path": "contracts/fixtures/valid/machine.markdown-analysis.trace.json",
+        "sha256": "296ef7520253412e8e4721a01e3f494093680f0148e5140c237dea07a06d5974"
+      },
+      {
+        "path": "contracts/fixtures/invalid/machine.plan-capability-mismatch.trace.json",
+        "sha256": "3ccbc8c528342e9d7f37e46b0cd7383e59b872b3202a34ff123173a74da50567"
+      },
+      {
+        "path": "contracts/fixtures/invalid/machine.unknown-execute-plan.trace.json",
+        "sha256": "b9059512a61f32f53a208e3ac987e2cdc4ebdc508b7f2e4f2501615e875c293f"
+      },
+      {
+        "path": "contracts/fixtures/invalid/machine.duplicate-plan-id.trace.json",
+        "sha256": "ed5ecc5329dae1f1f557ad549f3edccca58c2db5d8f0e4aa1cf1c6dc7b286bab"
       },
       {
         "path": "contracts/fixtures/valid/machine.v4-diagnostic-evidence.trace.json",

@@ -1,0 +1,137 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+      "protocol": {
+        "name": "docwen.machine",
+        "major": 2,
+        "minor": 1
+      },
+      "client": {
+        "name": "DocWen Conformance Client",
+        "version": "1.0.0"
+      },
+      "features": {
+        "progress": true,
+        "cancellation": true
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "protocol": {
+        "name": "docwen.machine",
+        "major": 2,
+        "minor": 1
+      },
+      "server": {
+        "name": "DocWen",
+        "version": "0.9.0"
+      },
+      "features": {
+        "progress": true,
+        "cancellation": true
+      },
+      "methods": [
+        "initialize",
+        "capability/list",
+        "health/check",
+        "file/inspect",
+        "resource/list",
+        "gui/status",
+        "gui/activate",
+        "gui/open",
+        "task/plan",
+        "task/execute",
+        "task/cancel"
+      ],
+      "artifact_bundle_schema": "docwen.artifact_bundle.v3",
+      "max_concurrent_tasks": 1
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "task/plan",
+    "params": {
+      "capability_id": "convert.pdf.to_markdown",
+      "inputs": [
+        {
+          "input_id": "input.scan",
+          "kind": "resource",
+          "role": "source",
+          "logical_path": "scan.pdf",
+          "locator": {
+            "kind": "local_path",
+            "path": "D:\\requests\\42\\scan.pdf"
+          },
+          "media_type": "application/pdf",
+          "size_bytes": 8192,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "output": {
+        "staging_root": {
+          "kind": "local_path",
+          "path": "D:\\requests\\42\\output"
+        },
+        "staging_policy": "require_empty"
+      },
+      "options": {
+        "ocr_language": "chinese",
+        "preserve_resources": false,
+        "recognize_text": true
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "plan_id": "plan.ocr.001",
+      "capability_id": "convert.markdown_bound.to_docx",
+      "effective_options": {
+        "ocr_language": "chinese",
+        "preserve_resources": false,
+        "recognize_text": true,
+        "image_mode": "file",
+        "render_dpi": 200
+      },
+      "output_shape": {
+        "cardinality": "many",
+        "artifact_kinds": [
+          "document",
+          "fragment",
+          "resource"
+        ],
+        "relation_types": [
+          "fragment_of",
+          "resource_of"
+        ],
+        "atomic_bundle": true,
+        "relation_payloads": [
+          "page_fragment",
+          "page_resource"
+        ]
+      },
+      "warnings": [],
+      "limitations": [
+        {
+          "severity": "warning",
+          "code": "physical_page_ocr.best_effort",
+          "message": "When OCR is enabled it is best effort: every physical page or frame retains an ordered fragment and typed status even when recognition is blank or unavailable."
+        },
+        {
+          "severity": "warning",
+          "code": "physical_page_ocr.consumer_owned_import",
+          "message": "The Bundle reports page and resource facts only; Node layout, basenames, and import strategy remain consumer-owned."
+        }
+      ],
+      "requires_confirmation": false
+    }
+  }
+]

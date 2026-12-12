@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -54,6 +55,9 @@ EXPECTED_SEMANTIC_CODES = {
         "duplicate_input_logical_path",
         "duplicate_request_id",
         "duplicate_task_id",
+        "duplicate_plan_id",
+        "plan_capability_mismatch",
+        "unknown_execute_plan",
         "input_slot_cardinality_mismatch",
         "input_slot_kind_mismatch",
         "input_slot_media_type_mismatch",
@@ -88,8 +92,8 @@ def test_machine_protocol_v2_contract_set_is_conformant() -> None:
     summary = validator.validate_contract_set(contracts_root)
 
     assert summary.schemas == 11
-    assert summary.valid_fixtures == 27
-    assert summary.invalid_fixtures == 81
+    assert summary.valid_fixtures == 28
+    assert summary.invalid_fixtures == 84
     manifest = validator_json(contracts_root / "conformance-manifest.json")
     assert {(record["name"], record["id"], record["path"]) for record in manifest["schemas"]} == {
         (
@@ -488,6 +492,55 @@ def test_trace_allows_2_0_to_reject_but_never_accept_direct_markdown_plan(capabi
     validator.validate_trace([init, reply, plan, denied], requires_terminal=False)
     with pytest.raises(validator.SemanticContractError, match="protocol_mismatch"):
         validator.validate_trace([init, reply, plan, accepted], requires_terminal=False)
+
+
+def test_trace_2_1_analysis_completes_with_the_canonical_analysis_file() -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    trace = validator_json(valid / "machine.markdown-analysis.trace.json")
+    init, reply, plan, issued, execute, accepted, terminal = trace
+    assert init == validator_json(valid / "machine.initialize.v2-1.request.json")
+    assert reply["result"]["protocol"] == init["params"]["protocol"]
+    assert plan["params"]["capability_id"] == "analyze.markdown_source.resources"
+    assert issued["result"]["plan_id"] == execute["params"]["plan_id"]
+    assert terminal["method"] == "task/completed"
+    assert terminal["params"]["task_id"] == accepted["result"]["task_id"]
+    [artifact] = terminal["params"]["bundle"]["artifacts"]
+    payload = (valid / "markdown-resource-requests.json").read_bytes()
+    assert artifact["size_bytes"] == len(payload)
+    assert artifact["sha256"] == hashlib.sha256(payload).hexdigest()
+    assert json.loads(payload)["source"]["sha256"] == plan["params"]["inputs"][0]["sha256"]
+
+
+def test_trace_only_accepts_plans_already_issued_at_request_time() -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    init, reply, plan, issued, execute, accepted, _ = validator_json(valid / "machine.markdown-analysis.trace.json")
+    with pytest.raises(validator.SemanticContractError, match="protocol_mismatch"):
+        validator.validate_trace([init, plan, reply, issued], requires_terminal=False)
+    for messages in (
+        [init, reply, execute, accepted],
+        [plan, execute, issued, accepted],
+        [init, reply, plan, execute, issued, accepted],
+    ):
+        with pytest.raises(validator.SemanticContractError, match="unknown_execute_plan"):
+            validator.validate_trace(messages, requires_terminal=False)
+
+
+def test_trace_rejected_execution_does_not_consume_a_plan_but_acceptance_does() -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    init, reply, plan, issued, execute, accepted, terminal = validator_json(
+        valid / "machine.markdown-analysis.trace.json"
+    )
+    retry = {**execute, "id": 5}
+    denied = {"jsonrpc": "2.0", "id": 5, "error": {"code": -32602, "message": "Task admission failed"}}
+    prefix = [init, reply, plan, issued]
+    validator.validate_trace([*prefix, retry, denied, execute, accepted, terminal], requires_terminal=True)
+    validator.validate_trace([*prefix, execute, accepted, terminal, retry, denied], requires_terminal=True)
+    second = {**accepted, "id": 5, "result": {"task_id": "task.second", "state": "accepted"}}
+    with pytest.raises(validator.SemanticContractError, match="unknown_execute_plan"):
+        validator.validate_trace([*prefix, execute, accepted, terminal, retry, second], requires_terminal=False)
 
 
 def test_typed_input_trace_rejects_in_stable_first_error_order() -> None:

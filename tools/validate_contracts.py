@@ -416,9 +416,14 @@ def validate_bundle(bundle: dict[str, Any]) -> None:
 def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -> None:
     """Validate request/response correlation and asynchronous task lifecycle semantics."""
 
-    pending_requests: dict[str | int, dict[str, Any]] = {}
+    pending_requests: dict[str | int, tuple[dict[str, Any], int, int | None]] = {}
     # Standalone trace fragments may omit initialization entirely.
     has_handshake = any(message.get("method") == "initialize" for message in messages)
+    # Execution-only excerpts have no planning history. Otherwise a plan must
+    # have been issued before the execute request, even with interleaved replies.
+    tracks_plans = has_handshake or any(message.get("method") == "task/plan" for message in messages)
+    issued_plans: dict[str, int] = {}
+    consumed_plans: set[str] = set()
     negotiated_minor: int | None = None
     used_request_ids: set[str | int] = set()
     accepted_tasks: set[str] = set()
@@ -426,7 +431,7 @@ def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -
     last_sequence: dict[str, int] = {}
     capabilities: dict[str, dict[str, Any]] = {}
 
-    for message in messages:
+    for position, message in enumerate(messages):
         method = message.get("method")
         message_id = message.get("id")
         if method is not None and "id" in message:
@@ -434,7 +439,7 @@ def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -
             if request_id in used_request_ids:
                 _fail("duplicate_request_id", f"request id {request_id!r} is reused within a trace")
             used_request_ids.add(request_id)
-            pending_requests[request_id] = message
+            pending_requests[request_id] = message, position, negotiated_minor
             if method == "task/plan":
                 _validate_task_plan_inputs(message["params"], capabilities)
             continue
@@ -443,12 +448,15 @@ def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -
             if message_id is None and "error" in message:
                 continue
             response_id = cast(str | int, message_id)
-            request = pending_requests.pop(response_id, None)
-            if request is None:
+            pending = pending_requests.pop(response_id, None)
+            if pending is None:
                 _fail("unmatched_response", f"response id {response_id!r} has no pending request")
             if "result" not in message:
                 continue
+            request, requested_at, request_minor = pending
             request_method = request["method"]
+            if has_handshake and request_method != "initialize" and request_minor is None:
+                _fail("protocol_mismatch", "successful requests require a completed initialize handshake")
             result = message["result"]
             if request_method == "initialize":
                 if negotiated_minor is not None:
@@ -457,17 +465,28 @@ def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -
                     _fail("protocol_mismatch", "initialize must echo the exact requested protocol")
                 negotiated_minor = result["protocol"]["minor"]
             if request_method == "task/plan":
-                planned = {request["params"]["capability_id"], result["capability_id"]}
-                if has_handshake and negotiated_minor != 1 and planned & MACHINE_2_1_CAPABILITIES:
+                capability_id = request["params"]["capability_id"]
+                if result["capability_id"] != capability_id:
+                    _fail("plan_capability_mismatch", "task/plan must echo the requested capability_id")
+                if has_handshake and request_minor != 1 and capability_id in MACHINE_2_1_CAPABILITIES:
                     _fail("protocol_mismatch", "Markdown analysis and bound export plans require Machine 2.1")
+                plan_id = result["plan_id"]
+                if plan_id in issued_plans:
+                    _fail("duplicate_plan_id", f"plan id {plan_id!r} was issued more than once")
+                issued_plans[plan_id] = position
             if request_method == "task/execute":
+                plan_id = request["params"]["plan_id"]
+                issued_before_request = issued_plans.get(plan_id, position) < requested_at
+                if (tracks_plans and not issued_before_request) or plan_id in consumed_plans:
+                    _fail("unknown_execute_plan", f"no unconsumed plan {plan_id!r} at task/execute")
+                consumed_plans.add(plan_id)
                 task_id = result["task_id"]
                 if task_id in accepted_tasks:
                     _fail("duplicate_task_id", f"task id {task_id!r} was accepted more than once")
                 accepted_tasks.add(task_id)
             if request_method == "capability/list":
                 capabilities = _validate_capability_list(result["capabilities"])
-                if has_handshake and negotiated_minor != 1 and MACHINE_2_1_CAPABILITIES.intersection(capabilities):
+                if has_handshake and request_minor != 1 and MACHINE_2_1_CAPABILITIES.intersection(capabilities):
                     _fail("protocol_mismatch", "Markdown analysis and bound export discovery requires Machine 2.1")
             if (
                 request_method == "task/cancel"

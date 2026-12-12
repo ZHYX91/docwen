@@ -147,10 +147,10 @@ accepted task.
    without a matching available capability is not executable through Machine. The full preconversion
    chain contributes dependencies and availability, and the optimizer owns its closed option schema.
 3. `task/plan` binds immutable typed input fingerprints, an existing empty request-owned local staging root, and
-   normalized options. It returns a `plan_id`, effective options, output shape, warnings, limitations, and any
-   confirmation requirement without starting conversion. Calling `task/execute` is the client's confirmation.
-4. `task/execute` accepts one plan and returns a `task_id`; progress and terminal notifications then use a
-   strictly increasing per-task `sequence`.
+   normalized options without starting conversion. The result echoes the exact requested `capability_id` and issues
+   a unique session `plan_id` with effective options, output shape, warnings, limitations and any confirmation requirement.
+4. `task/execute` confirms a previously returned `plan_id`. Acceptance consumes that plan once and returns a
+   `task_id`. Progress and terminal notifications then use a strictly increasing per-task `sequence`.
 5. `task/cancel` acknowledges the request. Cancellation is complete only after `task/cancelled`; a race may
    instead end in `task/completed` or `task/failed`, but never a second terminal notification.
 
@@ -355,8 +355,11 @@ Those choices are outside this contract.
 `conformance-manifest.json` inventories every schema and positive/negative fixture. Schema-invalid examples cover
 closed vocabularies and required terminal payloads. Schema-valid semantic-invalid Bundle fixtures cover every
 portable graph, ownership, ordering, locator, and entry invariant enforced by the offline and typed validators.
-Lifecycle traces cover request/response correlation, task acceptance, cancellation, progress, Bundle/task
-identity, and exactly-one-terminal honesty. Framing fixtures cover canonical headers, byte lengths, the message
+The [Machine 2.1 analysis trace](fixtures/valid/machine.markdown-analysis.trace.json) follows initialization
+through planning, acceptance and the completed analysis Bundle. Traces containing initialization or planning
+require an issued plan for every successful execution. Execution-only excerpts omit the prior plan history.
+Lifecycle checks also cover request/response correlation, cancellation, progress, Bundle/task identity and
+exactly one terminal event per accepted task. Framing fixtures cover canonical headers, byte lengths, the message
 size limit, and JSON-object payloads. A mismatched framing `expected_messages` oracle is fixture-harness
 corruption rather than an invalid protocol frame and is therefore covered only by a validator unit test.
 

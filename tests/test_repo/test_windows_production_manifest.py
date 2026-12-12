@@ -273,7 +273,7 @@ def test_machine_contract_files_pin_machine_and_markdown_evidence() -> None:
     manifest = production.read_manifest(MANIFEST)
     files = manifest["sourceContracts"]["machineContractFiles"]
     assert [item["path"] for item in files] == list(production.MACHINE_CONTRACT_PATHS)
-    assert len(files) == 58
+    assert len(files) == 62
     assert all(production.sha256_lf_source_file(ROOT / item["path"]) == item["sha256"] for item in files)
 
 
