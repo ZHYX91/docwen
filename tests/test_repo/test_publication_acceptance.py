@@ -106,6 +106,18 @@ class AdmissionGitHub(ClientGitHub):
             return {"full_name": REPOSITORY, "default_branch": "main"}
         if "/collaborators/" in path:
             return self.permission
+        if "/actions/artifacts?name=docwen-publish-claim-20-0&" in path:
+            return {
+                "total_count": 1,
+                "artifacts": [
+                    {
+                        "id": 91,
+                        "name": "docwen-publish-claim-20-0",
+                        "expired": False,
+                        "workflow_run": {"id": 90},
+                    }
+                ],
+            }
         if path.endswith("/artifacts/80"):
             return self.acceptance
         if "/runs/70/" in path:
@@ -318,6 +330,9 @@ def test_publish_cli_requires_complete_trusted_inputs_before_remote_writes(admis
     api = admission
     options = {
         "--artifact-id": "20",
+        "--claim-id": "91",
+        "--run-id": "90",
+        "--attempt": "1",
         "--artifact-digest": api.artifact["digest"],
         "--acceptance-artifact-id": "80",
         "--acceptance-artifact-digest": api.acceptance["digest"],

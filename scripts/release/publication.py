@@ -106,6 +106,29 @@ def verify_production_input(api: GitHub, args: argparse.Namespace, producer: dic
         return {"bytes": entry.file_size, "sha256": hashlib.sha256(bundle.read(entry)).hexdigest()}
 
 
+def check_publication_claim(
+    api: GitHub, *, candidate: int, progress: int | None, claim_id: int | None, run_id: int, attempt: int
+) -> None:
+    """The serialized workflow consumes each predecessor exactly once, including the initial dispatch."""
+    require(attempt == 1 and run_id > 0, "publication requires a new workflow dispatch")
+    name = f"docwen-publish-claim-{candidate}-{progress or 0}"
+    result = api.get(f"/repos/{api.repository}/actions/artifacts?name={name}&per_page=2")
+    records = result.get("artifacts")
+    require(isinstance(records, list) and result.get("total_count") == len(records), "ambiguous publication claims")
+    if claim_id is None:
+        require(not records, "publication input already consumed; resume from the latest progress")
+        return
+    require(len(records) == 1 and claim_id > 0, "missing or duplicate publication claim")
+    claim = records[0]
+    require(
+        claim.get("id") == claim_id
+        and claim.get("name") == name
+        and claim.get("expired") is False
+        and claim.get("workflow_run", {}).get("id") == run_id,
+        "publication claim does not belong to this run",
+    )
+
+
 def restore_progress(
     api: GitHub, *, artifact_id: int, digest: str, receipt: Path, commit: str, expected: dict[str, object] | None = None
 ) -> bytes:
@@ -294,6 +317,10 @@ def main(argv: list[str] | None = None) -> int:
         if operation == "verify":
             command.add_argument("--publication-binding")
         if operation == "publish":
+            command.add_argument("--run-id", type=int)
+            command.add_argument("--attempt", type=int)
+            command.add_argument("--claim-id", type=int)
+            command.add_argument("--prepare-only", action="store_true")
             command.add_argument("--resume-artifact-id", type=int)
             command.add_argument("--resume-artifact-digest", type=canonical_digest)
     args = parser.parse_args(argv)
@@ -397,6 +424,19 @@ def main(argv: list[str] | None = None) -> int:
                     "historical candidates have no acceptance binding",
                 )
             validate_receipt_path(args.directory, args.receipt)
+            if args.operation == "publish":
+                require(
+                    args.run_id and args.attempt and args.prepare_only == (args.claim_id is None),
+                    "publication requires workflow and claim identity",
+                )
+                check_publication_claim(
+                    api,
+                    candidate=args.artifact_id,
+                    progress=args.resume_artifact_id,
+                    claim_id=args.claim_id,
+                    run_id=args.run_id,
+                    attempt=args.attempt,
+                )
             restored_progress = None
             if args.operation == "publish" and args.resume_artifact_id is not None:
                 restored_progress = restore_progress(
@@ -436,7 +476,11 @@ def main(argv: list[str] | None = None) -> int:
                 session.expected_notes = notes
             if args.operation == "publish":
                 assert session.expected_notes is not None
-                result = session.publish(notes=session.expected_notes)
+                if args.prepare_only:
+                    session.prepare_publication()
+                    result = session.state
+                else:
+                    result = session.publish(notes=session.expected_notes)
             else:
                 session.verify_source()
                 session.verify_provenance()

@@ -616,18 +616,45 @@ jobs:
             --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA" \
             --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
             --directory "$RUNNER_TEMP/publication"
-      - name: Verify draft assets and publish immutable Release
-        id: publish_release
+      - name: Validate publication inputs before consuming the previous checkpoint
+        shell: bash
         run: |
           set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" -eq 1
           resume_args=()
           if [[ -n "$RESUME_ARTIFACT_ID" ]]; then
             resume_args=(--resume-artifact-id "$RESUME_ARTIFACT_ID" --resume-artifact-digest "$RESUME_DIGEST")
-          else
-            test "$GITHUB_RUN_ATTEMPT" -eq 1
+          fi
+          python scripts/release/publication.py publish --prepare-only \
+            --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
+            --directory "$RUNNER_TEMP/publication" --receipt "$RUNNER_TEMP/prepared.json" \
+            --acceptance-artifact-id "$ACCEPTANCE_ID" --acceptance-artifact-digest "$ACCEPTANCE_DIGEST" \
+            --notes CHANGELOG.md "${resume_args[@]}"
+      - name: Record single use of this publication input
+        id: claim
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: docwen-publish-claim-${{ inputs.artifact_id }}-${{ inputs.resume_artifact_id || '0' }}
+          path: ${{ runner.temp }}/prepared.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Verify draft assets and publish immutable Release
+        id: publish_release
+        shell: bash
+        env:
+          CLAIM_ID: ${{ steps.claim.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" -eq 1
+          resume_args=()
+          if [[ -n "$RESUME_ARTIFACT_ID" ]]; then
+            resume_args=(--resume-artifact-id "$RESUME_ARTIFACT_ID" --resume-artifact-digest "$RESUME_DIGEST")
           fi
           python scripts/release/publication.py publish \
             --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --claim-id "$CLAIM_ID" \
             --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
             --directory "$RUNNER_TEMP/publication" --receipt "$RUNNER_TEMP/publication-progress.json" \
             --acceptance-artifact-id "$ACCEPTANCE_ID" --acceptance-artifact-digest "$ACCEPTANCE_DIGEST" \

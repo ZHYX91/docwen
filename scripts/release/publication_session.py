@@ -538,7 +538,7 @@ class ReleaseSession:
 
         return read_with_retry(read, budget=read_budget(), allow_missing=True)
 
-    def publish(self, *, notes: str) -> dict[str, Any]:
+    def prepare_publication(self) -> None:
         require(self.manifest["schema"] == SCHEMA, "historical candidates are read-only")
         require(
             type(self.identity["artifactId"]) is int
@@ -566,6 +566,9 @@ class ReleaseSession:
         require(self.state.get("acceptanceSha256", subject) == subject, "original acceptance changed")
         self.save(acceptanceSha256=subject)
         self.verify_accepted_source()
+
+    def publish(self, *, notes: str) -> dict[str, Any]:
+        self.prepare_publication()
         self._admitted = True
         try:
             return self._publish_accepted(notes=notes)

@@ -118,6 +118,12 @@ def test_fetch_publish_and_independent_readback_reuse_one_exact_candidate(
         publication.main(
             [
                 "publish",
+                "--claim-id",
+                "91",
+                "--run-id",
+                "90",
+                "--attempt",
+                "1",
                 *common,
                 "--acceptance-artifact-id",
                 "80",

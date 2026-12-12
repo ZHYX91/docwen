@@ -307,8 +307,13 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
     assert '--client-artifact-id "$CLIENT_ID"' in _commands(verify)
     assert '--acceptance-artifact-digest "$ACCEPTANCE_DIGEST"' in _commands(publish)
     assert '--resume-artifact-digest "$RESUME_DIGEST"' in _commands(publish)
-    for job in (publish, post):
-        assert _commands(job).count('--artifact-digest "$ARTIFACT_DIGEST"') == 2
+    assert _commands(post).count('--artifact-digest "$ARTIFACT_DIGEST"') == 2
+    assert _commands(publish).count('--artifact-digest "$ARTIFACT_DIGEST"') == 3
+    assert _commands(publish).count('test "$GITHUB_RUN_ATTEMPT" -eq 1') == 2
+    assert "--prepare-only" in _commands(publish) and '--claim-id "$CLAIM_ID"' in _commands(publish)
+    claim = next(step for step in publish["steps"] if step.get("id") == "claim")
+    assert "inputs.resume_artifact_id" in claim["with"]["name"]
+    assert claim["with"]["if-no-files-found"] == "error"
     assert "publication.py assemble" in _commands(verify)
     assert "publication.py fetch" in _commands(publish)
     assert "publication.py publish" in _commands(publish)
