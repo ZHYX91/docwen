@@ -87,7 +87,7 @@ def peak_bytes() -> int:
 def measure(size: int) -> dict:
     from PySide6.QtCore import QEvent, QObject, qVersion
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QListView, QListWidget
+    from PySide6.QtWidgets import QListView, QListWidget, QWidget
 
     from docwen_gui.app import create_qapplication
     from docwen_gui.view_models.batch_list_vm import BatchListViewModel
@@ -115,12 +115,18 @@ def measure(size: int) -> dict:
 
     def exercise(n):
         vm = BatchListViewModel()
-        panel = BatchList(view_model=vm)
+        # The production list is a child pane. A top-level window can be
+        # clamped to its layout's minimum width by the native window manager.
+        window = QWidget()
+        window.resize(560, 600)
+        panel = BatchList(view_model=vm, parent=window)
         panel.resize(560, 600)
-        panel.show()
-        if not QTest.qWaitForWindowExposed(panel):
+        window.show()
+        if not QTest.qWaitForWindowExposed(window):
             raise RuntimeError("Batch panel not exposed")
         QTest.qWait(50)
+        if panel.width() != 560 or panel.height() != 600:
+            raise RuntimeError(f"Expected initial 560x600 panel, got {panel.width()}x{panel.height()}")
         (view,) = [v for v in panel.findChildren(QListView) if v.isVisible() and v.property("batchCategory") == "text"]
         viewport = view.viewport()
         paints = PaintCounter()
@@ -155,8 +161,8 @@ def measure(size: int) -> dict:
         for width in WIDTHS:
             QTest.qWait(50)
             resize.append(respond(lambda w=width: panel.resize(w, 600)))
-            if panel.width() != width:
-                raise RuntimeError("Unexpected window size")
+            if panel.width() != width or panel.height() != 600:
+                raise RuntimeError(f"Expected {width}x600 panel, got {panel.width()}x{panel.height()}")
         bar = view.verticalScrollBar()
         for percent in SCROLL_PERCENT:
             QTest.qWait(50)
@@ -166,8 +172,8 @@ def measure(size: int) -> dict:
             scroll.append(respond(lambda value=target: bar.setValue(value)))
             if bar.value() != target:
                 raise RuntimeError("Unexpected scroll position")
-        panel.close()
-        panel.deleteLater()
+        window.close()
+        window.deleteLater()
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         return {"first_ms": first, "ready_ms": ready, "resize_ms": resize, "scroll_ms": scroll}
 
