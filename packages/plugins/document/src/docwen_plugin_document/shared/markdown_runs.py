@@ -22,7 +22,7 @@ from docwen_core.docx_semantics_v3 import resource_less_image_marker
 from docwen_core.links import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.markdown_math import match_formula
 from docwen_core.text.markdown_literal import escape_markdown_literal
-from docwen_plugin_document.shared.block_content import inline_children
+from docwen_plugin_document.shared.block_content import UNSUPPORTED_INLINE, inline_children
 from docwen_plugin_document.shared.word_metadata import run_metadata_is_valid
 
 if TYPE_CHECKING:
@@ -900,6 +900,8 @@ def _render_paragraph_run_segments(
             tag = child.tag.split("}")[-1] if child.tag and "}" in child.tag else (child.tag or "")
             if tag == "t" and child.text is not None:
                 text_parts.append(child.text)
+            elif child.tag in UNSUPPORTED_INLINE and observe_inline:
+                observe_inline("unsupported_content", child, "")
             elif tag in ("drawing", "pict") and image_renderer is not None and not literal_text:
                 _flush_text()
                 image = image_renderer(child)

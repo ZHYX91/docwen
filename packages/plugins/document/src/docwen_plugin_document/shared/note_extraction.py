@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 
@@ -14,7 +14,7 @@ from docwen_core.docx_bookmarks import build_docx_bookmark_inventory, prove_book
 from docwen_core.docx_package_parts import DocxPackageParts, DocxPartError
 from docwen_core.docx_parsing.format_features import DocxMarkdownSyntaxConfig, StyleDetectorConfig
 from docwen_core.docx_parsing.xml_ns import NS_W
-from docwen_plugin_document.shared.block_content import block_children, unsupported_alternate
+from docwen_plugin_document.shared.block_content import block_children, inline_children, unsupported_content
 from docwen_plugin_document.shared.markdown_runs import (
     _run_is_hidden,
     render_paragraph_runs,
@@ -22,6 +22,22 @@ from docwen_plugin_document.shared.markdown_runs import (
 from docwen_plugin_document.shared.note_target_structure import NOTE_WRAPPERS, is_pure_note_target
 
 NoteImageRenderer = Callable[[Any, Any, list[str]], str]
+_NOTE_CONTAINERS = {f"{{{NS_W}}}{tag}" for tag in ("tbl", "object", "txbxContent")}
+
+
+def _note_payload(node: Any, doc: Any) -> Iterator[Any]:
+    """Visit only selected content, stopping at each unsupported container."""
+    if node.tag in {f"{{{NS_W}}}del", f"{{{NS_W}}}moveFrom"} or (
+        node.tag == f"{{{NS_W}}}r" and _run_is_hidden(node, doc)
+    ):
+        return
+    if not isinstance(node.tag, str):
+        return
+    yield node
+    if node.tag in _NOTE_CONTAINERS:
+        return
+    for child in inline_children(node):
+        yield from _note_payload(child, doc)
 
 
 def _extract_notes_with_status(
@@ -88,11 +104,11 @@ def _extract_notes_with_status(
     notes: dict[int, str] = {}
     projection_loss = False
 
-    def missing_branch(element: Any) -> None:
+    def report_loss(element: Any) -> None:
         nonlocal projection_loss
         projection_loss = True
         if diagnostics is not None:
-            diagnostics.append(unsupported_alternate(element, source_part))
+            diagnostics.append(unsupported_content(element, source_part))
 
     def render_image(element: Any, after: list[str]) -> str:
         nonlocal projection_loss
@@ -116,19 +132,17 @@ def _extract_notes_with_status(
             continue
         if _is_system_note(note_elem, w_ns):
             continue
-        blocks = tuple(block_children(note_elem, missing_branch, paragraphs_only=True))
+        blocks = tuple(block_children(note_elem, report_loss, paragraphs_only=True))
         # Only paragraphs are projected as note blocks. Report unhandled
         # containers even when neighbouring text makes the definition nonempty.
-        for embed in (
-            element
-            for block in blocks
-            for element in block.iter(f"{{{w_ns}}}tbl", f"{{{w_ns}}}object", f"{{{w_ns}}}txbxContent")
-        ):
-            if any(
-                ancestor.tag in {f"{{{w_ns}}}del", f"{{{w_ns}}}moveFrom"}
-                or (ancestor.tag == f"{{{w_ns}}}r" and _run_is_hidden(ancestor, doc))
-                for ancestor in embed.iterancestors()
-            ):
+        nontext_payload = False
+        for embed in (element for block in blocks for element in _note_payload(block, doc)):
+            if etree.QName(embed).localname in {"drawing", "pict", "object", "tbl", "sym", "oMath", "oMathPara"}:
+                nontext_payload = True
+            if embed.tag == f"{{{w_ns}}}sym":
+                report_loss(embed)
+                continue
+            if embed.tag not in _NOTE_CONTAINERS:
                 continue
             projection_loss = True
             if diagnostics is not None:
@@ -155,17 +169,6 @@ def _extract_notes_with_status(
         )
         # A present empty definition is not unreadable and has lost no text.
         # Do not conflate it with an unsupported nontext-only note payload.
-        nontext_payload = any(
-            etree.QName(node).localname in {"drawing", "pict", "object", "tbl", "sym", "oMath", "oMathPara"}
-            for block in blocks
-            for node in block.iter()
-            if isinstance(node.tag, str)
-            and not any(
-                ancestor.tag in {f"{{{w_ns}}}del", f"{{{w_ns}}}moveFrom"}
-                or (ancestor.tag == f"{{{w_ns}}}r" and _run_is_hidden(ancestor, doc))
-                for ancestor in node.iterancestors()
-            )
-        )
         if content.strip() or not nontext_payload:
             notes[int(w_id_raw)] = content
     return notes, projection_loss

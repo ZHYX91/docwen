@@ -38,11 +38,10 @@ from docwen_core.models.semantic_document import (
     SemanticTableCellRole,
     SemanticText,
 )
-from docwen_plugin_document.shared.block_content import block_children, inline_children, unsupported_alternate
+from docwen_plugin_document.shared.block_content import block_children, inline_children, unsupported_content
 from docwen_plugin_document.shared.markdown_runs import render_paragraph_runs
 
 _BOX = qn("w:txbxContent")
-_UNSUPPORTED_EMBEDS = (qn("w:altChunk"), qn("w:object"))
 _PICTURES = (qn("a:blip"), "{urn:schemas-microsoft-com:vml}imagedata")
 
 
@@ -53,12 +52,11 @@ def _shape_payload(element: Any, paragraph: Any = None) -> Iterator[Any]:
     elif element.tag == _BOX:
         if any(
             child.tag in _PICTURES
-            or child.tag in _UNSUPPORTED_EMBEDS
-            or child.tag in (qn("w:t"), qn("w:tbl"), qn("m:oMath"))
+            or child.tag in (qn("w:t"), qn("w:tbl"), qn("m:oMath"), qn("w:altChunk"), qn("w:object"), qn("w:sym"))
             for child in element.iter()
         ):
             yield element
-    elif element.tag in (qn("w:del"), qn("w:moveFrom")) or (
+    elif element.tag in (qn("w:del"), qn("w:moveFrom"), qn("w:object")) or (
         element.tag == qn("w:r") and paragraph is not None and resolve_run_formatting(element, paragraph).hidden
     ):
         return
@@ -110,20 +108,10 @@ class DocxFlow:
             self.diagnostics.append(
                 ("DOCX-TEXTBOX-LAYOUT", "Floating textbox projected in reading order without page layout.", location)
             )
-            for embed in box.iter(*_UNSUPPORTED_EMBEDS):
-                if next(embed.iterancestors(_BOX)) is not box:
-                    continue
-                self.diagnostics.append(
-                    (
-                        "DOCX-TEXTBOX-UNSUPPORTED",
-                        "Embedded object or alternate content in a textbox could not be projected.",
-                        f"{para.part.partname}:{tree.getpath(embed)}",
-                    )
-                )
             yield from self.blocks(box)
 
     def _missing_branch(self, element: Any) -> None:
-        self.diagnostics.append(unsupported_alternate(element, self.parts[element.getroottree().getroot()]))
+        self.diagnostics.append(unsupported_content(element, self.parts[element.getroottree().getroot()]))
 
     def blocks(self, elements: Iterable[Any]) -> Iterator[Any]:
         for node in block_children(elements, self._missing_branch):
@@ -430,6 +418,9 @@ class DocxContent:
         links: list[tuple[int, str, SemanticDocxSource]] = []
 
         def observe(kind: str, element: Any, value: str) -> None:
+            if kind == "unsupported_content":
+                self.flow.diagnostics.append(unsupported_content(element, str(para.part.partname)))
+                return
             if kind == "unsupported_alternate":
                 self.flow.diagnostics.append(
                     (
