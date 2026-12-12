@@ -1,6 +1,10 @@
 // Adapted from DocWen for OpenClaw, MIT, Copyright (c) 2026 ZhengYX.
 import type { Bundle, JsonObject, Relation } from "./types.js";
 
+// Enforce the same document limits before stage access and during parsing.
+export const MARKDOWN_ANALYSIS_LIMIT_BYTES = 8 * 1024 * 1024;
+export const PROOFREAD_REPORT_LIMIT_BYTES = 16 * 1024 * 1024;
+
 export function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

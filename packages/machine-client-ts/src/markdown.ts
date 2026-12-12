@@ -1,5 +1,6 @@
 import { MarkdownError } from "./data-errors.js";
 import { isBytes } from "./bytes.js";
+import { MARKDOWN_ANALYSIS_LIMIT_BYTES } from "./bundle-metadata.js";
 import { encodeJsonObject, parseJsonObject } from "./json.js";
 import { isMarkdownNavigation } from "./markdown-navigation.js";
 import { sourceSegments, toUtf16Ranges } from "./text.js";
@@ -9,7 +10,7 @@ import { input } from "./wire-catalog.js";
 import { equal, object } from "./wire-values.js";
 
 export const MARKDOWN_SOURCE_LIMIT_BYTES = 32 * 1024 * 1024;
-export const MARKDOWN_ANALYSIS_LIMIT_BYTES = 8 * 1024 * 1024;
+export { MARKDOWN_ANALYSIS_LIMIT_BYTES };
 export const MARKDOWN_BINDING_LIMIT_BYTES = 4 * 1024 * 1024;
 const schema = "docwen.markdown_resource_requests.v1";
 const grammar = "docwen.markdown_semantics.v3";

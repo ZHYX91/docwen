@@ -6,8 +6,8 @@ export function invalid(message: string): Error {
   return Object.assign(new Error(message), { code: "invalid_bundle", validation: "invalid_semantic" });
 }
 
-function limit(): never {
-  throw Object.assign(new Error("Artifact Bundle exceeds the host limit."), { code: "bundle_limit" });
+export function limit(): never {
+  throw Object.assign(new Error("Artifact Bundle exceeds the allowed limit."), { code: "bundle_limit" });
 }
 
 function schemaError(message: string): Error {

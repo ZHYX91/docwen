@@ -1,13 +1,13 @@
 import { ProofreadError } from "./data-errors.js";
 import { isBytes } from "./bytes.js";
 // Adapted from DocWen Assistant and DocWen for OpenClaw, MIT, Copyright (c) 2026 ZhengYX.
-import { fields, IDENTIFIER, isJsonObject } from "./bundle-metadata.js";
+import { fields, IDENTIFIER, isJsonObject, PROOFREAD_REPORT_LIMIT_BYTES } from "./bundle-metadata.js";
 import { FrameError, parseJsonObject } from "./json.js";
 import { sourceLengthFor, TextError } from "./text.js";
 import type { TextOptions, VerifiedText } from "./text.js";
 import type { InputHandle, JsonObject } from "./types.js";
 
-export const PROOFREAD_REPORT_LIMIT_BYTES = 16 * 1024 * 1024;
+export { PROOFREAD_REPORT_LIMIT_BYTES };
 const schema = "docwen.proofread_report.v2";
 const locationContract = {
   id: "docwen.proofread-text-range", version: 1, coordinate_system: "unicode_code_point",

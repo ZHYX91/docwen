@@ -38,14 +38,14 @@ function evidence(item: JsonObject, length: number): void {
     check(identifier(fix_id) && !seen.has(fix_id));
     seen.add(fix_id);
     check(Array.isArray(edits) && edits.length >= 1 && edits.length <= 16);
-    let previous: Span | undefined;
+    let previousEnd = 0;
     for (const edit of edits) {
       const { range, replacement } = record(edit, ["range", "replacement"]);
       check(typeof replacement === "string" && replacement.length <= 8192 && [...replacement].length <= 4096);
       const next = span(range, length, true);
       check(next.start !== next.end || replacement.length > 0);
-      check(!previous || (next.start >= previous.end && next.start > previous.start));
-      previous = next;
+      check(next.start >= previousEnd);
+      previousEnd = next.end;
     }
   }
 }

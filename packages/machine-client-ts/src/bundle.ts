@@ -1,6 +1,6 @@
 import { diagnostics } from "./bundle-diagnostics.js";
-import { invalid, validateGraph } from "./bundle-graph.js";
-import { fields, natural } from "./bundle-metadata.js";
+import { invalid, limit, validateGraph } from "./bundle-graph.js";
+import { fields, MARKDOWN_ANALYSIS_LIMIT_BYTES, natural, PROOFREAD_REPORT_LIMIT_BYTES } from "./bundle-metadata.js";
 import type {
   Artifact, Bundle, BundleLimits, Capture, Diagnostic, JsonObject, Plan, PlanInput, ServerIdentity,
   SessionOptions, Stage, StagedBundle,
@@ -188,6 +188,9 @@ function output(bundle: Bundle, { request, plan }: Pick<Context, "request" | "pl
     if (shape.cardinality !== "one" || bundle.artifacts.length !== 1 || !selected ||
       selected.role !== role || selected.ordinal !== 0 || bundle.artifacts[0]!.kind !== kind ||
       bundle.artifacts[0]!.media_type !== media) throw invalid("Unexpected single-output entry.");
+    const bytes = bundle.artifacts[0]!.size_bytes;
+    if ((report && bytes > PROOFREAD_REPORT_LIMIT_BYTES) ||
+      (id === "analyze.markdown_source.resources" && bytes > MARKDOWN_ANALYSIS_LIMIT_BYTES)) limit();
     return;
   }
   const isPhysical = /^convert\.(pdf|ofd|xps|tiff)\.to_markdown$/u.test(id);
