@@ -812,9 +812,28 @@ class MainWindow(QWidget):
         self._sync_aggregate_availability()
 
     def _sync_aggregate_availability(self, *_args: object) -> None:
-        self._conversion_panel_vm.set_aggregate_counts(
-            {action: len(self._batch_list_vm.get_aggregate_file_list(action)) for action in _AGGREGATE_ACTIONS}
-        )
+        from docwen_gui.view_models._runtime_route_filter import RuntimeRouteSource, discover_runtime_route_choices
+
+        counts: dict[str, int] = {}
+        unavailable: set[str] = set()
+        for action in _AGGREGATE_ACTIONS:
+            paths = self._batch_list_vm.get_aggregate_file_list(action)
+            counts[action] = len(paths)
+            if len(paths) < 2:
+                continue
+            sources = tuple(
+                RuntimeRouteSource(entry.detected_format, entry.workflow_category)
+                for path in paths
+                if (entry := self._batch_list_vm.get_file_entry(path)) is not None
+            )
+            if (
+                len(sources) != len(paths)
+                or not discover_runtime_route_choices(
+                    self._view_model.controller, sources=sources, operation="action", action_name=action
+                ).choices
+            ):
+                unavailable.add(action)
+        self._conversion_panel_vm.set_aggregate_counts(counts, unavailable=frozenset(unavailable))
         self._sync_execution_context()
 
     def _sync_session_mutation_controls(self) -> None:
@@ -1501,6 +1520,7 @@ class MainWindow(QWidget):
     # ── ViewModel sync ──────────────────────────────────────────────
 
     def _sync_files_from_main_vm(self, file_refs: Sequence[FileRef]) -> None:
+        previous_contexts = self._file_contexts
         self._file_contexts = {
             path_key(ref.path): (
                 ref.format.lower(),
@@ -1537,6 +1557,9 @@ class MainWindow(QWidget):
             self._batch_list_vm.refresh_admission(ref)
 
         self._batch_list_vm.remove_files(list(current_paths - desired_paths))
+        # Reinspection can change a backend requirement without changing the file count.
+        if any(previous_contexts.get(key) != self._file_contexts[key] for key in current_paths & desired_paths):
+            self._sync_aggregate_availability()
 
         if file_refs:
             if not self._input_area_vm.selection_message:

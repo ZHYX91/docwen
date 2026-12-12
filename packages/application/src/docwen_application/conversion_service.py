@@ -112,6 +112,7 @@ class _PlanRecord:
     request: ConversionPlanRequest
     binding: CapabilityBinding
     analysis_sha256: str | None
+    runtime_state: _RuntimeCapabilityState
 
 
 @dataclass(slots=True)
@@ -168,19 +169,20 @@ class ConversionService:
 
     def plan(self, request: ConversionPlanRequest) -> ConversionPlan:
         request = deepcopy(request)
-        binding, effective_options, analysis = self._validate_plan_request(request)
+        binding, effective_options, analysis, state = self._validate_plan_request(request)
         plan = ConversionPlan(
             plan_id=f"plan.{uuid4().hex}",
             capability_id=request.capability_id,
             effective_options=effective_options,
             output_shape=binding.output_shape,
-            limitations=deepcopy(binding.limitations),
+            limitations=deepcopy((*binding.limitations, *state.limitations)),
         )
         record = _PlanRecord(
             public=deepcopy(plan),
             request=request,
             binding=deepcopy(binding),
             analysis_sha256=analysis.sha256 if analysis is not None else None,
+            runtime_state=state,
         )
         with self._lock:
             self._plans[plan.plan_id] = record
@@ -196,8 +198,8 @@ class ConversionService:
 
         task_id = task_id or f"task.{uuid4().hex}"
         self._validate_identifier(task_id, field_name="task_id")
-        binding, effective_options, _ = self._validate_plan_request(
-            record.request, expected_sha256=record.analysis_sha256
+        binding, effective_options, _, _ = self._validate_plan_request(
+            record.request, expected_sha256=record.analysis_sha256, expected_state=record.runtime_state
         )
         if binding != record.binding:
             raise ConversionServiceError("conflict", "capability_changed", "capability changed after planning")
@@ -308,9 +310,10 @@ class ConversionService:
             raise ConversionServiceError("internal", "analysis_plan_missing", "Missing Markdown plan.")
         try:
             token.check()
-            binding, effective, analysis = self._validate_plan_request(
+            binding, effective, analysis, _ = self._validate_plan_request(
                 record.request,
                 expected_sha256=record.analysis_sha256,
+                expected_state=record.runtime_state,
                 cancellation_check=token.check,
             )
             if analysis is None or binding != record.binding or effective != record.public.effective_options:
@@ -525,8 +528,9 @@ class ConversionService:
         request: ConversionPlanRequest,
         *,
         expected_sha256: str | None = None,
+        expected_state: _RuntimeCapabilityState | None = None,
         cancellation_check: Callable[[], None] | None = None,
-    ) -> tuple[CapabilityBinding, dict[str, Any], MarkdownAnalysis | None]:
+    ) -> tuple[CapabilityBinding, dict[str, Any], MarkdownAnalysis | None, _RuntimeCapabilityState]:
         discovery = self._discover_runtime()
         binding = next((item for item in discovery.bindings if item.capability_id == request.capability_id), None)
         if binding is None:
@@ -549,6 +553,10 @@ class ConversionService:
                 "capability_unavailable",
                 f"capability is unavailable in the active runtime: {binding.capability_id}",
                 details={"missing_required_dependencies": missing},
+            )
+        if expected_state is not None and runtime_state != expected_state:
+            raise ConversionServiceError(
+                "conflict", "capability_changed", "Runtime dependencies or limitations changed. Plan again."
             )
         input_ids = [handle.input_id for handle in request.inputs]
         if len(input_ids) != len(set(input_ids)):
@@ -643,7 +651,7 @@ class ConversionService:
         if resolved:
             self._validate_resolved_numbering_inputs(resources["neutral_document"], resources["numbering_export_plan"])
         self._validate_empty_staging_root(request.output.staging_root)
-        return binding, effective_options, analysis
+        return binding, effective_options, analysis, runtime_state
 
     def _read_resolved_resource(self, handle: LocalInputHandle) -> bytes:
         """Validate exactly the bytes the parser consumes, without reopening the source."""
@@ -764,26 +772,30 @@ class ConversionService:
             )
             for dependency_id in dependency_ids
         )
-        route_limitations = (
-            tuple(
-                {
-                    "severity": "warning",
-                    "code": "runtime_route_limitation",
-                    "message": message,
-                }
-                for route in routes
-                for message in route.limitations
-                if message.strip()
-            )
-            if binding.project_runtime_limitations
-            else ()
+        messages = [
+            message
+            for route in routes
+            for message in route.limitations
+            if binding.project_runtime_limitations and message.strip()
+        ]
+        # Narrow bindings can suppress general route guidance. Still disclose
+        # missing optional dependencies that apply to this specific capability.
+        missing_optional = [
+            item["dependency_id"] for item in dependencies if not item["required"] and not item["available"]
+        ]
+        for dependency_id in missing_optional:
+            message = f"optional_capability_unavailable:{dependency_id}"
+            if message not in messages:
+                messages.append(message)
+        route_limitations = tuple(
+            {"severity": "warning", "code": "runtime_route_limitation", "message": message} for message in messages
         )
         route_available = plan.available and not any(
             dependency["required"] and not dependency["available"] for dependency in dependencies
         )
         if not route_available:
             availability: Literal["available", "limited", "unavailable"] = "unavailable"
-        elif any(not dependency["required"] and not dependency["available"] for dependency in dependencies):
+        elif missing_optional:
             availability = "limited"
         else:
             availability = "available"

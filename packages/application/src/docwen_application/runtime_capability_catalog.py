@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, Literal, NoReturn, cast
 
@@ -48,6 +48,22 @@ class RuntimeRoute:
     optional_capabilities: tuple[str, ...] = ()
     limitations: tuple[str, ...] = ()
     options_schema: dict[str, Any] | None = field(default=None, hash=False, repr=False)
+    input_requirements: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+    def for_input(self, detected_format: str, gates: Mapping[str, bool]) -> RuntimeRoute:
+        """Keep one route identity while requiring the backend for this admitted format."""
+        extra = next((ids for fmt, ids in self.input_requirements if fmt == detected_format), ())
+        if not extra:
+            return self
+        missing = tuple(gate for gate in extra if not gates.get(gate, False))
+        return replace(
+            self,
+            available=self.available and not missing,
+            state="unavailable" if missing else self.state,
+            required_capabilities=tuple(dict.fromkeys((*self.required_capabilities, *extra))),
+            optional_capabilities=tuple(gate for gate in self.optional_capabilities if gate not in extra),
+            limitations=(*self.limitations, *(f"required_capability_unavailable:{gate}" for gate in missing)),
+        )
 
     @property
     def signature(self) -> tuple[RouteOperation, str, str]:
@@ -99,7 +115,7 @@ class RuntimeCapabilityCatalog:
                 if route.signature in signatures:
                     continue
                 signatures.add(route.signature)
-                routes.append(route)
+                routes.append(route.for_input(detected_format, self.gates))
         return tuple(routes)
 
     def matching_routes(
@@ -118,7 +134,7 @@ class RuntimeCapabilityCatalog:
             if source is None:
                 continue
             matches = tuple(
-                route
+                route.for_input(detected_format, self.gates)
                 for route in source.routes
                 if route.operation == operation and route.action_name == action_name and route.target == target
             )
@@ -176,7 +192,7 @@ class RuntimeCapabilityCatalog:
                 _fail(
                     f"Runtime capability discovery returned ambiguous targets for {source_id} (action={action_name!r})."
                 )
-            return matches[0]
+            return matches[0].for_input(detected_format, self.gates)
         return None
 
     def options_for_route(self, route_id: str) -> tuple[str, ...]:
@@ -208,8 +224,8 @@ def _parse_route(raw: object, *, source_id: str, source_category: str) -> Runtim
     if available != (state != "unavailable"):
         _fail(f"Runtime capability discovery returned inconsistent route state: {route_id}")
 
-    def names(key: str) -> tuple[str, ...]:
-        items = raw.get(key, [] if key != "options" else None)
+    def names(key: str, fields: Mapping[str, object] = raw) -> tuple[str, ...]:
+        items = fields.get(key, [] if key != "options" else None)
         if (
             not isinstance(items, list)
             or not all(isinstance(item, str) and item for item in items)
@@ -218,6 +234,9 @@ def _parse_route(raw: object, *, source_id: str, source_category: str) -> Runtim
             _fail(f"Runtime capability discovery returned invalid route {key}: {route_id}")
         return tuple(items)
 
+    requirements = raw.get("input_requirements", {})
+    if not isinstance(requirements, dict):
+        _fail(f"Runtime capability discovery returned invalid input requirements: {route_id}")
     schema = raw.get("options_schema")
     if schema is not None and not isinstance(schema, dict):
         _fail(f"Runtime capability discovery returned invalid route options_schema: {route_id}")
@@ -235,6 +254,7 @@ def _parse_route(raw: object, *, source_id: str, source_category: str) -> Runtim
         optional_capabilities=names("optional_capabilities"),
         limitations=names("limitations"),
         options_schema=deepcopy(schema),
+        input_requirements=tuple((_text(fmt, field="input format"), names(fmt, requirements)) for fmt in requirements),
     )
 
 
