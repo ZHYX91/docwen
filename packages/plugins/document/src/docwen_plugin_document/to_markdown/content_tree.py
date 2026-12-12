@@ -38,7 +38,7 @@ from docwen_core.models.semantic_document import (
     SemanticTableCellRole,
     SemanticText,
 )
-from docwen_plugin_document.shared.block_content import block_children, unsupported_alternate
+from docwen_plugin_document.shared.block_content import block_children, inline_children, unsupported_alternate
 from docwen_plugin_document.shared.markdown_runs import render_paragraph_runs
 
 _BOX = qn("w:txbxContent")
@@ -62,14 +62,8 @@ def _shape_payload(element: Any, paragraph: Any = None) -> Iterator[Any]:
         element.tag == qn("w:r") and paragraph is not None and resolve_run_formatting(element, paragraph).hidden
     ):
         return
-    elif element.tag == "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent":
-        for branch in element:
-            nodes = tuple(_shape_payload(branch, paragraph))
-            if nodes:
-                yield from nodes
-                return
     else:
-        for child in element:
+        for child in inline_children(element):
             yield from _shape_payload(child, paragraph)
 
 
@@ -400,6 +394,15 @@ class DocxContent:
         links: list[tuple[int, str, SemanticDocxSource]] = []
 
         def observe(kind: str, element: Any, value: str) -> None:
+            if kind == "unsupported_alternate":
+                self.flow.diagnostics.append(
+                    (
+                        "DOCX-INLINE-ALTERNATE-UNSUPPORTED",
+                        "No supported inline content was available in the alternate representations.",
+                        f"{para.part.partname}:{element.getroottree().getpath(element)}",
+                    )
+                )
+                return
             if kind == "end_link":
                 start, target, origin = links.pop()
                 if len(inlines) > start and not links:
@@ -448,9 +451,7 @@ class DocxContent:
         def drawing(element: Any) -> str:
             selected = self.drawing_inlines(node, element, para.part, bool(links))
             inlines.extend(selected)
-            # The shared run visitor uses nonempty selections to skip a fallback
-            # branch. This value never enters a rendered document.
-            return "\ufffc" if selected else ""
+            return ""
 
         render_paragraph_runs(
             para,

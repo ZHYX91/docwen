@@ -22,6 +22,7 @@ from docwen_core.docx_semantics_v3 import resource_less_image_marker
 from docwen_core.links import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.markdown_math import match_formula
 from docwen_core.text.markdown_literal import escape_markdown_literal
+from docwen_plugin_document.shared.block_content import inline_children
 from docwen_plugin_document.shared.word_metadata import run_metadata_is_valid
 
 if TYPE_CHECKING:
@@ -717,8 +718,12 @@ def _render_paragraph_run_segments(
                 else:
                     _parts().append("\n")
 
+    def _missing_inline(alternate: Any) -> None:
+        if observe_inline:
+            observe_inline("unsupported_alternate", alternate, "")
+
     def _process_children(parent: Any, *, allow_field_links: bool = True) -> None:
-        children = list(parent)
+        children = list(inline_children(parent, _missing_inline))
         consumed_through = -1
         field_depth = 0
         for index, child in enumerate(children):
@@ -812,27 +817,6 @@ def _render_paragraph_run_segments(
                     # Pass through raw text; formula rendering is external.
                     for text_element in child.iter(f"{{{NS_W}}}t"):
                         _append(text_element.text or "")
-            elif tag == "AlternateContent":
-                # A modern Choice and compatibility Fallback normally encode
-                # the same visible content.  Select one effective branch so we
-                # neither drop the wrapper nor duplicate its payload.  If a
-                # Choice has no content understood by this renderer, try the
-                # next Choice and finally Fallback.
-                branches: dict[str, list[Any]] = {"Choice": [], "Fallback": []}
-                for branch in child:
-                    branch_tag = branch.tag.split("}")[-1] if branch.tag and "}" in branch.tag else (branch.tag or "")
-                    if branch_tag in branches:
-                        branches[branch_tag].append(branch)
-                for branch_kind in ("Choice", "Fallback"):
-                    branch_rendered = False
-                    for branch in branches[branch_kind]:
-                        before = [list(segment) for segment in segments]
-                        _process_children(branch, allow_field_links=allow_field_links and field_depth == 0)
-                        if segments != before:
-                            branch_rendered = True
-                            break
-                    if branch_rendered:
-                        break
 
     def _append_run_text(run: Any, text: str) -> None:
         if observe_inline:
@@ -906,7 +890,7 @@ def _render_paragraph_run_segments(
                 _append_run_text(run, "".join(text_parts))
                 text_parts.clear()
 
-        for child in run:
+        for child in inline_children(run, _missing_inline):
             if child in covered_nodes:
                 _flush_text()
                 reference = spans.get(child)
@@ -916,7 +900,7 @@ def _render_paragraph_run_segments(
             tag = child.tag.split("}")[-1] if child.tag and "}" in child.tag else (child.tag or "")
             if tag == "t" and child.text is not None:
                 text_parts.append(child.text)
-            elif tag in ("drawing", "pict", "AlternateContent") and image_renderer is not None and not literal_text:
+            elif tag in ("drawing", "pict") and image_renderer is not None and not literal_text:
                 _flush_text()
                 image = image_renderer(child)
                 if "\n" in image and _parts():

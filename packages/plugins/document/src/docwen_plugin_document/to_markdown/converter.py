@@ -712,7 +712,8 @@ class DocxToMarkdownConverter:
 
         def is_image_caption_carrier(element: Any) -> bool:
             return element.tag == qn("w:p") and (
-                resource_less_image_marker(element) is not None or has_image_relationship(element)
+                resource_less_image_marker(element) is not None
+                or any(has_image_relationship(item) for item in visible_pictures(element))
             )
 
         if preserve_resources and export_modes["image_extraction_mode"] == "omit":
@@ -744,11 +745,7 @@ class DocxToMarkdownConverter:
                 semantic_table_captions[caption.target_id] = (caption_index, caption)
             elif caption.kind == "figure" and caption_index > 0:
                 previous = body_elements[caption_index - 1]
-                previous_tag = previous.tag.split("}")[-1] if "}" in previous.tag else previous.tag
-                if previous_tag == "p" and (
-                    previous.find(f".//{qn('w:drawing')}") is not None
-                    or previous.find(f".//{qn('w:pict')}") is not None
-                ):
+                if is_image_caption_carrier(previous):
                     object_index = caption_index - 1
             if object_index is not None:
                 semantic_caption_by_object_index[object_index] = caption

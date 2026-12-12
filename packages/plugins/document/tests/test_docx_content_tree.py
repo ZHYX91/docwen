@@ -566,3 +566,113 @@ def test_block_alternate_in_secondary_story_ignores_discarded_branch(tmp_path, s
         doc.part.relate_to(part, RT.FOOTNOTES if story == "footnote" else RT.ENDNOTES)
     output = _convert_document_fixture_to_markdown(tmp_path, doc, request_id=story)
     assert output.count("preferred") == 1 and "discarded" not in output
+
+
+@pytest.mark.parametrize("carrier", ["paragraph", "run"])
+@pytest.mark.parametrize("selected", ["choice", "fallback", "none"])
+@pytest.mark.parametrize("keep", [True, False])
+def test_inline_alternate_is_selected_before_text_images_and_ocr(tmp_path, monkeypatch, trees, carrier, selected, keep):
+    from copy import deepcopy
+
+    from lxml import etree
+
+    from docwen_core.docx_parsing.xml_ns import NS_MC
+    from docwen_plugin_document.to_markdown.content_tree import visible_pictures
+
+    from ._request_scoped_docx_policy_support import DocumentPlugin, _context, _markdown_from_result
+
+    doc = Document()
+    pic = tmp_path / "native.png"
+    Image.new("RGB", (3, 3)).save(pic)
+    para = doc.add_paragraph("before ")
+    run = para.add_run()
+    run.add_picture(str(pic))
+    [drawing] = run._r.xpath("./w:drawing")
+    run._r.remove(drawing)
+    [blip] = list(visible_pictures(drawing))
+    rid = blip.get(qn("r:embed"))
+    alternate = etree.SubElement(
+        para._p if carrier == "paragraph" else run._r,
+        f"{{{NS_MC}}}AlternateContent",
+        nsmap={"mc": NS_MC, "other": "urn:unsupported"},
+    )
+    for label in ("choice", "fallback"):
+        if label == "fallback" and selected == "none":
+            continue
+        branch = etree.SubElement(alternate, f"{{{NS_MC}}}{label.title()}")
+        if label == "choice":
+            branch.set("Requires", "w14" if selected == label else "w14 other")
+        receiver = etree.SubElement(branch, qn("w:r")) if carrier == "paragraph" else branch
+        etree.SubElement(receiver, qn("w:t")).text = label
+        image = deepcopy(drawing)
+        if selected != label:
+            [bad] = list(visible_pictures(image))
+            bad.set(qn("r:embed"), "rIdMissing")
+        receiver.append(image)
+    para.add_run(" after")
+    assert [item.get(qn("r:embed")) for item in visible_pictures(alternate)] == ([] if selected == "none" else [rid])
+    source = tmp_path / "inline.docx"
+    doc.save(str(source))
+    calls = []
+
+    def recognize(*args, **kwargs):
+        calls.append(1)
+        return ocr.OcrOutcome(ocr.OcrStatus.SUCCESS, text="recognized")
+
+    monkeypatch.setattr(ocr, "run_ocr_outcome", recognize)
+    result = DocumentPlugin().convert(
+        _context(
+            tmp_path,
+            source,
+            request_id="branch",
+            config={},
+            options={"to_md_keep_images": keep, "to_md_enable_ocr": True, "ocr_placement": "main_md"},
+        )
+    )
+    output = _markdown_from_result(result)
+    tree = index_semantic_document(trees[0])
+    nodes = [item for item in tree.nodes if isinstance(item, SemanticImage)]
+    text = "".join(item.value for item in tree.nodes if isinstance(item, SemanticText))
+    assert "before" in output and "after" in output
+    for label in ("choice", "fallback"):
+        assert (label in text) == (label in output) == (label == selected)
+    if selected == "none":
+        assert not nodes and not calls
+        [loss] = [item for item in result.diagnostics if item.code == "DOCX-INLINE-ALTERNATE-UNSUPPORTED"]
+        assert "AlternateContent" in loss.location
+        return
+    [node] = nodes
+    assert isinstance(node.source, SemanticDocxSource) and node.source.relationship_id == rid
+    assert calls == [1] and output.count("recognized") == 1
+    assert len([a for a in result.artifacts if a.kind == "image"]) == int(keep)
+
+
+@pytest.mark.parametrize("carrier", ["paragraph", "run"])
+def test_omitted_image_choice_never_substitutes_fallback_prose(tmp_path, trees, carrier):
+    from lxml import etree
+
+    from docwen_core.docx_parsing.xml_ns import NS_MC
+
+    png = tmp_path / "badge.png"
+    Image.new("RGB", (2, 3)).save(png)
+    doc = Document()
+    para = doc.add_paragraph("visible")
+    run = para.add_run()
+    run.add_picture(str(png))
+    [drawing] = run._r.xpath("./w:drawing")
+    parent = para._p if carrier == "paragraph" else run._r
+    alternate = etree.SubElement(parent, f"{{{NS_MC}}}AlternateContent")
+    choice = etree.SubElement(alternate, f"{{{NS_MC}}}Choice", Requires="wp")
+    fallback = etree.SubElement(alternate, f"{{{NS_MC}}}Fallback")
+    if carrier == "paragraph":
+        choice = etree.SubElement(choice, qn("w:r"))
+        fallback = etree.SubElement(fallback, qn("w:r"))
+    choice.append(drawing)
+    etree.SubElement(fallback, qn("w:t")).text = "discarded"
+    output = _convert_document_fixture_to_markdown(
+        tmp_path, doc, request_id="omit", options={"to_md_keep_images": False, "to_md_enable_ocr": False}
+    )
+    nodes = index_semantic_document(trees[0]).nodes
+    assert len([item for item in nodes if isinstance(item, SemanticImage)]) == 1
+    assert "visible" in output and "discarded" not in output
+    assert not any(isinstance(item, SemanticText) and "discarded" in item.value for item in nodes)

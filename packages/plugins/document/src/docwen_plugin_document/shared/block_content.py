@@ -1,4 +1,4 @@
-"""Select native Word block occurrences without detaching XML from its part."""
+"""Select native Word block and inline occurrences without detaching XML from its part."""
 
 from __future__ import annotations
 
@@ -24,6 +24,58 @@ _SUPPORTED = {
 }
 
 
+_INLINE_CONTENT = {
+    qn(tag)
+    for tag in (
+        "w:tab",
+        "w:br",
+        "w:cr",
+        "w:noBreakHyphen",
+        "w:softHyphen",
+        "w:footnoteReference",
+        "w:endnoteReference",
+        "w:tbl",
+        "m:oMath",
+        "m:oMathPara",
+        "a:blip",
+    )
+} | {f"{{{NSMAP_WPV['v']}}}imagedata"}
+
+
+def _compatible_branches(element: Any) -> Iterator[Any]:
+    for branch in element.iterchildren(_CHOICE):
+        if all(branch.nsmap.get(prefix) in _SUPPORTED for prefix in branch.get("Requires", "").split()):
+            yield branch
+    yield from element.iterchildren(_FALLBACK)
+
+
+def _has_inline_content(node: Any) -> bool:
+    if node.tag in _INLINE_CONTENT:
+        return True
+    if node.tag == qn("w:t"):
+        return bool(node.text)
+    if node.tag in (qn("w:del"), qn("w:moveFrom"), qn("w:rPr")):
+        return False
+    if node.tag == _ALTERNATE:
+        return any(_has_inline_content(branch) for branch in _compatible_branches(node))
+    return any(_has_inline_content(child) for child in node)
+
+
+def inline_children(parent: Any, missing: Callable[[Any], None] | None = None) -> Iterator[Any]:
+    """Resolve compatibility before visiting text or media, independently of output settings."""
+    for child in (parent,) if parent.tag == _ALTERNATE else parent:
+        if child.tag != _ALTERNATE:
+            yield child
+            continue
+        for branch in _compatible_branches(child):
+            if _has_inline_content(branch):
+                yield from inline_children(branch, missing)
+                break
+        else:
+            if missing:
+                missing(child)
+
+
 def unsupported_alternate(element: Any, part: str) -> tuple[str, str, str]:
     return (
         "DOCX-BLOCK-ALTERNATE-UNSUPPORTED",
@@ -45,11 +97,7 @@ def block_children(
         elif element.tag in _WRAPPERS:
             yield from block_children(element, missing, paragraphs_only=paragraphs_only)
         elif element.tag == _ALTERNATE:
-            for branch in (*element.iterchildren(_CHOICE), *element.iterchildren(_FALLBACK)):
-                if branch.tag == _CHOICE and any(
-                    branch.nsmap.get(prefix) not in _SUPPORTED for prefix in branch.get("Requires", "").split()
-                ):
-                    continue
+            for branch in _compatible_branches(element):
                 # Do not publish diagnostics from a discarded Choice.
                 losses: list[Any] = []
                 selected = tuple(block_children(branch, losses.append, paragraphs_only=paragraphs_only))
