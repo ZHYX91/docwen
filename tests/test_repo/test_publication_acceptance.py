@@ -310,10 +310,11 @@ def test_resume_rejects_another_attested_declaration(admission, tmp_path):
         "resume-id",
         "resume-digest",
         "expired",
+        "valid",
         "receipt-only",
     ],
 )
-def test_publish_cli_rejects_missing_or_untrusted_inputs_without_remote_writes(admission, tmp_path, fault):
+def test_publish_cli_requires_complete_trusted_inputs_before_remote_writes(admission, tmp_path, fault, capsys):
     api = admission
     options = {
         "--artifact-id": "20",
@@ -339,7 +340,7 @@ def test_publish_cli_rejects_missing_or_untrusted_inputs_without_remote_writes(a
     if fault == "receipt-only":
         receipt.write_bytes(canonical_json({"stage": "candidate-verified", "provenance": "verified"}))
     notes = tmp_path / "CHANGELOG.md"
-    notes.write_text(f"## {VERSION}\\nrelease", encoding="utf-8")
+    notes.write_text(f"## {VERSION}\nrelease", encoding="utf-8")
     args = [
         "publish",
         "--repository",
@@ -355,7 +356,16 @@ def test_publish_cli_rejects_missing_or_untrusted_inputs_without_remote_writes(a
         "--notes",
         str(notes),
     ]
-    assert publication.main(args + [item for pair in options.items() for item in pair]) == 1
+    result = publication.main(args + [item for pair in options.items() for item in pair])
+    if fault == "valid":
+        assert result == 0
+        assert api.release["draft"] is False and len(api.writes) == 9
+        assert api.signed_subjects == ["acceptance.json"]
+        return
+    assert result == 1
+    if fault == "expired":
+        assert "acceptance artifact expired" in capsys.readouterr().err
+        assert not api.signed_subjects
     assert not api.writes
 
 

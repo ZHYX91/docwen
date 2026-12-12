@@ -138,9 +138,9 @@ For v3, public readback requires exactly one release body marker matching the SH
 
 v3 公开回验要求发行说明中只有一条绑定标记，并与原清单的 SHA-256 匹配。发布后自动回验还核对原验收制品 ID 和摘要。手动回验检查验收引用格式，并确认按标签和 ID 两次查询的结果一致。即使各包字节相同，候选绑定不符也会阻断回验与清理。
 
-A fresh publication cannot take over a matching draft. Recover the original progress containing its release ID or an unresolved draft creation. A prepared record without either cannot establish ownership. An interrupted upload or publish must be reconciled from that same progress before any further write.
+A fresh publication cannot take over a matching draft. Before each creation request the publisher saves a random 128-bit `draftCreationId` with the pending operation and includes the same value in the release marker as `creation`. Recover the original progress containing that identifier and either its release ID or an unresolved draft creation. A different creation ID blocks recovery even when both sessions selected the same candidate and acceptance. Reconcile an interrupted upload or publish from that progress before any further write.
 
-新发布运行即使匹配同一候选及准入记录，也不得接管已有草稿。须恢复原始进度，其中应有发行版 ID 或结果未明的草稿创建记录。仅准备阶段的记录不能证明归属。上传或发布中断后，先按原进度核实结果，再决定能否继续写入。
+每次创建草稿前，发布器将随机生成的 128 位 `draftCreationId` 与待执行操作一同保存，再将同一标识写入发布正文标记的 `creation` 字段。恢复时必须使用含此标识的原始进度，其中还应有发行版 ID 或结果未明的草稿创建记录。即使两次运行选择了同一候选及准入记录，创建标识不同也不能接管草稿。上传或发布中断后，先按原进度核实结果，再决定能否继续写入。
 
 Use a fresh receipt path for each inspection, publication and readback. Only explicit recovery can advance an unfinished progress record matching the original artifact byte for byte. Preserve terminal receipts unchanged. If draft creation lost its response before saving the ID, the publisher lists releases with draft access, finds a unique matching tag and reads back the ID to confirm the commit, candidate and acceptance binding. An unresolved write stays pending. Never repeat the creation request while its outcome is unknown.
 

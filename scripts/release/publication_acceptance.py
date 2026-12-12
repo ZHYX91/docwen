@@ -235,12 +235,12 @@ def verify_acceptance(
     digest = identity["acceptanceArtifactDigest"]
     path = f"/repos/{api.repository}/actions/artifacts/{artifact_id}"
     artifact = api.get(path)
+    require(artifact.get("expired") is False, "acceptance artifact expired or expiration status missing")
     match = re.fullmatch(r"docwen-acceptance-([1-9][0-9]*)-([1-9][0-9]*)", artifact.get("name", ""))
     require(
         match is not None
         and artifact.get("id") == artifact_id
         and artifact.get("digest") == digest
-        and artifact.get("expired") is False
         and type(artifact.get("size_in_bytes")) is int
         and 0 < artifact["size_in_bytes"] <= 2 * LIMIT,
         "acceptance artifact identity mismatch",

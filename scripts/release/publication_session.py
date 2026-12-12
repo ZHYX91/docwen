@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -345,7 +346,8 @@ class ReleaseSession:
         if self.manifest["schema"] == SCHEMA:
             body = release["body"] if isinstance(release.get("body"), str) else ""
             marker = re.search(
-                r"^<!-- docwen-candidate:([0-9a-f]{64}) acceptance:([1-9][0-9]*):(sha256:[0-9a-f]{64}) -->(?=\r?$)",
+                r"^<!-- docwen-candidate:([0-9a-f]{64}) acceptance:([1-9][0-9]*):(sha256:[0-9a-f]{64}) "
+                r"creation:([0-9a-f]{32}) -->(?=\r?$)",
                 body,
                 re.MULTILINE,
             )
@@ -356,7 +358,16 @@ class ReleaseSession:
                 "invalid acceptance identity",
             )
             if "acceptanceArtifactId" in self.identity:
-                require(marker[0] == self.binding(), "release acceptance changed")
+                require(
+                    marker[2] == str(self.identity["acceptanceArtifactId"])
+                    and marker[3] == self.identity["acceptanceArtifactDigest"],
+                    "release acceptance changed",
+                )
+            if release["draft"] or self.state.get("pending") == "create-draft" or "draftCreationId" in self.state:
+                require(
+                    self.state.get("draftCreationId") == marker[4],
+                    "draft creation ID differs from original publication progress",
+                )
             require(self._observed_binding in (None, marker[0]), "release binding changed during readback")
             self._observed_binding = marker[0]
             # GitHub ignores target_commitish for existing tags. verify_tag checks the actual Git object.
@@ -369,7 +380,11 @@ class ReleaseSession:
     def binding(self) -> str:
         if self.manifest["schema"] == SCHEMA:
             require("acceptanceArtifactId" in self.identity, "draft requires its original acceptance identity")
-            return f"<!-- docwen-candidate:{self.identity['manifestSha256']} acceptance:{self.identity['acceptanceArtifactId']}:{self.identity['acceptanceArtifactDigest']} -->"
+            return (
+                f"<!-- docwen-candidate:{self.identity['manifestSha256']} "
+                f"acceptance:{self.identity['acceptanceArtifactId']}:{self.identity['acceptanceArtifactDigest']} "
+                f"creation:{self.state['draftCreationId']} -->"
+            )
         return f"<!-- docwen-candidate:{self.identity['manifestSha256']} -->"
 
     def find_draft(self, deadline: float) -> dict[str, Any] | None:
@@ -435,7 +450,13 @@ class ReleaseSession:
         require(pending in (None, operation), "another publication write requires reconciliation")
         if pending is not None:
             return  # The caller must resolve the previous remote outcome by reading.
-        self.save(pending=operation)
+        if operation == "create-draft":
+            assert isinstance(body, dict)
+            # Persist ownership together with the write intent, even if the request never reaches GitHub.
+            self.save(pending=operation, draftCreationId=secrets.token_hex(16))
+            body = {**body, "body": f"{body['body']}\n\n{self.binding()}"}
+        else:
+            self.save(pending=operation)
         try:
             result = self.api.request(
                 method, path, timeout=data_timeout() if data is not None else 60, body=body, data=data
@@ -559,7 +580,7 @@ class ReleaseSession:
                     "tag_name": self.version,
                     "target_commitish": self.commit,
                     "name": self.version,
-                    "body": f"{notes.rstrip()}\n\n{self.binding()}",
+                    "body": notes.rstrip(),
                     "draft": True,
                     "prerelease": False,
                 },

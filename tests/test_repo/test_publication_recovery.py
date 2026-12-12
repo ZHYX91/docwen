@@ -301,6 +301,44 @@ def test_foreign_draft_is_never_modified(session) -> None:
     assert api.writes == []
 
 
+def test_pending_create_cannot_adopt_another_sessions_draft_with_identical_inputs(session, monkeypatch):
+    api, create, receipt, _ = session
+    other = receipt.with_name("second-run.json")
+    original = api.request
+    requests = []
+
+    def interleaved(method, path, **kwargs):
+        if method == "POST" and path.endswith("/releases"):
+            progress = read_object(other if requests else receipt)
+            assert progress["pending"] == "create-draft" and "releaseId" not in progress
+            assert f"creation:{progress['draftCreationId']} -->" in kwargs["body"]["body"]
+            requests.append(progress["draftCreationId"])
+            if len(requests) == 2:
+                original(method, path, **kwargs)
+            raise KeyboardInterrupt
+        return original(method, path, **kwargs)
+
+    monkeypatch.setattr(api, "request", interleaved)
+    with pytest.raises(KeyboardInterrupt):
+        create().publish(notes="Same candidate")
+    assert api.release is None
+    with pytest.raises(KeyboardInterrupt):
+        ReleaseSession(api, api.directory, other, **api.args).publish(notes="Same candidate")
+    assert len(set(requests)) == 2
+    monkeypatch.setattr(api, "request", original)
+    draft = copy.deepcopy(api.release)
+    with pytest.raises(PublicationError, match="draft creation ID"):
+        create().publish(notes="Same candidate")
+    assert len(api.writes) == 1 and api.release == draft
+    assert read_object(receipt)["pending"] == "create-draft" and "releaseId" not in read_object(receipt)
+    owner = ReleaseSession(api, api.directory, other, restored_progress=other.read_bytes(), **api.args)
+    assert owner.publish(notes="Same candidate")["stage"] == "published-awaiting-readback"
+    assert len(api.writes) == 9
+    with pytest.raises(PublicationError, match="draft creation ID"):
+        create().publish(notes="Same candidate")
+    assert len(api.writes) == 9 and read_object(receipt)["pending"] == "create-draft"
+
+
 @pytest.mark.parametrize("lost_operation", ["create", "upload", "publish"])
 def test_fresh_run_cannot_adopt_matching_draft_after_interrupted_write(session, monkeypatch, lost_operation):
     api, create, receipt, _ = session
