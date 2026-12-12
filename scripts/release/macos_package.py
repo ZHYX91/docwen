@@ -445,14 +445,6 @@ def package(dist: Path, output: Path, report: Path) -> None:
                 "defaultUserProfile": "passed-with-isolated-home" if app else "not-applicable",
             }
             archives.append(archive)
-        # The first archive also has to survive all tests of the second package.
-        for archive, artifact in zip(archives, contract["artifacts"], strict=True):
-            checked = results["packages"][artifact["id"]]
-            require(checked["machine"]["status"] == "passed", "Machine verification missing")
-            require(
-                file_identity(archive) == {"bytes": checked["bytes"], "sha256": checked["sha256"]},
-                "candidate archive changed during tests",
-            )
         _publish_archives(archives, output=destination, report=receipt, results=results)
 
 
@@ -467,7 +459,16 @@ def _publish_archives(
     require(len({archive.name for archive in archives}) == len(archives), "archive names must be unique")
     require(report not in {output / archive.name for archive in archives}, "package report conflicts with archive")
     destination.check(create_parents=True)
-    identities = {archive.name: file_identity(archive) for archive in archives}
+    # Keep the identities measured during package checks across the publication boundary.
+    packages = results["packages"]
+    require(set(packages) == {"gui-cli", "cli-only"} and len(archives) == 2, "expected both verified packages")
+    identities = {}
+    for checked in packages.values():
+        require(checked["machine"]["status"] == "passed", "Machine verification missing")
+        identities[checked["asset"]] = {"bytes": checked["bytes"], "sha256": checked["sha256"]}
+    require(set(identities) == {archive.name for archive in archives}, "candidate archive names differ")
+    for archive in archives:
+        require(file_identity(archive) == identities[archive.name], "candidate archive changed during tests")
     with managed_run(
         output.parent, prefix=".docwen-macos-publish-", owner="docwen.release.macos", kind="macos-publication"
     ) as publication:
