@@ -472,6 +472,9 @@ class MdToDocxRenderer:
         """
         # Resolve note styles from the document once per render
         if self._note_ctx is not None:
+            from docwen_plugin_markdown.to_docx.note_media import bind_note_media
+
+            bind_note_media(self._note_ctx, self._doc, self, self._warnings)
             if self._managed_styles is not None:
                 self._note_ctx.footnote_text_style = self._managed_styles.style_id("footnote_text")
                 self._note_ctx.footnote_ref_style = self._managed_styles.style_id("footnote_reference")

@@ -1,0 +1,85 @@
+"""Read the actual OPC relationships for images and links in notes."""
+
+from xml.etree import ElementTree as etree
+from zipfile import ZipFile
+
+import pytest
+from docx.oxml.ns import qn
+from PIL import Image
+
+from docwen_plugin_markdown.to_docx.notes import normalize_note_syntax
+
+from .test_analysis_consumption import _convert, _template
+
+pytestmark = pytest.mark.contract
+
+
+def test_unused_note_source_ranges():
+    text = "a[^1]\r\n\r\n[^1]: keep\r\n[^2]: drop\r\n\r\n  more\r\n\r\nend"
+    unused = []
+    assert normalize_note_syntax(text, unused_ranges=unused) == normalize_note_syntax(text)
+    assert [text[start:end] for start, end in unused] == ["[^2]: drop\r\n\r\n  more"]
+
+
+@pytest.mark.parametrize(("label", "kind"), [("1", "footnote"), ("endnote:1", "endnote")])
+def test_note_media_relationships(tmp_path, label, kind):
+    Image.new("RGB", (7, 8), "red").save(tmp_path / "one.png")
+    source = f"a[^{label}]\n\n[^{label}]: ![](one.png) [[Go]]"
+    result = _convert(
+        tmp_path,
+        _template(),
+        [source],
+        [{"input_id": "one.png"}, {"href": "https://example.org/Go"}],
+        config={"conversion.markdown_extensions.input": {"typed_endnotes": True}},
+    )
+    assert result.success, result.error
+    with ZipFile(result.artifacts[0].staging_path) as package:
+        note = etree.fromstring(package.read(f"word/{kind}s.xml"))
+        rels = etree.fromstring(package.read(f"word/_rels/{kind}s.xml.rels"))
+        targets = {rel.get("Id"): rel for rel in rels}
+        (drawing,) = note.iter(qn("a:blip"))
+        (hyperlink,) = note.iter(qn("w:hyperlink"))
+        image = drawing.attrib[qn("r:embed")]
+        link = hyperlink.attrib[qn("r:id")]
+        assert targets[link].get("Target") == "https://example.org/Go"
+        assert targets[link].get("TargetMode") == "External"
+        assert package.read("word/" + targets[image].attrib["Target"]) == (tmp_path / "one.png").read_bytes()
+        assert "Go" in "".join(note.itertext())
+        assert b"https://example.org/Go" not in package.read("word/_rels/document.xml.rels")
+
+
+def test_linked_picture_in_repeated_note(tmp_path):
+    Image.new("RGB", (6, 10), "blue").save(tmp_path / "one.png")
+    source = "a[^1] b[^1]\n\n[^1]: [![blue](one.png)](https://example.org/)"
+    result = _convert(tmp_path, _template(), [source], [{"input_id": "one.png"}])
+    assert result.success, result.error
+    with ZipFile(result.artifacts[0].staging_path) as package:
+        note = etree.fromstring(package.read("word/footnotes.xml"))
+        (hyperlink,) = note.iter(qn("w:hyperlink"))
+        assert len(list(hyperlink.iter(qn("w:drawing")))) == 1
+        assert len(list(note.iter(qn("w:drawing")))) == 1
+
+
+def test_note_unresolved_heading_has_diagnostic(tmp_path):
+    source = "a[^1]\n\n[^1]: [visible](#missing)"
+    result = _convert(tmp_path, _template(), [source], [])
+    assert result.success, result.error
+    assert any(d.code == "MD2DOCX-NOTE-LINK-FALLBACK" for d in result.diagnostics)
+
+
+def test_quoted_note_retains_picture_when_layout_is_flattened(tmp_path):
+    Image.new("RGB", (6, 10), "blue").save(tmp_path / "one.png")
+    source = "a[^1]\n\n[^1]: Title\n\n  > ![blue](one.png)"
+    result = _convert(tmp_path, _template(), [source], [{"input_id": "one.png"}])
+    assert result.success, result.error
+    assert any(d.code == "MD2DOCX-NOTE-BLOCK-FALLBACK" for d in result.diagnostics)
+    with ZipFile(result.artifacts[0].staging_path) as package:
+        note = etree.fromstring(package.read("word/footnotes.xml"))
+        assert len(list(note.iter(qn("w:drawing")))) == 1
+
+
+def test_continuation_offsets_exclude_unreferenced_notes_and_code_indent():
+    text = "a[^1]\r\n\r\n[^1]: keep\r\n  two\n   three\n    four\n\ttab\n        code\n[^2]: drop\n    unused"
+    spans = []
+    normalize_note_syntax(text, continuation_ranges=spans)
+    assert [text[start:end] for start, end in spans] == ["  ", "   ", "    ", "\t", "    "]

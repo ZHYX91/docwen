@@ -12,6 +12,7 @@ from __future__ import annotations
 import posixpath
 import re
 import unicodedata
+from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 from typing import Any, NoReturn
@@ -130,13 +131,23 @@ def _rewrite_reference_segments(
     return "".join(output)
 
 
-def normalize_note_syntax(md_body: str, *, typed_endnotes: bool = True, segment_id: str = "") -> str:
+def normalize_note_syntax(
+    md_body: str,
+    *,
+    typed_endnotes: bool = True,
+    segment_id: str = "",
+    unused_ranges: list[tuple[int, int]] | None = None,
+    continuation_ranges: list[tuple[int, int]] | None = None,
+) -> str:
     """Validate and normalize the frozen Obsidian note syntax for Mistune.
 
     The authored Markdown is never written back.  This request-local projection
     maps both footnote spellings to one internal key and maps the canonical
     endnote spelling to an endnote-prefixed internal key.  Definitions
     indented by two spaces or one tab are kept inside the note body.
+    When requested, append original half-open spans of unreferenced definitions,
+    including their continuation lines, without the final line ending.
+    Continuation spans cover just the leading indent consumed by note parsing.
     """
 
     lines = md_body.splitlines(keepends=True)
@@ -238,6 +249,27 @@ def normalize_note_syntax(md_body: str, *, typed_endnotes: bool = True, segment_
             kind, normalized_id = identity
             _note_syntax_invalid(f"Missing {kind} definition for normalized identifier '{normalized_id}'.")
 
+    if unused_ranges is not None or continuation_ranges is not None:
+        referenced = set(reference_identities)
+        offset = 0
+        unused = False
+        for index, line in enumerate(lines):
+            text = line.rstrip("\r\n")
+            if index in definition_labels:
+                identity = _note_identity(definition_labels[index], typed_endnotes=typed_endnotes)[:2]
+                unused = identity not in referenced
+                if unused and unused_ranges is not None:
+                    unused_ranges.append((offset, offset + len(text)))
+            elif index in continuation_leads and text.strip():
+                if unused and unused_ranges is not None:
+                    unused_ranges[-1] = (unused_ranges[-1][0], offset + len(text))
+                if not unused and continuation_ranges is not None:
+                    lead = continuation_leads[index]
+                    rest = text[lead:]
+                    width = 1 if rest.startswith("\t") else min(4, len(rest) - len(rest.lstrip(" ")))
+                    continuation_ranges.append((offset, offset + lead + width))
+            offset += len(line)
+
     ordered_identities = dict.fromkeys((*reference_identities, *definitions))
     internal_keys: dict[tuple[str, str], str] = {}
     namespace = f"{segment_id.upper()}-" if segment_id else ""
@@ -326,8 +358,19 @@ def _extract_inline_children_per_para(
     """
     result: list[list[dict[str, Any]]] = []
     for child in footnote_item_children:
-        if child.get("type") == "paragraph":
+        if child.get("type") in {"paragraph", "block_text", "heading", "table_cell"}:
             result.append(child.get("children", []))
+        elif child.get("type") in {
+            "block_quote",
+            "list",
+            "list_item",
+            "table",
+            "table_head",
+            "table_body",
+            "table_row",
+        }:
+            # Drop unsupported layout, retaining media and hyperlinks in reading order.
+            result.extend(_extract_inline_children_per_para(child.get("children", [])))
         else:
             # Non-paragraph child (edge case) — flatten to text
             text = _extract_plain_text(child)
@@ -361,6 +404,8 @@ def extract_notes_from_ast(
                 key: str = attrs.get("key", "")
                 if not key:
                     continue
+                if any(c.get("type") not in {"paragraph", "blank_line"} for c in item.get("children", [])):
+                    note_ctx.flattened_blocks = True
                 para_children = _extract_inline_children_per_para(item.get("children", []))
                 decoded = decode_internal_note_key(key)
                 sources: list[str] = []
@@ -451,6 +496,9 @@ def decode_internal_note_key(key: str) -> tuple[str, str] | None:
     return None
 
 
+type NoteMedia = Callable[[etree._Element, dict[str, Any]], None]
+
+
 class NoteContext:
     """Manages footnote/endnote ID mapping and element creation.
 
@@ -461,6 +509,8 @@ class NoteContext:
     """
 
     def __init__(self) -> None:
+        self.media: dict[str, NoteMedia] = {}
+        self.flattened_blocks = False
         # Markdown key → list of per-paragraph inline AST children
         # (each paragraph is list[dict] of inline nodes like text,
         #  strong, emphasis, codespan, …)
@@ -548,6 +598,7 @@ class NoteContext:
                 children,
                 self.footnote_text_style,
                 self.footnote_ref_style,
+                media=self.media.get("footnote"),
             )
             self.footnote_elements.append(elem)
 
@@ -570,6 +621,7 @@ class NoteContext:
                 children,
                 self.endnote_text_style,
                 self.endnote_ref_style,
+                media=self.media.get("endnote"),
             )
             self.endnote_elements.append(elem)
 
@@ -630,6 +682,8 @@ def _render_note_inlines(
     para_elem: etree._Element,
     children: list[dict[str, Any]],
     fmt: dict[str, bool] | None = None,
+    *,
+    media: NoteMedia | None = None,
 ) -> None:
     """Render inline AST nodes as OOXML ``w:r`` runs into *para_elem*.
 
@@ -645,14 +699,16 @@ def _render_note_inlines(
     _f = fmt or {}
     for child in children:
         ctype = child.get("type", "")
-        if ctype in {"text", "inline_html"}:
+        if ctype in {"image", "link"} and media is not None:
+            media(para_elem, child)
+        elif ctype in {"text", "inline_html"}:
             _nr_text(para_elem, child, _f)
         elif ctype == "strong":
-            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_BOLD))
+            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_BOLD), media=media)
         elif ctype == "emphasis":
-            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_ITALIC))
+            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_ITALIC), media=media)
         elif ctype == "strikethrough":
-            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_STRIKE))
+            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_STRIKE), media=media)
         elif ctype == "codespan":
             _nr_codespan(para_elem, child, _f)
         elif ctype in {"inline_math", "block_math"}:
@@ -664,17 +720,17 @@ def _render_note_inlines(
         elif ctype == "linebreak":
             _nr_linebreak(para_elem)
         elif ctype == "superscript":
-            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_SUPERSCRIPT))
+            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_SUPERSCRIPT), media=media)
         elif ctype == "subscript":
-            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_SUBSCRIPT))
+            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_SUBSCRIPT), media=media)
         elif ctype in ("underline", "insert"):
-            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_UNDERLINE))
+            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_UNDERLINE), media=media)
         elif ctype in ("highlight", "mark"):
-            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_HIGHLIGHT))
+            _render_note_inlines(para_elem, child.get("children", []), _fmt_set(_f, _DC_HIGHLIGHT), media=media)
         else:
             nested = child.get("children", [])
             if nested:
-                _render_note_inlines(para_elem, nested, _f)
+                _render_note_inlines(para_elem, nested, _f, media=media)
 
 
 def _fmt_set(fmt: dict[str, bool], key: str) -> dict[str, bool]:
@@ -767,6 +823,8 @@ def _create_footnote_element(
     para_children: list[list[dict[str, Any]]],
     text_style_id: str,
     ref_style_id: str,
+    *,
+    media: NoteMedia | None = None,
 ) -> etree._Element:
     """Create a ``w:footnote`` OOXML element with formatted paragraphs.
 
@@ -798,7 +856,7 @@ def _create_footnote_element(
             t2.set(f"{{{XML_NS}}}space", "preserve")
             t2.text = " "
 
-        _render_note_inlines(p, children)
+        _render_note_inlines(p, children, media=media)
 
     return footnote
 
@@ -808,6 +866,8 @@ def _create_endnote_element(
     para_children: list[list[dict[str, Any]]],
     text_style_id: str,
     ref_style_id: str,
+    *,
+    media: NoteMedia | None = None,
 ) -> etree._Element:
     """Create a ``w:endnote`` OOXML element with formatted paragraphs."""
     endnote = etree.Element(f"{{{WML_NS}}}endnote")
@@ -833,7 +893,7 @@ def _create_endnote_element(
             t2.set(f"{{{XML_NS}}}space", "preserve")
             t2.text = " "
 
-        _render_note_inlines(p, children)
+        _render_note_inlines(p, children, media=media)
 
     return endnote
 
