@@ -21,9 +21,10 @@ import sys
 import tomllib
 import zipfile
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, ClassVar
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -39,7 +40,7 @@ from scripts.release.publication_contract import (
     parse_object,
     release_asset_names,
 )
-from tools.run_lease import lease_payload, transition
+from tools.run_lease import OwnedRunLease, lease_payload
 
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 PRODUCTION_WORK_LEASE = ".docwen-temp-lease.json"
@@ -153,76 +154,68 @@ def atomic_write(path: Path, payload: bytes) -> None:
     os.replace(temporary, path)
 
 
-def _write_work_lease(work: Path, *, state: str) -> None:
-    atomic_write(
-        work / PRODUCTION_WORK_LEASE,
-        canonical_bytes(
-            lease_payload(
-                work, owner="docwen.release.build-production-candidate", kind="production-build-work", state=state
-            )
-        ),
-    )
+class _BuildLease(OwnedRunLease):
+    """Authority over one exclusively created directory and its original lease."""
+
+    _markers: ClassVar[dict[str, str]] = {
+        "production-build-work": PRODUCTION_WORK_LEASE,
+        "partial-production-output": PRODUCTION_OUTPUT_LEASE,
+    }
+
+    @property
+    def marker(self) -> Path:
+        return self.root / self._markers[self.lease["kind"]]
+
+    @classmethod
+    def create(cls, root: Path, *, kind: str) -> _BuildLease:
+        marker = root / cls._markers[kind]
+        require(root.resolve(strict=False) == root, "build_root_changed")
+        root.mkdir(parents=True)
+        identity = root.lstat()
+        owner = "docwen.release.build-production-candidate"
+        payload = lease_payload(root, owner=owner, kind=kind)
+        content = canonical_bytes(payload)
+        require(
+            root.resolve(strict=True) == root
+            and stat.S_ISDIR(identity.st_mode)
+            and not getattr(identity, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and identity.st_ino != 0
+            and os.path.samestat(identity, root.lstat()),
+            "build_root_changed",
+        )
+        with marker.open("xb") as stream:
+            marker_identity = os.fstat(stream.fileno())
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        captured = cls(root, identity, marker_identity, payload, owner, content)
+        captured.verify()
+        return captured
+
+    def verify(self) -> None:
+        self.check_root()
+        current = self.marker.lstat()
+        require(
+            stat.S_ISREG(current.st_mode)
+            and not getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and current.st_nlink == 1
+            and current.st_ino != 0
+            and os.path.samestat(current, self.marker_identity)
+            and self.marker.read_bytes() == self.marker_content,
+            "production_build_lease_changed",
+        )
+
+    def remove(self) -> None:
+        with self.pin_root():
+            self.verify()
+            shutil.rmtree(self.root)
+        require(not self.root.exists(), "production_build_cleanup_failed")
 
 
-def _update_work_lease(work: Path, *, state: str, error: BaseException | None = None) -> None:
-    marker = work / PRODUCTION_WORK_LEASE
-    payload = json.loads(marker.read_text(encoding="utf-8"))
-    transition(payload, root=work, owner="docwen.release.build-production-candidate", state=state)
-    if error is not None:
-        payload["error"] = f"{type(error).__name__}:{error}"
-    atomic_write(marker, canonical_bytes(payload))
-
-
-def _write_output_lease(output: Path) -> None:
-    atomic_write(
-        output / PRODUCTION_OUTPUT_LEASE,
-        canonical_bytes(
-            lease_payload(
-                output,
-                owner="docwen.release.build-production-candidate",
-                kind="partial-production-output",
-                state="active",
-            )
-        ),
-    )
-
-
-def _cleanup_owned_partial_output(output: Path) -> None:
-    safe_output = output.resolve(strict=True)
-    marker = safe_output / PRODUCTION_OUTPUT_LEASE
-    require(marker.is_file() and not marker.is_symlink(), "partial_output_cleanup_lease_missing")
-    payload = json.loads(marker.read_text(encoding="utf-8"))
-    require(
-        payload.get("owner") == "docwen.release.build-production-candidate", "partial_output_cleanup_owner_mismatch"
-    )
-    require(payload.get("root") == str(safe_output), "partial_output_cleanup_identity_mismatch")
-    metadata = safe_output.lstat()
-    reparse_flag = int(getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
-    require(
-        not stat.S_ISLNK(metadata.st_mode)
-        and not (reparse_flag and int(getattr(metadata, "st_file_attributes", 0)) & reparse_flag),
-        "partial_output_cleanup_reparse_rejected",
-    )
-    shutil.rmtree(safe_output)
-    require(not safe_output.exists(), "partial_output_cleanup_failed")
-
-
-def _cleanup_owned_work_root(work: Path) -> None:
-    safe_work = work.resolve(strict=True)
-    metadata = safe_work.lstat()
-    reparse_flag = int(getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
-    require(
-        not stat.S_ISLNK(metadata.st_mode)
-        and not (reparse_flag and int(getattr(metadata, "st_file_attributes", 0)) & reparse_flag),
-        "work_root_cleanup_reparse_rejected",
-    )
-    marker = safe_work / PRODUCTION_WORK_LEASE
-    require(marker.is_file() and not marker.is_symlink(), "work_root_cleanup_lease_missing")
-    payload = json.loads(marker.read_text(encoding="utf-8"))
-    require(payload.get("owner") == "docwen.release.build-production-candidate", "work_root_cleanup_owner_mismatch")
-    require(payload.get("root") == str(safe_work), "work_root_cleanup_identity_mismatch")
-    shutil.rmtree(safe_work)
-    require(not safe_work.exists(), "work_root_cleanup_failed")
+@dataclass
+class _BuildRoots:
+    work: _BuildLease | None = None
+    output: _BuildLease | None = None
 
 
 def run(command: Sequence[str], *, cwd: Path, env: dict[str, str] | None = None) -> str:
@@ -519,6 +512,19 @@ def normalize_packaged_msvc_runtime(payload: Path, dependency_root: Path) -> dic
     return {"sourcePackage": "pikepdf", "files": files}
 
 
+def _captured_bytes(path: Path, row: dict[str, object]) -> bytes:
+    size = row["bytes"]
+    if type(size) is not int or size < 0:
+        raise ProductionBuildError(f"invalid_payload_size:{row['path']}")
+    with path.open("rb") as stream:
+        data = stream.read(size + 1)
+    require(
+        len(data) == size and hashlib.sha256(data).hexdigest() == row["sha256"],
+        f"payload_changed_after_capture:{row['path']}",
+    )
+    return data
+
+
 def deterministic_zip(payload: Path, destination: Path, rows: Iterable[dict[str, object]], epoch: int) -> None:
     timestamp = datetime.fromtimestamp(max(epoch, 315532800), tz=UTC)
     date_time = (
@@ -543,17 +549,26 @@ def deterministic_zip(payload: Path, destination: Path, rows: Iterable[dict[str,
             info.flag_bits |= 0x800
             archive.writestr(
                 info,
-                (payload / PurePosixPath(relative)).read_bytes(),
+                _captured_bytes(payload / PurePosixPath(relative), row),
                 compress_type=zipfile.ZIP_DEFLATED,
                 compresslevel=9,
             )
 
 
-def _build(args: argparse.Namespace) -> dict[str, Any]:
+def _build(args: argparse.Namespace, roots: _BuildRoots) -> dict[str, Any]:
     repo = args.repo.resolve(strict=True)
     manifest_path = args.manifest.resolve(strict=True)
+    for path in (args.output_root, args.work_root):
+        require(not path.is_symlink() and not path.is_junction(), "build_root_link_rejected")
+        if os.name == "nt":
+            require(
+                not path.drive.startswith(("\\\\?\\", "\\\\.\\"))
+                and all(part == ".." or not part.endswith((" ", ".")) for part in path.parts),
+                "build_root_alias_rejected",
+            )
     output = args.output_root.resolve(strict=False)
     work = args.work_root.resolve(strict=False)
+    require(not output.is_relative_to(work) and not work.is_relative_to(output), "build_roots_overlap")
     require(not output.exists(), "output_root_already_exists")
     require(not work.exists(), "work_root_already_exists")
     require(repo not in output.parents and repo != output, "output_root_inside_source")
@@ -570,10 +585,13 @@ def _build(args: argparse.Namespace) -> dict[str, Any]:
         args.python.resolve(strict=True),
         args.uv.resolve(strict=True),
     )
-    output.mkdir(parents=True)
-    _write_output_lease(output)
-    work.mkdir(parents=True)
-    _write_work_lease(work, state="active")
+    # The toolchain probes can take time. Check both slots again before writing
+    # either, while still relying on exclusive mkdir for the final acquisition.
+    for root in (output, work):
+        if os.path.lexists(root):
+            raise FileExistsError(root)
+    roots.output = _BuildLease.create(output, kind="partial-production-output")
+    roots.work = _BuildLease.create(work, kind="production-build-work")
     clone = work / "source"
     run(["git", "clone", "--local", "--no-hardlinks", "--no-checkout", str(repo), str(clone)], cwd=work)
     run(["git", "checkout", "--detach", commit], cwd=clone)
@@ -657,43 +675,46 @@ def _build(args: argparse.Namespace) -> dict[str, Any]:
     resolved_bytes = canonical_bytes(resolved)
     atomic_write(evidence / "resolved-build-inputs.json", resolved_bytes)
     require(git(repo, "status", "--porcelain=v2") == "", "source_changed_during_build")
-    _update_work_lease(work, state="completed-success")
+    roots.output.verify()
+    roots.work.verify()
+    roots.work.save("completed-success")
     if getattr(args, "keep_work_root", False):
-        _update_work_lease(work, state="retained-manual")
+        roots.work.save("retained-manual")
     else:
-        _cleanup_owned_work_root(work)
-    (output / PRODUCTION_OUTPUT_LEASE).unlink()
+        roots.work.remove()
+    roots.work = None
+    roots.output.verify()
+    roots.output.marker.unlink()
+    roots.output = None
     print(json.dumps(resolved, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
     return resolved
 
 
-def _close_failed_build(args: argparse.Namespace, error: BaseException) -> None:
-    work = args.work_root.resolve(strict=False)
-    work_marker = work / PRODUCTION_WORK_LEASE
-    if work_marker.is_file() and not work_marker.is_symlink():
+def _close_failed_build(roots: _BuildRoots, error: BaseException) -> None:
+    if roots.work is not None:
         try:
-            payload = json.loads(work_marker.read_text(encoding="utf-8"))
+            roots.work.verify()
             state = "retained-interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit)) else "retained-failure"
-            if payload.get("outcome") == "completed-success":
+            if roots.work.lease.get("outcome") == "completed-success":
                 state = "retained-cleanup-failure"
-            _update_work_lease(work, state=state, error=error)
-        except (OSError, ValueError, json.JSONDecodeError) as cleanup_error:
+            roots.work.lease["error"] = f"{type(error).__name__}:{error}"
+            roots.work.save(state)
+        except (OSError, ValueError, ProductionBuildError) as cleanup_error:
             error.add_note(f"production work lease finalization failed: {cleanup_error}")
 
-    output = args.output_root.resolve(strict=False)
-    output_marker = output / PRODUCTION_OUTPUT_LEASE
-    if output_marker.is_file() and not output_marker.is_symlink():
+    if roots.output is not None:
         try:
-            _cleanup_owned_partial_output(output)
-        except (OSError, ValueError, json.JSONDecodeError) as cleanup_error:
+            roots.output.remove()
+        except (OSError, ValueError, ProductionBuildError) as cleanup_error:
             error.add_note(f"partial production output cleanup failed: {cleanup_error}")
 
 
 def build(args: argparse.Namespace) -> dict[str, Any]:
+    roots = _BuildRoots()
     try:
-        return _build(args)
+        return _build(args, roots)
     except BaseException as error:
-        _close_failed_build(args, error)
+        _close_failed_build(roots, error)
         raise
 
 

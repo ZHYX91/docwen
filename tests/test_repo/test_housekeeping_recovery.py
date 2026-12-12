@@ -353,16 +353,16 @@ def test_invalid_parent_marker_cannot_hide_child_recovery(tmp_path, marker_form)
 def test_failed_atomic_lease_update_preserves_original_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from scripts.release import build_production_candidate as production
 
-    production._write_work_lease(tmp_path, state="active")
-    marker = tmp_path / production.PRODUCTION_WORK_LEASE
+    owned = production._BuildLease.create(tmp_path.resolve() / "work", kind="production-build-work")
+    marker = owned.marker
     original = marker.read_bytes()
 
     def refuse(*args, **kwargs):
         raise OSError("controlled write failure")
 
-    monkeypatch.setattr(production, "atomic_write", refuse)
-    with pytest.raises(OSError):
-        production._update_work_lease(tmp_path, state="retained-interrupted")
+    monkeypatch.setattr(Path, "replace", refuse)
+    with pytest.raises(OSError, match="controlled write failure"):
+        owned.save("retained-interrupted")
     assert marker.read_bytes() == original
 
 

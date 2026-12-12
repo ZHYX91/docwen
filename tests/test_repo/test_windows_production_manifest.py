@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+import os
 import subprocess
 import zipfile
 from copy import deepcopy
@@ -307,6 +309,22 @@ def test_deterministic_zip_normalizes_order_time_and_modes(tmp_path: Path) -> No
         assert all(info.extra == b"" for info in archive.infolist())
 
 
+@pytest.mark.parametrize("changed", [b"GUI", b"gu", b"gui+"])
+def test_deterministic_zip_rejects_drift_before_writing_entry(tmp_path: Path, changed: bytes) -> None:
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    executable = payload / "DocWen.exe"
+    executable.write_bytes(b"gui")
+    (payload / "DocWenCLI.exe").write_bytes(b"cli")
+    rows = production.capture_payload(payload)
+    executable.write_bytes(changed)
+    destination = tmp_path / "changed.zip"
+    with pytest.raises(production.ProductionBuildError, match=r"payload_changed_after_capture:DocWen\.exe"):
+        production.deterministic_zip(payload, destination, rows, 1_700_000_001)
+    with zipfile.ZipFile(destination) as archive:
+        assert not archive.namelist()
+
+
 def test_capture_payload_is_canonical_and_requires_both_entry_points(tmp_path: Path) -> None:
     payload = tmp_path / "payload"
     payload.mkdir()
@@ -396,54 +414,142 @@ def test_packaged_msvc_runtime_normalization_fails_before_partial_replacement(tm
     assert first_target.read_bytes() == original
 
 
-def test_production_work_cleanup_requires_its_exact_lease(tmp_path: Path) -> None:
-    work = (tmp_path / "work").resolve()
-    work.mkdir()
-    production._write_work_lease(work, state="active")
-    (work / "intermediate.txt").write_text("temporary\n", encoding="utf-8")
-
-    production._cleanup_owned_work_root(work)
-
-    assert not work.exists()
-
-
-def test_production_work_cleanup_rejects_foreign_content_root(tmp_path: Path) -> None:
-    work = (tmp_path / "work").resolve()
-    work.mkdir()
-    (work / production.PRODUCTION_WORK_LEASE).write_text(
-        '{"schemaVersion":1,"owner":"foreign","root":"untrusted"}\n',
-        encoding="utf-8",
+@pytest.fixture
+def build_args(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> argparse.Namespace:
+    repo = tmp_path.resolve() / "repo"
+    repo.mkdir()
+    manifest = repo / "manifest.json"
+    manifest.write_bytes(MANIFEST.read_bytes())
+    monkeypatch.setattr(production, "git", lambda repo, command, *args: "" if command == "status" else "1")
+    monkeypatch.setattr(production, "verify_source_contracts", lambda *args, **kwargs: {})
+    monkeypatch.setattr(production, "_verify_toolchain", lambda *_: ({}, repo))
+    return argparse.Namespace(
+        repo=repo,
+        manifest=manifest,
+        python=repo,
+        uv=repo,
+        work_root=repo.parent / "work",
+        output_root=repo.parent / "output",
     )
 
-    with pytest.raises(production.ProductionBuildError, match="work_root_cleanup_owner_mismatch"):
-        production._cleanup_owned_work_root(work)
 
-    assert work.is_dir()
+@pytest.mark.parametrize("work,output", [("same", "same"), ("a", "a/b"), ("a/b", "a"), ("a", "p/../a")])
+def test_production_rejects_overlapping_roots_before_creation(build_args, work, output):
+    base = build_args.repo.parent
+    build_args.work_root = base / work
+    build_args.output_root = base / output
+    with pytest.raises(production.ProductionBuildError, match="build_roots_overlap"):
+        production.build(build_args)
+    assert list(base.iterdir()) == [build_args.repo]
 
 
-def test_failed_production_build_retains_work_as_failure_and_removes_partial_output(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    work = (tmp_path / "work").resolve()
-    output = (tmp_path / "output").resolve()
-    work.mkdir()
-    output.mkdir()
-    production._write_work_lease(work, state="active")
-    production._write_output_lease(output)
-    (work / "diagnostic.txt").write_text("failure\n", encoding="utf-8")
-    (output / "partial.bin").write_bytes(b"partial")
-    args = type("Args", (), {"work_root": work, "output_root": output})()
+def test_production_rejects_aliased_parent_before_creation(build_args):
+    base = build_args.repo.parent
+    parent = base / "parent"
+    parent.mkdir()
+    alias = base / "alias"
+    if os.name == "nt":
+        import _winapi
 
-    def fail_build(_args: object) -> dict[str, object]:
+        _winapi.CreateJunction(str(parent), str(alias))
+    else:
+        alias.symlink_to(parent, target_is_directory=True)
+    build_args.work_root = parent / "work"
+    build_args.output_root = alias / "work" / "output"
+    with pytest.raises(production.ProductionBuildError, match="build_roots_overlap"):
+        production.build(build_args)
+    assert not list(parent.iterdir())
+
+
+@pytest.mark.parametrize("existing", ["work", "output", "both"])
+def test_preflight_collision_never_adopts_another_build(build_args, existing):
+    captured = []
+    if existing != "output":
+        captured.append(production._BuildLease.create(build_args.work_root, kind="production-build-work"))
+    if existing != "work":
+        captured.append(production._BuildLease.create(build_args.output_root, kind="partial-production-output"))
+    for lease in captured:
+        (lease.root / "data").write_bytes(b"active")
+    with pytest.raises(production.ProductionBuildError, match="root_already_exists"):
+        production.build(build_args)
+    for lease in captured:
+        lease.verify()
+        assert (lease.root / "data").read_bytes() == b"active"
+    assert build_args.output_root.exists() == (existing != "work")
+    assert build_args.work_root.exists() == (existing != "output")
+
+
+@pytest.mark.parametrize("collision", ["work", "output"])
+def test_production_collision_after_preflight_does_not_adopt_competing_lease(build_args, monkeypatch, collision):
+    captured = []
+
+    def race(*args):
+        if collision == "work":
+            owned = production._BuildLease.create(build_args.work_root, kind="production-build-work")
+        else:
+            owned = production._BuildLease.create(build_args.output_root, kind="partial-production-output")
+        captured.append(owned)
+        (owned.root / "data").write_bytes(b"active")
+        monkeypatch.setattr(production._BuildLease, "create", lambda *a, **kw: pytest.fail("unexpected write"))
+        return {}, build_args.repo
+
+    monkeypatch.setattr(production, "_verify_toolchain", race)
+    with pytest.raises(FileExistsError):
+        production.build(build_args)
+    captured[0].verify()
+    assert (captured[0].root / "data").read_bytes() == b"active"
+    assert build_args.output_root.exists() == (collision == "output")
+    assert build_args.work_root.exists() == (collision == "work")
+
+
+def test_failed_production_build_retains_work_as_failure_and_removes_partial_output(build_args, monkeypatch):
+    work, output = build_args.work_root, build_args.output_root
+
+    def fail_clone(*args, **kwargs):
+        (work / "diagnostic.txt").write_text("failure")
+        (output / "partial.bin").write_bytes(b"partial")
         raise production.ProductionBuildError("boom")
 
-    monkeypatch.setattr(production, "_build", fail_build)
-
+    monkeypatch.setattr(production, "run", fail_clone)
     with pytest.raises(production.ProductionBuildError, match="boom"):
-        production.build(args)
+        production.build(build_args)
 
-    lease = json.loads((work / production.PRODUCTION_WORK_LEASE).read_text(encoding="utf-8"))
+    lease = json.loads((work / production.PRODUCTION_WORK_LEASE).read_bytes())
     assert lease["state"] == "retained-failure"
     assert lease["error"] == "ProductionBuildError:boom"
+    assert (work / "diagnostic.txt").read_text() == "failure"
     assert not output.exists()
+
+
+@pytest.mark.parametrize("replacement", ["root", "marker", "content"])
+def test_failed_production_build_preserves_replaced_roots_and_leases(build_args, monkeypatch, replacement):
+    records = {}
+
+    def fail_clone(*args, **kwargs):
+        for root, name in (
+            (build_args.work_root, production.PRODUCTION_WORK_LEASE),
+            (build_args.output_root, production.PRODUCTION_OUTPUT_LEASE),
+        ):
+            marker = root / name
+            content = marker.read_bytes()
+            if replacement == "root":
+                root.rename(root.with_suffix(".original"))
+                root.mkdir()
+                # Move the exact lease along with its file identity to a different root.
+                (root.with_suffix(".original") / name).rename(marker)
+            elif replacement == "marker":
+                marker.rename(root / "old")
+                marker.write_bytes(content)
+            else:
+                marker.write_bytes(content + b" ")
+            (root / "data").write_bytes(b"preserve")
+            records[marker] = marker.read_bytes()
+        raise production.ProductionBuildError("boom")
+
+    monkeypatch.setattr(production, "run", fail_clone)
+    with pytest.raises(production.ProductionBuildError, match="boom") as failure:
+        production.build(build_args)
+    assert len(failure.value.__notes__) == 2
+    for marker, content in records.items():
+        assert marker.read_bytes() == content
+        assert (marker.parent / "data").read_bytes() == b"preserve"
