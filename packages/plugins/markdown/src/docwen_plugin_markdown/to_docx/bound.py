@@ -30,6 +30,7 @@ from docwen_core.markdown_analysis import (
 from docwen_core.models.file_ref import FileRef
 from docwen_core.models.result import DiagnosticRange
 from docwen_core.models.semantic_document import SemanticMarkdownSource
+from docwen_core.text.heading_numbering import HeadingCleanupRules
 from docwen_core.yaml_tools import read_front_matter
 
 if TYPE_CHECKING:
@@ -117,7 +118,14 @@ class BoundMarkdown:
         self.pattern = re.compile(re.escape(self.prefix) + r"[0-9]+Z")
         self.authorized: dict[str, str] = {}
 
-    def project(self, segment: SourceSegment, plan: RuntimeSemanticsV3Plan | None, links: LinkRuntimeConfig) -> str:
+    def project(
+        self,
+        segment: SourceSegment,
+        plan: RuntimeSemanticsV3Plan | None,
+        links: LinkRuntimeConfig,
+        *,
+        cleanup_rules: HeadingCleanupRules | None,
+    ) -> str:
         from docwen_plugin_markdown.to_docx.analysis import segment_edits
         from docwen_plugin_markdown.to_docx.segments import shielded_range
 
@@ -128,7 +136,13 @@ class BoundMarkdown:
         if front and segment == self.source.segments[0]:
             self.authored_fields = front.properties()
 
-        edits = iter(segment_edits(text, self.analysis.extensions, links, self.check) if plan else ())
+        edits = iter(
+            segment_edits(
+                plan, self.analysis.extensions, links, self.check, segment_id=segment.id, cleanup_rules=cleanup_rules
+            )
+            if plan
+            else ()
+        )
         edit = next(edits, None)
         pieces = []
         cursor = 0

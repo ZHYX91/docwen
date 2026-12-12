@@ -323,3 +323,44 @@ def test_bound_alias_title_uses_authored_text_not_resource_handles(tmp_path, tit
         for name in archive.namelist():
             if name.endswith((".xml", ".rels")):
                 assert not re.search(rb"DW[0-9a-f]{40}R[0-9]+Z", archive.read(name)), name
+
+
+def test_heading_preview_does_not_open_resources_and_matches_removed_number_or_explicit_id(monkeypatch):
+    from docwen_core.links import _embed_dispatch, _non_embed
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("Navigation analysis attempted resource lookup")
+
+    monkeypatch.setattr(_embed_dispatch, "get_file_type", unexpected)
+    monkeypatch.setattr(_non_embed, "resolve_file_path", unexpected)
+    text = (
+        "# 1. [[Go|Target]] {#explicit}\n\n[![clean](a.png)](#Target) [![number](b.png)](#1.%20Target) "
+        "[![id](c.png)](#explicit) [![slug](d.png)](#gotarget)\n\n![[Other.png|alt]]"
+    )
+    result = _analyze(
+        _template(),
+        text,
+        config={"link": {"non_embed_links": {"markdown_hyperlink_fallback": "keep"}}},
+        options={"remove_numbering": True},
+        heading_cleanup_rules=(("number", re.compile(r"^\d+\. "), 1),),
+    )
+    assert [item.target for item in result.requests] == ["Go", "a.png", "b.png", "c.png", "Other.png"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "fragment"), [("extract_text", "Target"), ("keep", "gotarget"), ("extract_address", "Go")]
+)
+def test_heading_preview_uses_effective_wiki_policy(mode, fragment):
+    text = f"# [[Go|Target]]\n\n[![x](a.png)](#{fragment})"
+    result = _analyze(
+        _template(),
+        text,
+        config={"link": {"non_embed_links": {"markdown_hyperlink_fallback": "keep", "wiki_mode": mode}}},
+    )
+    assert [item.target for item in result.requests] == ["a.png"]
+
+
+def test_ambiguous_rendered_heading_never_requests_its_hidden_image():
+    text = "# [[A|Same]]\n\n# [[B|Same]]\n\n[![x](hidden.png)](#Same)"
+    result = _analyze(_template(), text, config={"link": {"non_embed_links": {"markdown_hyperlink_fallback": "keep"}}})
+    assert [item.target for item in result.requests] == ["A", "B"]

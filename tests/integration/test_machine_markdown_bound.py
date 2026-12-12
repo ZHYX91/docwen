@@ -570,3 +570,48 @@ def test_plan_rejects_excessive_quote_depth_before_requesting_protected_image(ma
     source, options = _source(machine, tmp_path, "> " * 21 + "    ![demo](sample.png)")
     error = machine.plan(tmp_path / "depth", [source], options, reject=True)
     assert error["code"] == "markdown_container_depth_exceeded", error
+
+
+@pytest.mark.parametrize("fallback", ["keep", "extract_address", "extract_text"])
+def test_visible_wiki_heading_drives_text_and_image_navigation_in_each_segment(machine, tmp_path, fallback):
+    assert machine.config.set_value("link.non_embed_links.markdown_hyperlink_fallback", fallback)
+    parts = [
+        "# [[Go|Target]]\n\n[go](#Target)\n\n[![img](a.png)](#Target)",
+        "# [[Go|Target]]\n\n[no](#gotarget)\n\n[![lost](absent.png)](#gotarget)",
+        "# [[Other|Target]]\n\n[yes](#target)\n\n[![img](b.png)](#target)",
+    ]
+    source, options, requests = _analyze(machine, tmp_path, *parts)
+    visible_unlinked = fallback == "extract_text"
+    expected = [("s1", "Go"), ("s1", "a.png"), ("s2", "Go")]
+    if visible_unlinked:
+        expected.append(("s2", "absent.png"))
+    expected.extend([("s3", "Other"), ("s3", "b.png")])
+    assert [(item["segment_id"], item["target"]) for item in requests] == expected
+    image = _picture(tmp_path, "image.png", "blue")
+    options["resource_bindings"]["items"] = [
+        {
+            "id": item["id"],
+            **(
+                {"href": "obsidian://open?vault=Test&file=" + item["target"] + ".md"}
+                if item["kind"] == "wiki_navigation"
+                else {"input_id": image["input_id"]}
+            ),
+        }
+        for item in requests
+    ]
+    staging = tmp_path / "bound"
+    path = machine.execute(staging, machine.plan(staging, [source, image], options), DOCX_MEDIA)
+    document = Document(str(path))
+    local = document.element.xpath(".//w:hyperlink[@w:anchor]")
+    assert len(local) == 4
+    anchors = [link.get(qn("w:anchor")) for link in local]
+    assert anchors[0] == anchors[1] and anchors[2] == anchors[3] and anchors[0] != anchors[2]
+    assert [bool(list(link.iter(qn("a:blip")))) for link in local] == [False, True, False, True]
+    assert len(list(document.element.iter(qn("a:blip")))) == 2 + int(visible_unlinked)
+    titles = [p for p in document.paragraphs if p.text == "Target"]
+    assert len(titles) == 3
+    for i, anchor in [(0, anchors[0]), (2, anchors[2])]:
+        assert anchor in [b.get(qn("w:name")) for b in titles[i]._p.iter(qn("w:bookmarkStart"))]
+    if fallback != "extract_text":
+        visible = "[![lost](absent.png)](#gotarget)" if fallback == "keep" else "#gotarget"
+        assert visible in [p.text for p in document.paragraphs]

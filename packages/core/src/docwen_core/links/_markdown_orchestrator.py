@@ -98,6 +98,7 @@ def _replace_markdown_images(
     on_missing_embed: Callable[[], None] | None = None,
     cancellation_check: Callable[[], None] | None = None,
     image_projection: Callable[[str, str], str] | None = None,
+    heading_labels_only: bool = False,
 ) -> str:
     """Apply the image policy to inline and defined reference occurrences."""
     normalized_mode = EmbeddedImageMode(mode)
@@ -121,6 +122,9 @@ def _replace_markdown_images(
             replacement = ""
         elif normalized_mode is EmbeddedImageMode.KEEP and target_format == "docx":
             replacement = escape_markdown_source_literal(original)
+        elif normalized_mode is EmbeddedImageMode.EMBED and heading_labels_only:
+            # Preserve the authored alt grammar, including an empty label.
+            replacement = f"![{alt}]()"
         elif normalized_mode is EmbeddedImageMode.EMBED:
             image_target, width, height = _parse_markdown_image_target(target)
             embedded = process_single_embed(
@@ -348,6 +352,7 @@ def process_markdown_links(
     image_scope: str | None = None,
     image_sources: dict[str, tuple[str, str]] | None = None,
     image_originals: Mapping[str, str] | None = None,
+    heading_labels_only: bool = False,
     include_front_matter: bool = True,
     _visited_files: set[str] | None = None,
     _depth: int = 0,
@@ -377,6 +382,22 @@ def process_markdown_links(
     front_matter, text = text[:end], text[end:]
     resolved_max_depth = link_config.max_depth
     resolved_image_mode = link_config.embed_wiki_image_mode
+    if heading_labels_only:
+        # Heading eligibility must be known before any resource is admitted.
+        # Host targets affect relationships only, never the displayed label.
+        def no_image_read(_token: str, _target: str) -> str:
+            raise RuntimeError("Heading projection cannot open a resource")
+
+        declared_image = no_image_read
+
+        def visible_target(_token: str, target: str) -> str:
+            return target
+
+        declared_wiki_link = visible_target
+        local_lookup_allowed = False
+        image_originals = {}
+        if resolved_image_mode == "embed":
+            resolved_image_mode = "extract_text"
     resolved_markdown_image_mode = link_config.embed_markdown_image_mode
     resolved_md_mode = link_config.embed_md_file_mode
     resolved_wiki_mode = link_config.non_embed_wiki_mode
@@ -586,6 +607,7 @@ def process_markdown_links(
             image_scope=image_scope,
             cancellation_check=cancellation_check,
             image_projection=project_image if retain_image_source else None,
+            heading_labels_only=heading_labels_only,
         ),
         include_front_matter=False,
         protect_source_comments=protect_source_comments,

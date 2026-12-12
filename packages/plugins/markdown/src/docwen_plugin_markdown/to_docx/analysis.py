@@ -17,7 +17,7 @@ from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 from docwen_core.docx_package_parts import DocxPackageParts, DocxPartError
 from docwen_core.docx_reader import load_docx_document
 from docwen_core.export_semantics import LinkRuntimeConfig
-from docwen_core.links import InlineImageBudget
+from docwen_core.links import InlineImageBudget, process_markdown_links
 from docwen_core.links.resource_occurrences import BodyEdit, body_edits, resource_occurrences
 from docwen_core.markdown_analysis import (
     MAX_REQUESTS,
@@ -39,6 +39,12 @@ from docwen_plugin_markdown.gongwen_fields import (
     gongwen_review_notes,
     validate_attachment_placeholders,
     validate_review_placeholders,
+)
+from docwen_plugin_markdown.runtime_semantics_v3 import (
+    RuntimeSemanticsV3InvariantError,
+    RuntimeSemanticsV3Plan,
+    RuntimeSemanticsV3Unsupported,
+    apply_runtime_semantics_v3,
 )
 from docwen_plugin_markdown.template_errors import TemplatePackageError
 from docwen_plugin_markdown.template_policy import (
@@ -208,12 +214,21 @@ def _restore_ranges(
 
 
 def segment_edits(
-    text: str, extensions: MarkdownExtensions, links: LinkRuntimeConfig, check: Callable[[], None] | None
+    plan: RuntimeSemanticsV3Plan,
+    extensions: MarkdownExtensions,
+    links: LinkRuntimeConfig,
+    check: Callable[[], None] | None,
+    *,
+    segment_id: str,
+    cleanup_rules: HeadingCleanupRules | None,
 ) -> list[BodyEdit]:
     """Classify source owners on exactly the same shielded segment in both phases."""
     from docwen_plugin_markdown.mistune_extensions import parse_markdown_text
     from docwen_plugin_markdown.navigation_links import DocxNavigationLinks
-    from docwen_plugin_markdown.to_docx.notes import NoteWritebackError, normalize_note_syntax
+    from docwen_plugin_markdown.to_docx.notes import NoteWritebackError, extract_notes_from_ast, normalize_note_syntax
+    from docwen_plugin_markdown.to_docx.numbering_comments import NumberingProvenance, annotate_numbering_prefixes
+
+    text = plan.shielded_source
 
     front = yaml_front_matter_end(text)
     unused: list[tuple[int, int]] = []
@@ -231,11 +246,48 @@ def segment_edits(
 
     @cache
     def headings() -> set[str]:
+        # The renderer strips generated numbering when matching a title, but
+        # accepts both the original and cleaned spelling of a removed prefix.
+        source = text.removeprefix("\ufeff")
+        provenance = NumberingProvenance(source)
+        if cleanup_rules is not None:
+            source = remove_md_numbering(
+                source,
+                rules=cleanup_rules,
+                extended_headings=extensions.extended_headings,
+                structural_tables=extensions.structural_tables,
+                removed_prefix_marker=provenance.mark_removed,
+            )
         navigation = DocxNavigationLinks(links, allow_implicit=True)
-        marked = text if extensions.captions_references else navigation.mark_heading_ids(text, extensions)
-        nodes = parse_markdown_text(marked[front:], extensions=extensions)
+        navigation.begin_segment(segment_id)
+        marked = source if extensions.captions_references else navigation.mark_heading_ids(source, extensions)
+        body = process_markdown_links(
+            marked[yaml_front_matter_end(source) :],
+            "",
+            link_config=links,
+            target_format="docx",
+            include_front_matter=False,
+            heading_labels_only=True,
+            hyperlink_projection=navigation.issue,
+            protect_source_comments=True,
+            extended_headings=extensions.extended_headings,
+            structural_tables=extensions.structural_tables,
+            cancellation_check=check,
+        )
+        try:
+            body = normalize_note_syntax(body, typed_endnotes=extensions.typed_endnotes)
+            body, prefixes, _ = provenance.prepare_source(
+                body, extended_headings=extensions.extended_headings, structural_tables=extensions.structural_tables
+            )
+            nodes = parse_markdown_text(body, extensions=extensions, consume_initial_bom=False)
+            annotate_numbering_prefixes(nodes, prefixes, comments=False)
+            nodes = apply_runtime_semantics_v3(nodes, plan)
+        except (NoteWritebackError, RuntimeSemanticsV3Unsupported, RuntimeSemanticsV3InvariantError) as exc:
+            raise MarkdownAnalysisError("source_semantics_invalid") from exc
         navigation.attach_heading_ids(nodes)
-        return {key for _, key in navigation.unique_headings(nodes)}
+        navigation.end_segment(nodes)
+        nodes, _ = extract_notes_from_ast(nodes)
+        return {key for owner, key in navigation.unique_headings(nodes) if owner == segment_id}
 
     # Keep offsets while exposing the contents of note continuations to the
     # block scanner. A synthetic quote uses the same number of characters as
@@ -342,13 +394,24 @@ def analyze_markdown(
         text = source.text[offset : segment.range.end]
         plan = plans[index] if plans else None
         shielded = plan.shielded_source if plan else text
+        remove_numbering = heading.remove or (heading.add and heading.mode == "word_native")
         visible = (
-            _mask_omissions(shielded, segment_edits(shielded, extensions, links, cancellation_check))
-            if body
+            _mask_omissions(
+                shielded,
+                segment_edits(
+                    plan,
+                    extensions,
+                    links,
+                    cancellation_check,
+                    segment_id=segment.id,
+                    cleanup_rules=heading_cleanup_rules if remove_numbering else None,
+                ),
+            )
+            if plan
             else shielded
         )
         projected = visible
-        if body and (heading.remove or (heading.add and heading.mode == "word_native")):
+        if body and remove_numbering:
             projected = remove_md_numbering(
                 projected,
                 rules=heading_cleanup_rules,

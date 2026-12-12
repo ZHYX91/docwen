@@ -766,6 +766,7 @@ def _parse_segments(
     yaml_dict = {}
     combined_ast = []
     progress.report_progress(15.0, "Preprocessing Markdown")
+    remove_numbering = remove_num or (add_num and render_mode == "word_native")
     for index in range(len(plans) or 1):
         cancellable.check()
         segment = bound.source.segments[index] if bound else None
@@ -773,7 +774,9 @@ def _parse_segments(
         if segment and bound:
             assert navigation_links is not None
             navigation_links.begin_segment(segment.id)
-            content = bound.project(segment, semantic_v3_plan, link_config)
+            content = bound.project(
+                segment, semantic_v3_plan, link_config, cleanup_rules=cleanup_rules if remove_numbering else None
+            )
         else:
             assert semantic_v3_plan is not None
             content = semantic_v3_plan.shielded_source
@@ -793,7 +796,7 @@ def _parse_segments(
                         "range": missing.to_dict(),
                     }
                 )
-        if render_body and (remove_num or (add_num and render_mode == "word_native")):
+        if render_body and remove_numbering:
             content = remove_md_numbering(
                 content,
                 rules=cleanup_rules,
