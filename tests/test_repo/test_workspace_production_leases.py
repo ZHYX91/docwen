@@ -176,6 +176,112 @@ def test_automatic_plan_rejects_release_work_that_lost_its_lease(tmp_path, monke
     assert "automatic_root_lease_missing" in plan["observations"]["skipped"][0]["reason"]
 
 
+@pytest.mark.parametrize("when", ["before-snapshot", "after-snapshot"])
+def test_new_manual_hold_during_automatic_scan_preserves_production_work(tmp_path, monkeypatch, when):
+    from scripts.release import build_production_candidate as production
+
+    _, workspace = create_workspace(tmp_path.resolve())
+    work = production._BuildLease.create(workspace / "build" / "work", kind="production-build-work")
+    work.save("completed-success")
+    _exited(monkeypatch)
+    snapshot = workspace_cleanup._snapshot_tree
+
+    def retain(root):
+        if when == "before-snapshot":
+            work.save("retained-manual")
+        result = snapshot(root)
+        if when == "after-snapshot":
+            work.save("retained-manual")
+        return result
+
+    monkeypatch.setattr(workspace_cleanup, "_snapshot_tree", retain)
+    plan = workspace_cleanup.create_plan(workspace_root=workspace)
+    assert not plan["entries"]
+    assert "automatic_root_lease_changed" in plan["observations"]["skipped"][0]["reason"]
+    assert work.lease["state"] == "retained-manual"
+    work.verify()
+
+
+@pytest.mark.parametrize("change", ["raw-bytes", "marker", "root", "recent-failure"])
+def test_discovery_binds_original_lease_and_keeps_unrelated_runs_eligible(tmp_path, monkeypatch, change):
+    _, workspace = create_workspace(tmp_path.resolve())
+    changed = workspace / "temp" / "changed"
+    other = workspace / "temp" / "other"
+    for target in (changed, other):
+        create_lease(target, created_at=datetime.now(UTC), state="completed-success")
+    marker = changed / workspace_cleanup.LEASE_NAME
+    original = marker.read_bytes()
+    snapshot = workspace_cleanup._snapshot_tree
+
+    def replace(root):
+        if root == changed:
+            if change == "raw-bytes":
+                marker.write_bytes(original + b" ")
+            elif change == "marker":
+                marker.rename(tmp_path / "old-marker")
+                marker.write_bytes(original)
+            elif change == "root":
+                previous = changed.rename(tmp_path / "old-run")
+                changed.mkdir()
+                (previous / marker.name).rename(marker)
+            else:
+                marker.write_text(json.dumps({**json.loads(original), "state": "retained-failure"}))
+        return snapshot(root)
+
+    monkeypatch.setattr(workspace_cleanup, "_snapshot_tree", replace)
+    plan = workspace_cleanup.create_plan(workspace_root=workspace)
+    assert [entry["path"] for entry in plan["entries"]] == [str(other)]
+    (hold,) = plan["observations"]["skipped"]
+    assert hold["path"] == str(changed)
+    assert "automatic_root_lease_changed" in hold["reason"]
+
+
+def test_saved_automatic_plan_cannot_authorize_a_manual_hold(tmp_path, monkeypatch):
+    _, workspace = create_workspace(tmp_path.resolve())
+    root = workspace / "temp" / "work"
+    _marker(root, "msix", "msix-build-work", "retained-manual")
+    _exited(monkeypatch)
+    assert not workspace_cleanup.cleanup(workspace_root=workspace, max_age=timedelta(), apply=False)["eligible"]
+    plan = _explicit(workspace, root)
+    # Model a self-consistent automatic plan that captured the later manual
+    # state after deciding eligibility from a previous successful lease.
+    plan["entries"][0].update(source="lease-policy", reason="success_scratch")
+    plan["planFingerprint"] = workspace_cleanup._plan_fingerprint(plan)
+    saved = workspace_cleanup.save_plan(plan, workspace / "diagnostics" / "manual.json")
+    monkeypatch.setattr(workspace_cleanup.ApplyJournal, "begin", lambda *_: pytest.fail("unexpected mutation"))
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="manual_retention_held"):
+        workspace_cleanup.apply_saved_plan(saved, workspace_root=workspace)
+    assert root.is_dir()
+
+
+def test_automatic_apply_rechecks_new_hold_after_last_snapshot(tmp_path, monkeypatch):
+    from scripts.release import build_production_candidate as production
+
+    _, workspace = create_workspace(tmp_path.resolve())
+    work = production._BuildLease.create(workspace / "build" / "work", kind="production-build-work")
+    work.save("completed-success")
+    _exited(monkeypatch)
+    plan = workspace_cleanup.create_plan(workspace_root=workspace, disposition="delete")
+    saved = workspace_cleanup.save_plan(plan, workspace / "diagnostics" / "success.json")
+    snapshot = workspace_cleanup._snapshot_tree
+    scans = 0
+
+    def hold_after_final_scan(root):
+        nonlocal scans
+        result = snapshot(root)
+        scans += 1
+        if scans == 2:
+            work.save("retained-manual")
+        return result
+
+    monkeypatch.setattr(workspace_cleanup, "_snapshot_tree", hold_after_final_scan)
+    monkeypatch.setattr(workspace_cleanup.ApplyJournal, "begin", lambda *_: pytest.fail("unexpected mutation"))
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="automatic_root_lease_changed"):
+        workspace_cleanup.apply_saved_plan(saved, workspace_root=workspace)
+    assert scans == 2 and work.lease["state"] == "retained-manual"
+    work.verify()
+
+
 @pytest.mark.parametrize("owner", ["msix", "macos"])
 def test_dead_publication_staging_requires_review(tmp_path, monkeypatch, owner):
     _, workspace = create_workspace(tmp_path.resolve())

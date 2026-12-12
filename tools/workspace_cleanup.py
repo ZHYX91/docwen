@@ -12,6 +12,7 @@ import sys
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
@@ -134,18 +135,49 @@ def _sha256_bytes(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _read_lease(marker: Path, *, temp_root: Path) -> tuple[Path, dict[str, Any]]:
+@dataclass(frozen=True)
+class _LeaseRead:
+    root: Path
+    boundary: Path
+    payload: dict[str, Any]
+    sha256: str
+    root_id: tuple[int, int]
+    marker_id: tuple[int, int]
+
+    def verify(self, identity: dict[str, Any], lease: dict[str, Any]) -> None:
+        if (
+            self.sha256 != lease["sha256"]
+            or self.root_id != (identity["rootDevice"], identity["rootInode"])
+            or self.marker_id != (lease["markerDevice"], lease["markerInode"])
+        ):
+            raise HousekeepingError(f"automatic_root_lease_changed:{self.root}")
+
+
+def _read_lease(marker: Path, *, temp_root: Path) -> _LeaseRead:
     runtime_root = marker.parent
     if not _chain_is_plain(runtime_root, boundary=temp_root):
         raise ValueError("linked_or_reparse_path")
-    payload = _read_json_object(marker)
-    if payload.get("schemaVersion") != 1:
+    root_stat = runtime_root.lstat()
+    metadata = marker.lstat()
+    if _is_link_or_reparse(metadata) or not stat.S_ISREG(metadata.st_mode):
+        raise HousekeepingError(f"unsafe_lease_marker:{marker}")
+    with plain_reader(marker, metadata) as stream:
+        raw = stream.read()
+    payload = json.loads(raw.decode("utf-8"))
+    if not isinstance(payload, dict) or payload.get("schemaVersion") != 1:
         raise ValueError("invalid_schema")
     if not str(payload.get("owner", "")).startswith("docwen."):
         raise ValueError("foreign_owner")
     if payload.get("root") != str(runtime_root.resolve(strict=True)):
         raise ValueError("root_mismatch")
-    return runtime_root, payload
+    return _LeaseRead(
+        runtime_root,
+        temp_root,
+        payload,
+        _sha256_bytes(raw),
+        (root_stat.st_dev, root_stat.st_ino),
+        (metadata.st_dev, metadata.st_ino),
+    )
 
 
 def _created_at(payload: dict[str, Any]) -> datetime:
@@ -270,7 +302,8 @@ def cleanup(*, workspace_root: Path, max_age: timedelta, apply: bool, now: datet
     result["skipped"].extend(scan_observations)
     for marker in markers:
         try:
-            runtime_root, payload = _read_lease(marker, temp_root=temp_root)
+            discovered = _read_lease(marker, temp_root=temp_root)
+            runtime_root, payload = discovered.root, discovered.payload
             if runtime_root == temp_root:
                 raise HousekeepingError(f"managed_root_forbidden:{runtime_root}")
             age = current_time - _created_at(payload)
@@ -282,7 +315,7 @@ def cleanup(*, workspace_root: Path, max_age: timedelta, apply: bool, now: datet
                 continue
             _validate_target_chain(runtime_root, boundary=temp_root)
             _assert_no_pending_run_recovery(runtime_root)
-            _check_plan_leases(runtime_root, _snapshot_tree(runtime_root)["leases"], source="lease-policy")
+            _check_plan_leases(runtime_root, _snapshot_tree(runtime_root), source="lease-policy", discovery=discovered)
             result["eligible"].append(str(runtime_root))
         except (OSError, ValueError, json.JSONDecodeError) as error:
             result["skipped"].append({"path": str(marker.parent), "reason": str(error)})
@@ -619,6 +652,8 @@ def _snapshot_lease(marker: Path, *, root: Path) -> dict[str, Any]:
     return {
         "path": str(marker.relative_to(root)).replace(os.sep, "/"),
         "sha256": _sha256_bytes(payload_bytes),
+        "markerDevice": metadata.st_dev,
+        "markerInode": metadata.st_ino,
         "owner": owner,
         "kind": payload.get("kind"),
         "pid": payload.get("pid"),
@@ -660,7 +695,7 @@ def _openclaw_failure_boundary(target: Path, *, workspace: Path) -> Path | None:
     metadata = marker.lstat()
     if not stat.S_ISREG(metadata.st_mode) or _is_link_or_reparse(metadata):
         raise HousekeepingError(f"openclaw_failure_plain_lease_required:{target}")
-    _, lease = _read_lease(marker, temp_root=acceptance)
+    lease = _read_lease(marker, temp_root=acceptance).payload
     if (
         lease.get("owner") != "docwen.openclaw.release"
         or lease.get("kind") != "openclaw-release-work"
@@ -791,13 +826,25 @@ def _assert_no_pending_run_recovery(root: Path) -> None:
     raise HousekeepingError(f"pending_run_recovery:{recovery}")
 
 
-def _check_plan_leases(target: Path, leases: list[dict[str, Any]], *, source: str) -> None:
-    if source == "lease-policy" and not any(lease["path"] == LEASE_NAME for lease in leases):
-        raise HousekeepingError(f"automatic_root_lease_missing:{target}")
+def _check_plan_leases(
+    target: Path, identity: dict[str, Any], *, source: str, discovery: _LeaseRead | None = None
+) -> None:
+    leases = identity["leases"]
+    if source == "lease-policy":
+        roots = [lease for lease in leases if lease["path"] == LEASE_NAME]
+        if len(roots) != 1:
+            raise HousekeepingError(f"automatic_root_lease_missing:{target}")
+        if discovery is not None:
+            discovery.verify(identity, roots[0])
+        # Even a self-consistent saved snapshot cannot authorize automatic
+        # removal of an intentional hold. Recheck the live marker after scanning.
+        _read_lease(target / LEASE_NAME, temp_root=target).verify(identity, roots[0])
     for lease in leases:
         if _lease_process_alive(lease):
             raise HousekeepingError(f"lease_process_alive:{target}:{lease.get('pid')}")
     for lease in leases:
+        if source == "lease-policy" and str(lease.get("state")).strip().casefold() == "retained-manual":
+            raise HousekeepingError(f"manual_retention_held:{target}")
         if source == "lease-policy" and lease["kind"] in _REVIEW_OUTPUTS:
             raise HousekeepingError(f"production_output_requires_review:{target}")
         if lease["kind"] == "macos-candidate" and (source != "explicit" or lease["path"] != LEASE_NAME):
@@ -811,7 +858,7 @@ def _entry_for_target(
     *,
     workspace: Path,
     reason: str,
-    source: str | None = None,
+    discovery: _LeaseRead | None = None,
     clean_dependencies: bool = False,
 ) -> dict[str, Any]:
     normalized_reason = reason.strip()
@@ -822,14 +869,13 @@ def _entry_for_target(
         workspace=workspace,
         clean_dependencies=clean_dependencies,
     )
-    if source is None:
-        source = classified_source
+    source = "lease-policy" if discovery is not None else classified_source
     absolute_target = _absolute(target)
     _validate_target_chain(absolute_target, boundary=boundary)
     _assert_no_pending_run_recovery(absolute_target)
     print(f"[housekeeping] scan: {absolute_target}", file=sys.stderr)
     identity = _snapshot_tree(absolute_target)
-    _check_plan_leases(absolute_target, identity["leases"], source=source)
+    _check_plan_leases(absolute_target, identity, source=source, discovery=discovery)
     # An ancestor can acquire a lease during a long content scan without
     # changing a single byte or timestamp in the selected subtree.
     _validate_target_chain(absolute_target, boundary=boundary)
@@ -938,7 +984,7 @@ def _automatic_lease_candidates(
     failure_ttl: timedelta,
     failure_max_per_kind: int,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    discovered: list[tuple[Path, dict[str, Any], Path]] = []
+    discovered: list[_LeaseRead] = []
     skipped: list[dict[str, str]] = []
     try:
         pending_targets = {target for _, target in _pending_apply_targets(workspace)}
@@ -955,25 +1001,27 @@ def _automatic_lease_candidates(
         skipped.extend(scan_errors)
         for marker in markers:
             try:
-                leased_root, payload = _read_lease(marker, temp_root=managed_root)
-                discovered.append((leased_root, payload, managed_root))
+                candidate = _read_lease(marker, temp_root=managed_root)
+                _created_at(candidate.payload)
+                discovered.append(candidate)
             except (OSError, ValueError, json.JSONDecodeError) as error:
                 skipped.append({"path": str(marker.parent), "reason": str(error)})
 
-    failure_groups: dict[str, list[tuple[Path, dict[str, Any], Path]]] = {}
+    failure_groups: dict[str, list[_LeaseRead]] = {}
     for candidate in discovered:
-        state = str(candidate[1].get("state") or "").strip().casefold()
+        state = str(candidate.payload.get("state") or "").strip().casefold()
         if state in FAILURE_STATES or state in ABANDONED_STATES:
-            kind = str(candidate[1].get("kind") or candidate[1].get("owner") or "unknown")
+            kind = str(candidate.payload.get("kind") or candidate.payload.get("owner") or "unknown")
             failure_groups.setdefault(kind, []).append(candidate)
     failure_rank: dict[str, int] = {}
     for candidates in failure_groups.values():
-        candidates.sort(key=lambda item: _created_at(item[1]), reverse=True)
-        for rank, (path, _, _) in enumerate(candidates):
-            failure_rank[os.path.normcase(str(path))] = rank
+        candidates.sort(key=lambda item: _created_at(item.payload), reverse=True)
+        for rank, candidate in enumerate(candidates):
+            failure_rank[os.path.normcase(str(candidate.root))] = rank
 
     entries: list[dict[str, Any]] = []
-    for leased_root, payload, managed_root in discovered:
+    for candidate in discovered:
+        leased_root, payload = candidate.root, candidate.payload
         if any(_overlaps_pending(leased_root, pending) for pending in pending_targets):
             skipped.append({"path": str(leased_root), "reason": "previous_apply_outcome_unconfirmed"})
             continue
@@ -1007,7 +1055,7 @@ def _automatic_lease_candidates(
                 leased_root,
                 workspace=workspace,
                 reason=str(decision["reason"]),
-                source="lease-policy",
+                discovery=candidate,
             )
         except (OSError, ValueError) as error:
             # An automatic sweep must preserve rejected roots and report the
@@ -1015,7 +1063,7 @@ def _automatic_lease_candidates(
             # or preventing unrelated, safely owned QA runs from starting.
             skipped.append({"path": str(leased_root), "reason": str(error)})
             continue
-        entry["allowedBoundary"] = str(_absolute(managed_root))
+        entry["allowedBoundary"] = str(_absolute(candidate.boundary))
         entries.append(entry)
     return entries, skipped
 
@@ -1259,7 +1307,7 @@ def _revalidate_entry(entry: dict[str, Any], *, workspace: Path) -> dict[str, An
         _bind_recycle_payload(current_identity, path)
     if current_identity != entry.get("identity"):
         raise HousekeepingError(f"target_identity_changed:{path}")
-    _check_plan_leases(path, current_identity["leases"], source=source)
+    _check_plan_leases(path, current_identity, source=source)
     _validate_target_chain(path, boundary=boundary)
     return current_identity
 
