@@ -295,3 +295,47 @@ def test_batch_dry_run_rejects_multiple_inputs_even_if_only_one_is_valid(tmp_pat
     assert convert.execute_convert(args, controller) == 2
     assert "--dry-run" in json.loads(capsys.readouterr().out)["error"]["message"]
     controller.execute_single.assert_not_called()
+
+
+@pytest.mark.parametrize("keep_going", [False, True])
+def test_mixed_batch_options_keep_per_item_results(tmp_path, monkeypatch, capsys, keep_going):
+    from docwen_cli.commands.execution_v3 import execute_execution
+    from docwen_cli.main import _build_parser
+
+    from ._cli_contract_support import _write_ooxml
+
+    files = [tmp_path / name for name in ("before.docx", "page.html", "after.docx", "absent.md")]
+    for file in (files[0], files[2]):
+        _write_ooxml(file)
+    files[1].write_text("<!doctype html><html><body>Hello</body></html>", encoding="utf-8")
+    argv = [
+        "batch",
+        "convert",
+        *map(str, files),
+        "--to",
+        "md",
+        "--output-dir",
+        str(tmp_path / "out"),
+        "--table-merge-strategy",
+        "fill",
+        "--json",
+    ]
+    if keep_going:
+        argv.append("--continue-on-error")
+    args = _build_parser().parse_args(argv)
+    controller = make_controller_mock_with_cancellation()
+    controller.has_runtime = True
+    controller.execute_single.return_value = ConversionResult(task_id="good", success=True)
+    catalog = bundled_available_runtime_catalog()
+    monkeypatch.setattr(convert, "runtime_route_catalog", lambda _controller: catalog)
+
+    assert execute_execution(args, controller) == 9
+    items = json.loads(capsys.readouterr().out)["data"]["results"]
+    assert [item["input"] for item in items] == list(map(str, files))
+    assert items[0]["success"]
+    assert "table_merge_strategy" in items[1]["error"]["message"]
+    assert items[2]["success"] == keep_going
+    if not keep_going:
+        assert items[2]["details"]["execution_state"] == "not_started"
+    assert items[3]["error"]["code"] == "invalid_input"
+    assert controller.execute_single.call_count == (2 if keep_going else 1)

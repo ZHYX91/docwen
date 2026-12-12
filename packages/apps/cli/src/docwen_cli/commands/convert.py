@@ -626,18 +626,36 @@ def _execute_batch(
             output_policy=execution_request.output_policy(args),
         )
 
-    requests_to_convert = [(result_index, _build_request(file_path)) for result_index, file_path in files_to_convert]
+    requests_to_convert = []
+    stopped = False
+    for index, path in files_to_convert:
+        if stopped:
+            results[index] = stopped_result(f"batch-options-{index}", reason="previous_failure")
+            continue
+        try:
+            request = _build_request(path)
+        except ValueError as exc:
+            if not getattr(args, "batch", False):
+                raise
+            results[index] = ConversionResult(
+                task_id=f"batch-options-{index}",
+                success=False,
+                error=ConversionErrorInfo(error_type="invalid_input", message=str(exc)),
+            )
+            stopped = not continue_on_error
+        else:
+            requests_to_convert.append((index, request))
 
     def _on_result(index: int, result: Any) -> None:
         nonlocal seen_result_count
         results[index] = result
         seen_result_count += 1
         if progress_cb:
-            progress_cb(f"... {seen_result_count}/{len(files_to_convert)}")
+            progress_cb(f"... {seen_result_count}/{len(requests_to_convert)}")
 
     def _on_submit(count: int) -> None:
         if progress_cb:
-            progress_cb(f"... {count}/{len(files_to_convert)}")
+            progress_cb(f"... {count}/{len(requests_to_convert)}")
 
     batch = execute_batch_requests(
         controller,
