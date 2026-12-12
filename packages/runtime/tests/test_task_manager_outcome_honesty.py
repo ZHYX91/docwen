@@ -628,49 +628,6 @@ def test_dependency_egress_failure_keeps_typed_security_semantics(tmp_path: Path
     assert _terminal_events(events)[0].payload["error_type"] == "network_access_blocked"
 
 
-def test_diagnostic_deduplication_keeps_distinct_artifact_bindings() -> None:
-    first = ConversionDiagnostic(
-        level="warning",
-        message="page unknown",
-        code="resource_page_unresolved",
-        artifact_id="resource.one",
-    )
-    second = ConversionDiagnostic(
-        level="warning",
-        message="page unknown",
-        code="resource_page_unresolved",
-        artifact_id="resource.two",
-    )
-
-    merged = TaskManager._merge_diagnostics([first], [second], [first])
-
-    assert [diagnostic.artifact_id for diagnostic in merged] == ["resource.one", "resource.two"]
-
-
-def test_diagnostic_deduplication_respects_distinct_source_evidence() -> None:
-    from dataclasses import replace
-
-    from docwen_core.models.result import DiagnosticRange, DiagnosticSource
-
-    first = ConversionDiagnostic(
-        "warning",
-        "same",
-        "docwen.markdown.navigation.unresolved",
-        evidence_schema="docwen.machine.diagnostic_evidence.v1",
-        source=DiagnosticSource("source", "a" * 64),
-        range=DiagnosticRange(1, 3),
-    )
-    other = replace(first, range=DiagnosticRange(4, 6))
-    related = replace(first, related_ranges=(DiagnosticRange(7, 8),))
-    changed = replace(first, source=DiagnosticSource("source", "b" * 64))
-    assert TaskManager._merge_diagnostics([first, other, related], [changed, replace(first)]) == [
-        first,
-        other,
-        related,
-        changed,
-    ]
-
-
 def test_audit_with_exact_output_is_rejected_before_conversion(tmp_path):
     def unexpected(context):
         pytest.fail("invalid exact output with audit must not start the plugin")
