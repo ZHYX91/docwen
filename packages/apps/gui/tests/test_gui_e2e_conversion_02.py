@@ -34,7 +34,18 @@ class TestGuiCancellationExecution:
             StructureStatus,
         )
         from docwen_gui.path_identity import normalize_path
+        from docwen_runtime import capabilities
 
+        # The bridge below is a test double. Advertise that same bridge to
+        # discovery and admission even on runners without Word or LibreOffice.
+        gate_status = capabilities._gate_status
+
+        def with_test_bridge(gate):
+            if gate == "external_office.word":
+                return {"id": gate, "available": True}
+            return gate_status(gate)
+
+        monkeypatch.setattr(capabilities, "_gate_status", with_test_bridge)
         window = main_window_with_controller
         source = tmp_path / "cancel-preconversion.doc"
         source.write_bytes(b"legacy document fixture")
