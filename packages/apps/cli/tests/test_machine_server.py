@@ -283,6 +283,22 @@ def test_server_echoes_distinct_large_integer_ids_across_negotiation(minor: int)
     validate_trace([*requests, *responses], requires_terminal=False)
 
 
+@pytest.mark.parametrize("minor", [0, 1])
+def test_integral_decimal_ids_are_echoed_without_losing_the_session(minor: int) -> None:
+    init = _initialize()
+    init["params"]["protocol"]["minor"] = minor
+    init["id"] = 2.0
+    listing = _request("capability/list", 3, {})
+    listing["id"] = 1e18
+    invalid = _request("capability/list", 4, {})
+    invalid["id"] = 2.5
+    exit_code, replies = _run([init, listing, invalid, _request("capability/list", 5, {})], _Service())
+    assert exit_code == 0
+    assert [reply["id"] for reply in replies] == [2, 10**18, None, 5]
+    assert all(type(replies[i]["id"]) is int and "result" in replies[i] for i in (0, 1, 3))
+    assert replies[2]["error"]["code"] == -32602
+
+
 def test_initialize_discovery_plan_execute_and_terminal_trace() -> None:
     requests = [
         _initialize(),

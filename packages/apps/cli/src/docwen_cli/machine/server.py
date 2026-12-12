@@ -586,6 +586,10 @@ class MachineProtocolServer:
             return value[:128]
         if isinstance(value, int) and not isinstance(value, bool):
             return value
+        # JSON Schema accepts 2.0 and 1e18 as integers. Framing already rejects
+        # decimals that would round to a different integer during parsing.
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
         return None
 
     @staticmethod
