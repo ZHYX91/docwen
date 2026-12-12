@@ -5,21 +5,20 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 from docwen_core.export_semantics import LinkRuntimeConfig
-from docwen_core.links._block_context import MarkdownBlockContext
+from docwen_core.links._block_context import MAX_BLOCK_DEPTH, MarkdownBlockContext
 from docwen_core.links._data_uri import InlineImageBudget
 from docwen_core.links._markdown_inline import (
     MarkdownInlineLink,
     _is_backslash_escaped,
     _link_label_close,
-    encode_markdown_destination_escapes,
     escape_markdown_source_literal,
     parse_markdown_destination,
 )
 from docwen_core.links._markdown_references import MarkdownReferenceDefinition, _reference_image_target
-from docwen_core.links._non_embed import safe_hyperlink_target
+from docwen_core.links._non_embed import markdown_label_mode
 from docwen_core.links._patterns import IMAGE_EXTENSIONS, RESOURCELESS_IMAGE_CARRIER
 from docwen_core.links._source_document import _context_lines
 from docwen_core.links._source_ownership import _collect_source_owners
@@ -47,7 +46,10 @@ def validate_container_depth(
     Each quote, list-item prefix and containing link contributes one level.
     Punctuation in a literal, comment, or front matter cannot open a container.
     """
-    if sum(text.count(marker) for marker in ">-+*.)[") <= _MAX_CONTAINER_DEPTH:
+    if (
+        sum(text.count(marker) for marker in ">-+*.)") <= MAX_BLOCK_DEPTH
+        and text.count("[") <= _MAX_CONTAINER_DEPTH - MAX_BLOCK_DEPTH
+    ):
         return
     front = yaml_front_matter_end(text)
     constructs: dict[int, MarkdownInlineLink] = {}
@@ -67,9 +69,7 @@ def validate_container_depth(
         owners,
         front_matter_end=front,
         extended_headings=extensions.extended_headings,
-        context=MarkdownBlockContext(
-            extended_headings=extensions.extended_headings, max_depth=_MAX_CONTAINER_DEPTH + 1
-        ),
+        context=MarkdownBlockContext(extended_headings=extensions.extended_headings, max_depth=MAX_BLOCK_DEPTH + 1),
     )
     links = iter(
         owner.start
@@ -84,7 +84,7 @@ def validate_container_depth(
             cancellation_check()
         end += row.content_start + len(row.content)
         depth = len(row.containers)
-        if depth > _MAX_CONTAINER_DEPTH:
+        if depth > MAX_BLOCK_DEPTH:
             raise MarkdownAnalysisError("markdown_container_depth_exceeded")
         while start is not None and start < end:
             while active and active[-1] <= start:
@@ -197,35 +197,39 @@ class BodyEdit:
     note_indent: bool = False
 
 
+def _label_action(link: MarkdownInlineLink, config: LinkRuntimeConfig) -> tuple[str, str]:
+    target = link.target.strip()
+    parsed = parse_markdown_destination(target)
+    address = parsed.destination if parsed else target
+    mode = markdown_label_mode(
+        address,
+        config.non_embed_markdown_mode,
+        config.markdown_hyperlink_fallback,
+        internal=True,
+        local_lookup_allowed=False,
+    )
+    return mode, address
+
+
 def _label_edit(
     text: str,
     start: int,
     link: MarkdownInlineLink,
     config: LinkRuntimeConfig,
-    has_heading: Callable[[str], bool] | None,
+    has_heading: Callable[[str], bool],
 ) -> BodyEdit | None:
     """Decide the outer link before requesting anything owned by its label."""
     if "![" not in link.label:
         return None
-    mode = config.non_embed_markdown_mode
-    target = link.target.strip()
-    parsed = parse_markdown_destination(target)
-    address = parsed.destination if parsed else target
-    unresolved = False
-    if mode == "hyperlink":
-        fallback = config.markdown_hyperlink_fallback
-        if fallback == "extract_text":
-            return None  # Unlinked labels retain their inline children.
-        if not safe_hyperlink_target(address, internal=True):
-            mode = fallback
-        elif address.startswith("#"):
-            if has_heading is not None and not has_heading(unquote(address[1:])):
-                mode = fallback
-                unresolved = True
-        else:
-            uri = urlsplit(encode_markdown_destination_escapes(address))
-            if not uri.scheme and not uri.netloc and uri.path:
-                mode = fallback  # Declared inputs never resolve a local path.
+    mode, address = _label_action(link, config)
+    unresolved = (
+        mode == "hyperlink"
+        and address.startswith("#")
+        and config.markdown_hyperlink_fallback != "extract_text"
+        and not has_heading(unquote(address[1:]))
+    )
+    if unresolved:
+        mode = config.markdown_hyperlink_fallback
     if mode not in ("remove", "extract_address", "keep"):
         return None
     visible = "" if mode == "remove" else address if mode == "extract_address" else text[start : link.end]
@@ -356,9 +360,11 @@ def resource_occurrences(
         if owner.kind == "link_metadata" and start in constructs:
             construct = constructs[start]
             if not construct.is_image:
-                link_end = max(link_end, construct.end)
-                if _label_edit(text, start, construct, link_config, None) is not None:
-                    image_end = link_end
+                action, _ = _label_action(construct, link_config)
+                if action != "extract_text":
+                    link_end = max(link_end, construct.end)
+                if action in ("keep", "remove", "extract_address"):
+                    image_end = construct.end
                 continue
             image_end = construct.end
             if not markdown_images:

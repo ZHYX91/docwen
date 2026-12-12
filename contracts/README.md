@@ -63,6 +63,15 @@ Use one verified UTF-8 source of at most 32 MiB. Each of up to 256 ordered segme
 and a half-open Unicode code point range. Keep the source bytes, segments, explicit dialect and template
 unchanged from analysis through export. No transient path or host object belongs in a binding.
 
+When the template consumes the Markdown body, Machine 2.1 accepts up to 20 nested block quotes and
+list items combined, matching the Word writer. The combined depth including enclosing Markdown links
+cannot exceed 128. Deeper content fails planning with `markdown_container_depth_exceeded` before the
+host resolves attachments. Markers inside protected literals do not count.
+
+An outer Markdown hyperlink owns its label. If the configured action or an unavailable local target
+instead exposes the label as Markdown text, analysis includes the Wiki navigation it will render.
+Keeping the original link, dropping it, or extracting only its address requires no label resources.
+
 1. Plan and execute `analyze.markdown_source.resources`. Capture the sole preferred document privately.
    Verify its bytes and the [request document](schemas/docwen.markdown_resource_requests.v1.schema.json)
    against the source, segment ownership and effective options before resolving any resources.

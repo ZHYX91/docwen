@@ -373,8 +373,8 @@ def is_standalone_markdown_image(
     return destination is not None and bool(destination.destination)
 
 
-def parse_image_label_reference(text: str, start: int) -> MarkdownInlineLink | None:
-    """Bind the full reference wrapper so a nested image cannot own its closing bracket."""
+def parse_resource_label_reference(text: str, start: int) -> MarkdownInlineLink | None:
+    """Bind the full reference wrapper so a nested resource cannot own its closing bracket."""
     definitions = _ACTIVE_REFERENCE_DEFINITIONS.get()
     if not definitions or not text.startswith("[", start) or _is_backslash_escaped(text, start):
         return None
@@ -387,7 +387,7 @@ def parse_image_label_reference(text: str, start: int) -> MarkdownInlineLink | N
     if tail is None:
         return None
     label = text[start + 1 : close]
-    if "![" not in label or _has_blank_line(label) or _label_starts_a_new_block(label):
+    if ("![" not in label and "[[" not in label) or _has_blank_line(label) or _label_starts_a_new_block(label):
         return None
     key = _normalize_reference_label(tail.group("label"))
     definition = definitions.get(key)

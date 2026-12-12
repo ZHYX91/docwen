@@ -18,7 +18,7 @@ _QUOTE = re.compile(r" {0,3}>[ \t]?")
 _LIST = re.compile(r" {0,3}(?P<marker>[-+*]|[0-9]{1,9}[.)])(?P<padding>[ \t]+|$)")
 _FENCED_CODE_START = re.compile(r" {0,3}(`{3,}|~{3,})([^\r\n]*)")
 # The production Mistune BlockParser stops descending after twenty containers.
-_MAX_CONTAINER_DEPTH = 20
+MAX_BLOCK_DEPTH = 20
 THEMATIC_BREAK_RE = re.compile(r" {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
 ATX_HEADING_RE = re.compile(r" {0,3}(#{1,9})(?!#)(?:[ \t]+|$)")
 SETEXT_HEADING_RE = re.compile(r" {0,3}(=+|-+)[ \t]*$")
@@ -197,7 +197,7 @@ class MarkdownBlockContext:
     Callers disable new containers inside literals so sample markers stay data.
     """
 
-    def __init__(self, *, extended_headings: bool = False, max_depth: int = _MAX_CONTAINER_DEPTH) -> None:
+    def __init__(self, *, extended_headings: bool = False, max_depth: int = MAX_BLOCK_DEPTH) -> None:
         self._extended_headings = extended_headings
         self._max_depth = max_depth
         self._containers: tuple[_Container, ...] = ()

@@ -44,9 +44,9 @@ from docwen_core.links._markdown_references import (
     _ACTIVE_REFERENCE_IMAGE_SOURCE,
     FootnoteDefinitionContext,
     MarkdownReferenceDefinition,
-    parse_image_label_reference,
     parse_markdown_image,
     parse_reference_definition,
+    parse_resource_label_reference,
     reference_image_source,
 )
 from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER
@@ -424,7 +424,7 @@ def _inline_source_owners(
         if construct is None:
             construct = parse_inline_link(segment, index, image=False)
         if construct is None and include_link_syntax:
-            construct = parse_image_label_reference(segment, index)
+            construct = parse_resource_label_reference(segment, index)
         if construct is not None:
             if remaining_depth == 0:
                 from docwen_core.markdown_analysis import MarkdownAnalysisError
@@ -742,6 +742,7 @@ def _replace_markdown_links(
     segment: str,
     replacer: Callable[[str, str, str], str | None],
     *,
+    resource_references: bool = False,
     table_safe: bool = False,
     cancellation_check: Callable[[], None] | None = None,
 ) -> str:
@@ -764,6 +765,8 @@ def _replace_markdown_links(
             continue
 
         construct = parse_inline_link(segment, index, image=False)
+        if construct is None and resource_references:
+            construct = parse_resource_label_reference(segment, index)
         if construct is None:
             index += 1
             continue
@@ -862,7 +865,7 @@ def project_field_links(
     )
 
 
-def safe_hyperlink_target(target: str, *, internal: bool) -> bool:
+def safe_hyperlink_target(target: str, *, internal: bool, local_lookup_allowed: bool = True) -> bool:
     target = encode_markdown_destination_escapes(target)
     if not target or any(ord(char) < 32 for char in target):
         return False
@@ -881,7 +884,16 @@ def safe_hyperlink_target(target: str, *, internal: bool) -> bool:
         return bool(parsed_uri.netloc)
     if scheme in ("mailto", "file"):
         return bool(parsed_uri.path)
-    return not scheme
+    return not scheme and (local_lookup_allowed or not parsed_uri.path)
+
+
+def markdown_label_mode(address: str, mode: str, fallback: str, *, internal: bool, local_lookup_allowed: bool) -> str:
+    """Only extracted labels re-enter Wiki processing outside the outer hyperlink."""
+    if mode == "hyperlink" and not safe_hyperlink_target(
+        address, internal=internal, local_lookup_allowed=local_lookup_allowed
+    ):
+        return fallback
+    return mode
 
 
 def _process_non_embed_links(
@@ -905,6 +917,7 @@ def _process_non_embed_links(
     hyperlink_projection: Callable[[str, str, str, str], str] | None = None,
     authored_markdown_link: Callable[[str], str] | None = None,
     declared_wiki_link: Callable[[str, str], str | None] | None = None,
+    resource_references: bool = False,
     protect_source_comments: bool = False,
     structural_tables: bool = False,
     extended_headings: bool = False,
@@ -1069,7 +1082,15 @@ def _process_non_embed_links(
         if markdown_mode == "extract_address":
             return literal(address)
         if markdown_mode == "hyperlink" and (
-            (normalized_target in ("xlsx", "csv") and hyperlink_projection is None) or not safe_target(address)
+            (normalized_target in ("xlsx", "csv") and hyperlink_projection is None)
+            or markdown_label_mode(
+                address,
+                markdown_mode,
+                markdown_hyperlink_fallback,
+                internal=hyperlink_projection is not None and normalized_target == "docx",
+                local_lookup_allowed=local_lookup_allowed,
+            )
+            != "hyperlink"
         ):
             return fallback(original, display_plain or literal(address), address, markdown_hyperlink_fallback)
         if markdown_mode == "extract_text":
@@ -1166,6 +1187,7 @@ def _process_non_embed_links(
             result = _replace_markdown_links(
                 result,
                 lambda display, target, original: project_markdown(display, target, original),
+                resource_references=resource_references,
                 table_safe=table_safe,
                 cancellation_check=cancellation_check,
             )

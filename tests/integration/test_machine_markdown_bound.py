@@ -532,3 +532,41 @@ def test_nested_wiki_alias_sizes_preserve_the_outer_link_delimiters(machine, tmp
             assert round(int(extent.get("cx")) / 9525) == width
         if height:
             assert round(int(extent.get("cy")) / 9525) == height
+
+
+@pytest.mark.parametrize(("mode", "target"), [("hyperlink", "local.md"), ("extract_text", "https://example.org")])
+def test_exposed_markdown_labels_bind_visible_wiki_after_fallback(machine, tmp_path, mode, target):
+    assert machine.config.set_value("link.non_embed_links.markdown_mode", mode)
+    text = f"[x [[Note]] y]({target})\n\n[![x](img.png) [[Note|Alias]]]({target})\n\n[x [[Note]] y][ref]\n\n[ref]: {target}"
+    source, options, requests = _analyze(machine, tmp_path, text)
+    assert [r["target"] for r in requests] == ["Note", "img.png", "Note", "Note"]
+    href = "obsidian://open?vault=Test&file=Note.md"
+    image = _picture(tmp_path, "declared.png", "red")
+    options["resource_bindings"]["items"] = [
+        {"id": r["id"], **({"input_id": image["input_id"]} if r["kind"] == "image" else {"href": href})}
+        for r in requests
+    ]
+    staging = tmp_path / "bound"
+    path = machine.execute(staging, machine.plan(staging, [source, image], options), DOCX_MEDIA)
+    document = Document(str(path))
+    links = list(document.element.iter(qn("w:hyperlink")))
+    assert [document.part.rels[node.get(qn("r:id"))].target_ref for node in links] == [href] * 3
+    assert ["".join(t.text for t in node.iter(qn("w:t"))) for node in links] == ["Note", "Alias", "Note"]
+    assert len(document.inline_shapes) == 1
+
+
+def test_active_outer_link_prevents_nested_navigation(machine, tmp_path):
+    text = "[x [[Note]] y](https://example.org)\n\n[x [[Note]] y][ref]\n\n[ref]: https://example.org"
+    source, options, requests = _analyze(machine, tmp_path, text)
+    assert requests == []
+    staging = tmp_path / "bound"
+    path = machine.execute(staging, machine.plan(staging, [source], options), DOCX_MEDIA)
+    document = Document(str(path))
+    links = list(document.element.iter(qn("w:hyperlink")))
+    assert [document.part.rels[node.get(qn("r:id"))].target_ref for node in links] == ["https://example.org"] * 2
+
+
+def test_plan_rejects_excessive_quote_depth_before_requesting_protected_image(machine, tmp_path):
+    source, options = _source(machine, tmp_path, "> " * 21 + "    ![demo](sample.png)")
+    error = machine.plan(tmp_path / "depth", [source], options, reject=True)
+    assert error["code"] == "markdown_container_depth_exceeded", error
