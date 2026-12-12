@@ -61,6 +61,7 @@ from docwen_core.models import (
     validate_artifact_bundle_draft,
 )
 from docwen_core.models.resolved_numbering import (
+    MAX_RESOLVED_NUMBERING_RESOURCE_BYTES,
     ResolvedNumberingPortError,
     load_resolved_numbering_bytes,
 )
@@ -617,48 +618,47 @@ class ConversionService:
                 expected_sha256=expected_sha256,
                 cancellation_check=cancellation_check,
             )
+        resolved = binding.capability_id == MARKDOWN_TO_DOCX_CAPABILITY_ID
+        if resolved:
+            for handle in request.inputs:
+                if not 0 < handle.size_bytes <= MAX_RESOLVED_NUMBERING_RESOURCE_BYTES:
+                    code = "resolved_document" if handle.role == "neutral_document" else "numbering_export_plan"
+                    raise ConversionServiceError(
+                        "invalid_request", f"docwen.{code}.invalid", "resolved numbering input must be 1 byte to 8 MiB"
+                    )
+        resources: dict[str, bytes] = {}
         for handle in request.inputs:
             if cancellation_check:
                 cancellation_check()
-            if analysis is None or handle.role != "source":
+            if resolved:
+                resources[handle.role] = self._read_resolved_resource(handle)
+            elif analysis is None or handle.role != "source":
                 self._validate_input(handle)
-        if binding.capability_id == MARKDOWN_TO_DOCX_CAPABILITY_ID:
-            self._validate_resolved_numbering_inputs(request)
+        if resolved:
+            self._validate_resolved_numbering_inputs(resources["neutral_document"], resources["numbering_export_plan"])
         self._validate_empty_staging_root(request.output.staging_root)
         return binding, effective_options, analysis
 
+    def _read_resolved_resource(self, handle: LocalInputHandle) -> bytes:
+        """Validate exactly the bytes the parser consumes, without reopening the source."""
+        path = self._input_path(handle)
+        if not path.is_file():
+            raise ConversionServiceError("invalid_request", "input_not_regular_file", "input must be a regular file")
+        try:
+            with path.open("rb") as stream:
+                data = stream.read(handle.size_bytes + 1)
+        except OSError as exc:
+            raise ConversionServiceError("security", "input_unreadable", "input cannot be read") from exc
+        if len(data) != handle.size_bytes or hashlib.sha256(data).hexdigest() != handle.sha256:
+            raise ConversionServiceError(
+                "invalid_request",
+                "input_integrity_mismatch",
+                "declared input size or sha256 does not match the local file",
+            )
+        return data
+
     @staticmethod
-    def _validate_resolved_numbering_inputs(request: ConversionPlanRequest) -> None:
-        neutral = next(handle for handle in request.inputs if handle.role == "neutral_document")
-        plan = next(handle for handle in request.inputs if handle.role == "numbering_export_plan")
-        try:
-            neutral_bytes = Path(neutral.path).read_bytes()
-        except OSError as exc:
-            raise ConversionServiceError(
-                "security",
-                "docwen.resolved_document.invalid",
-                "resolved-document input cannot be read",
-            ) from exc
-        try:
-            plan_bytes = Path(plan.path).read_bytes()
-        except OSError as exc:
-            raise ConversionServiceError(
-                "security",
-                "docwen.numbering_export_plan.invalid",
-                "numbering-export-plan input cannot be read",
-            ) from exc
-        if len(neutral_bytes) != neutral.size_bytes or hashlib.sha256(neutral_bytes).hexdigest() != neutral.sha256:
-            raise ConversionServiceError(
-                "conflict",
-                "docwen.resolved_document.invalid",
-                "resolved-document changed during admission",
-            )
-        if len(plan_bytes) != plan.size_bytes or hashlib.sha256(plan_bytes).hexdigest() != plan.sha256:
-            raise ConversionServiceError(
-                "conflict",
-                "docwen.numbering_export_plan.invalid",
-                "numbering-export-plan changed during admission",
-            )
+    def _validate_resolved_numbering_inputs(neutral_bytes: bytes, plan_bytes: bytes) -> None:
         try:
             load_resolved_numbering_bytes(neutral_bytes, plan_bytes)
         except ResolvedNumberingPortError as exc:
@@ -818,7 +818,7 @@ class ConversionService:
                     "input_is_link",
                     "input must not be a link or junction",
                 )
-            size_bytes, sha256 = self._file_integrity(path, code_prefix="input")
+            size_bytes, sha256 = self._file_integrity(path, expected_size)
             if size_bytes != expected_size or sha256 != expected_sha:
                 raise ConversionServiceError(
                     "conflict",
@@ -842,7 +842,7 @@ class ConversionService:
         return io_path
 
     def _validate_input(self, handle: LocalInputHandle) -> None:
-        size_bytes, sha256 = self._file_integrity(self._input_path(handle), code_prefix="input")
+        size_bytes, sha256 = self._file_integrity(self._input_path(handle), handle.size_bytes)
         if size_bytes != handle.size_bytes or sha256 != handle.sha256:
             raise ConversionServiceError(
                 "invalid_request",
@@ -938,25 +938,27 @@ class ConversionService:
             current = parent
 
     @staticmethod
-    def _file_integrity(path: Path, *, code_prefix: str) -> tuple[int, str]:
+    def _file_integrity(path: Path, expected_size: int) -> tuple[int, str]:
         if not path.is_file():
             raise ConversionServiceError(
                 "invalid_request",
-                f"{code_prefix}_not_regular_file",
-                f"{code_prefix} must be an existing regular file",
+                "input_not_regular_file",
+                "input must be an existing regular file",
             )
         digest = hashlib.sha256()
         size_bytes = 0
         try:
             with path.open("rb") as stream:
-                while chunk := stream.read(_HASH_CHUNK_BYTES):
+                while size_bytes <= expected_size and (
+                    chunk := stream.read(min(_HASH_CHUNK_BYTES, expected_size + 1 - size_bytes))
+                ):
                     size_bytes += len(chunk)
                     digest.update(chunk)
         except OSError as exc:
             raise ConversionServiceError(
                 "security",
-                f"{code_prefix}_unreadable",
-                f"{code_prefix} cannot be read",
+                "input_unreadable",
+                "input cannot be read",
             ) from exc
         return size_bytes, digest.hexdigest()
 

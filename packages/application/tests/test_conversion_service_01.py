@@ -618,3 +618,27 @@ def test_aggregate_capability_rejects_too_few_inputs(tmp_path: Path) -> None:
             )
         )
     assert exc_info.value.code == "input_slot_cardinality_mismatch"
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_resolved_size_is_checked_before_opening_either_resource(tmp_path: Path, monkeypatch, index: int) -> None:
+    source = tmp_path / "source.md"
+    source.write_text("body", encoding="utf-8")
+    staging = tmp_path / "stage"
+    staging.mkdir()
+    request = _request(source, staging)
+    service = ConversionService(_Controller(), _Committer())
+    handles = list(request.inputs)
+    handles[index] = replace(handles[index], size_bytes=8 * 1024 * 1024 + 1)
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "_input_path", lambda _: pytest.fail("opened a resource before checking both sizes"))
+        with pytest.raises(ConversionServiceError, match="8 MiB"):
+            service.plan(replace(request, inputs=tuple(handles)))
+    handles[index] = replace(handles[index], size_bytes=8 * 1024 * 1024)
+    with pytest.raises(ConversionServiceError) as error:
+        service.plan(replace(request, inputs=tuple(handles)))
+    assert error.value.code == "input_integrity_mismatch"
+    handles[index] = replace(handles[index], size_bytes=1)
+    with pytest.raises(ConversionServiceError) as error:
+        service.plan(replace(request, inputs=tuple(handles)))
+    assert error.value.code == "input_integrity_mismatch"
