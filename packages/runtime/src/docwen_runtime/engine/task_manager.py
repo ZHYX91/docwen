@@ -49,7 +49,7 @@ from docwen_runtime._request_admission import admit_markdown_ocr_options
 from docwen_runtime.config.document_styles import DocumentStyleCatalogError
 from docwen_runtime.engine.route_resolver import RouteResolutionError
 from docwen_runtime.markdown_analysis import RuntimeMarkdownAnalysis, prepare_bound_request
-from docwen_runtime.output.finalizer import OutputPreflightError
+from docwen_runtime.output.finalizer import OutputDirectoryRequired, OutputPreflightError
 from docwen_runtime.output.identity import conversion_identity
 from docwen_runtime.output.manifest import OutputManifestWriter
 from docwen_runtime.security import NetworkAccessBlockedError
@@ -273,7 +273,7 @@ class TaskManager:
                 ),
                 metrics=ConversionMetrics(input_bytes=input_ref.size_bytes),
             )
-        except RouteOptionsError as exc:
+        except (RouteOptionsError, OutputDirectoryRequired) as exc:
             return self._known_failure_result(
                 state,
                 ConversionErrorInfo(
