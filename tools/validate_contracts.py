@@ -8,7 +8,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
@@ -43,6 +43,7 @@ PAGE_OCR_STATUSES = frozenset(
         "recognition_failed",
     }
 )
+MACHINE_2_1_CAPABILITIES = frozenset({"analyze.markdown_source.resources", "convert.markdown_bound.to_docx"})
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 FRAME_HEADER = re.compile(rb"Content-Length: ([1-9][0-9]*)")
 LOGICAL_INPUT_URI = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -67,7 +68,7 @@ def _load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _fail(code: str, message: str) -> None:
+def _fail(code: str, message: str) -> NoReturn:
     raise SemanticContractError(code, message)
 
 
@@ -415,8 +416,10 @@ def validate_bundle(bundle: dict[str, Any]) -> None:
 def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -> None:
     """Validate request/response correlation and asynchronous task lifecycle semantics."""
 
-    pending_requests: dict[str | int, str] = {}
-    handshakes: dict[str | int, dict[str, Any]] = {}
+    pending_requests: dict[str | int, dict[str, Any]] = {}
+    # Standalone trace fragments may omit initialization entirely.
+    has_handshake = any(message.get("method") == "initialize" for message in messages)
+    negotiated_minor: int | None = None
     used_request_ids: set[str | int] = set()
     accepted_tasks: set[str] = set()
     terminal_tasks: set[str] = set()
@@ -431,9 +434,7 @@ def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -
             if request_id in used_request_ids:
                 _fail("duplicate_request_id", f"request id {request_id!r} is reused within a trace")
             used_request_ids.add(request_id)
-            pending_requests[request_id] = method
-            if method == "initialize":
-                handshakes[request_id] = message["params"]["protocol"]
+            pending_requests[request_id] = message
             if method == "task/plan":
                 _validate_task_plan_inputs(message["params"], capabilities)
             continue
@@ -442,26 +443,38 @@ def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -
             if message_id is None and "error" in message:
                 continue
             response_id = cast(str | int, message_id)
-            request_method = pending_requests.pop(response_id, None)
-            if request_method is None:
+            request = pending_requests.pop(response_id, None)
+            if request is None:
                 _fail("unmatched_response", f"response id {response_id!r} has no pending request")
-            if (
-                request_method == "initialize"
-                and "result" in message
-                and message["result"].get("protocol") != handshakes[response_id]
-            ):
-                _fail("protocol_mismatch", "initialize must echo the exact requested protocol")
-            if request_method == "task/execute" and "result" in message:
-                task_id = message["result"]["task_id"]
+            if "result" not in message:
+                continue
+            request_method = request["method"]
+            result = message["result"]
+            if request_method == "initialize":
+                if negotiated_minor is not None:
+                    _fail("protocol_mismatch", "initialize cannot renegotiate an established session")
+                if result.get("protocol") != request["params"]["protocol"]:
+                    _fail("protocol_mismatch", "initialize must echo the exact requested protocol")
+                negotiated_minor = result["protocol"]["minor"]
+            if request_method == "task/plan":
+                planned = {request["params"]["capability_id"], result["capability_id"]}
+                if has_handshake and negotiated_minor != 1 and planned & MACHINE_2_1_CAPABILITIES:
+                    _fail("protocol_mismatch", "Markdown analysis and bound export plans require Machine 2.1")
+            if request_method == "task/execute":
+                task_id = result["task_id"]
                 if task_id in accepted_tasks:
                     _fail("duplicate_task_id", f"task id {task_id!r} was accepted more than once")
                 accepted_tasks.add(task_id)
-            if request_method == "capability/list" and "result" in message:
-                capabilities = _validate_capability_list(message["result"]["capabilities"])
-            if request_method == "task/cancel" and "result" in message:
-                result = message["result"]
-                if result["state"] != "not_found" and result["task_id"] not in accepted_tasks:
-                    _fail("unknown_cancel_task", f"cancel response references unaccepted task {result['task_id']!r}")
+            if request_method == "capability/list":
+                capabilities = _validate_capability_list(result["capabilities"])
+                if has_handshake and negotiated_minor != 1 and MACHINE_2_1_CAPABILITIES.intersection(capabilities):
+                    _fail("protocol_mismatch", "Markdown analysis and bound export discovery requires Machine 2.1")
+            if (
+                request_method == "task/cancel"
+                and result["state"] != "not_found"
+                and result["task_id"] not in accepted_tasks
+            ):
+                _fail("unknown_cancel_task", f"cancel response references unaccepted task {result['task_id']!r}")
             continue
 
         if method not in TASK_NOTIFICATION_METHODS:

@@ -437,6 +437,59 @@ def test_offline_validator_rejects_page_resource_owned_by_nonentry_document() ->
     assert rejected.value.code == "resource_page_mismatch"
 
 
+@pytest.mark.parametrize("only", [None, "analyze.markdown_source.resources", "convert.markdown_bound.to_docx"])
+def test_trace_limits_markdown_discovery_to_negotiated_2_1(only: str | None) -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    init = validator_json(valid / "machine.initialize.request.json")
+    reply = validator_json(valid / "machine.initialize.response.json")
+    listing = {"jsonrpc": "2.0", "id": 2, "method": "capability/list", "params": {}}
+    catalog = validator_json(valid / "machine.markdown-bound.response.json")
+    if only:
+        entries = catalog["result"]["capabilities"]
+        catalog["result"]["capabilities"] = [item for item in entries if item["capability_id"] == only]
+
+    legacy = validator_json(valid / "machine.capability-list.response.json")
+    validator.validate_trace([init, reply, listing, legacy], requires_terminal=False)
+    with pytest.raises(validator.SemanticContractError, match="protocol_mismatch"):
+        validator.validate_trace([init, reply, listing, catalog], requires_terminal=False)
+
+    upgrade = validator_json(valid / "machine.initialize.v2-1.request.json")
+    reply["result"]["protocol"]["minor"] = 1
+    validator.validate_trace([upgrade, reply, listing, catalog], requires_terminal=False)
+
+
+def test_trace_rejects_successful_renegotiation_only() -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    init = validator_json(valid / "machine.initialize.request.json")
+    reply = validator_json(valid / "machine.initialize.response.json")
+    upgrade = validator_json(valid / "machine.initialize.v2-1.request.json")
+    upgrade["id"] = 2
+    accepted = validator_json(valid / "machine.initialize.response.json")
+    accepted["id"] = 2
+    accepted["result"]["protocol"]["minor"] = 1
+    denied = {"jsonrpc": "2.0", "id": 2, "error": {"code": -32600, "message": "Already initialized"}}
+    validator.validate_trace([init, reply, upgrade, denied], requires_terminal=False)
+    with pytest.raises(validator.SemanticContractError, match="protocol_mismatch"):
+        validator.validate_trace([init, reply, upgrade, accepted], requires_terminal=False)
+
+
+@pytest.mark.parametrize("capability", ["analyze.markdown_source.resources", "convert.markdown_bound.to_docx"])
+def test_trace_allows_2_0_to_reject_but_never_accept_direct_markdown_plan(capability: str) -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    init = validator_json(valid / "machine.initialize.request.json")
+    reply = validator_json(valid / "machine.initialize.response.json")
+    plan, accepted = validator_json(valid / "machine.task-lifecycle.trace.json")[:2]
+    plan["params"]["capability_id"] = capability
+    accepted["result"]["capability_id"] = capability
+    denied = {"jsonrpc": "2.0", "id": plan["id"], "error": {"code": -32602, "message": "Unknown capability"}}
+    validator.validate_trace([init, reply, plan, denied], requires_terminal=False)
+    with pytest.raises(validator.SemanticContractError, match="protocol_mismatch"):
+        validator.validate_trace([init, reply, plan, accepted], requires_terminal=False)
+
+
 def test_typed_input_trace_rejects_in_stable_first_error_order() -> None:
     validator = _load_validator_module()
     contracts_root = Path(__file__).resolve().parents[2] / "contracts"
