@@ -656,6 +656,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       ARTIFACT_ID: ${{ inputs.artifact_id }}
       ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
+      OPERATION: ${{ inputs.operation }}
+      ACCEPTANCE_ID: ${{ inputs.acceptance_artifact_id }}
+      ACCEPTANCE_DIGEST: ${{ inputs.acceptance_artifact_digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -668,11 +671,18 @@ jobs:
           --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST"
           --directory "$RUNNER_TEMP/publication"
       - name: Independently verify immutable hosted bytes and provenance
-        run: >-
-          python scripts/release/publication.py verify
-          --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA"
-          --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST"
-          --directory "$RUNNER_TEMP/publication" --receipt "$RUNNER_TEMP/publication-readback.json"
+        shell: bash
+        run: |
+          set -euo pipefail
+          acceptance_args=()
+          if [[ "$OPERATION" == publish ]]; then
+            acceptance_args=(--acceptance-artifact-id "$ACCEPTANCE_ID" --acceptance-artifact-digest "$ACCEPTANCE_DIGEST")
+          fi
+          python scripts/release/publication.py verify \
+            --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA" \
+            --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
+            --directory "$RUNNER_TEMP/publication" --receipt "$RUNNER_TEMP/publication-readback.json" \
+            "${acceptance_args[@]}"
       - name: Save independent readback receipt
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

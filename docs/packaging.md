@@ -134,6 +134,14 @@ Dispatch **Release** manually on a branch or matching numeric tag at the exact c
 
 #### Recover without rebuilding / 不重建的恢复
 
+For v3, public readback requires exactly one release body marker matching the SHA-256 of the original manifest. The automatic readback after publication also checks the original acceptance artifact ID and digest. A manually dispatched readback checks that the acceptance reference is well formed and remains unchanged across the tag and ID lookups. Identical package bytes cannot substitute for the candidate binding. A mismatch blocks verification and cleanup.
+
+v3 公开回验要求发行说明中只有一条绑定标记，并与原清单的 SHA-256 匹配。发布后自动回验还核对原验收制品 ID 和摘要。手动回验检查验收引用格式，并确认按标签和 ID 两次查询的结果一致。即使各包字节相同，候选绑定不符也会阻断回验与清理。
+
+A fresh publication cannot take over a matching draft. Recover the original progress containing its release ID or an unresolved draft creation. A prepared record without either cannot establish ownership. An interrupted upload or publish must be reconciled from that same progress before any further write.
+
+新发布运行即使匹配同一候选及准入记录，也不得接管已有草稿。须恢复原始进度，其中应有发行版 ID 或结果未明的草稿创建记录。仅准备阶段的记录不能证明归属。上传或发布中断后，先按原进度核实结果，再决定能否继续写入。
+
 Use a fresh receipt path for each inspection, publication and readback. Only explicit recovery can advance an unfinished progress record matching the original artifact byte for byte. Preserve terminal receipts unchanged. If draft creation lost its response before saving the ID, the publisher lists releases with draft access, finds a unique matching tag and reads back the ID to confirm the commit, candidate and acceptance binding. An unresolved write stays pending. Never repeat the creation request while its outcome is unknown.
 
 每次检查、发布和回验都使用全新的回执路径。只有显式恢复才能续写与原进度制品内容逐字节一致的未完成记录。终态回执原样保留。创建草稿时若响应丢失且尚未记录 ID，发布器以可见草稿的权限分页查找唯一匹配标签，再按 ID 回读并核对提交、候选和准入绑定。结果不明时保留待核对状态，禁止重复创建。

@@ -318,6 +318,14 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
     assert '--artifact-id "$ARTIFACT_ID"' in _commands(publish)
     assert '--commit "$GITHUB_SHA"' in _commands(publish)
     assert "publication.py verify" in _commands(post)
+    assert post["env"]["OPERATION"] == "${{ inputs.operation }}"
+    assert post["env"]["ACCEPTANCE_ID"] == "${{ inputs.acceptance_artifact_id }}"
+    assert post["env"]["ACCEPTANCE_DIGEST"] == "${{ inputs.acceptance_artifact_digest }}"
+    assert 'if [[ "$OPERATION" == publish ]]' in _commands(post)
+    assert '--acceptance-artifact-id "$ACCEPTANCE_ID" --acceptance-artifact-digest "$ACCEPTANCE_DIGEST"' in _commands(
+        post
+    )
+    assert '"${acceptance_args[@]}"' in _commands(post)
     assert post["permissions"]["contents"] == "read"
     assert publish["permissions"]["contents"] == "write"
     assert verify["permissions"]["attestations"] == "write"

@@ -6,6 +6,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -176,6 +177,7 @@ class ReleaseSession:
         self.repository, self.version, self.commit = repository, version, commit
         self.prefix = f"/repos/{repository}"
         self._admitted = False
+        self._observed_binding: str | None = None
         self.manifest = verify_inventory(
             directory, repository=repository, version=version, commit=commit, source=publication_contract.SOURCE_ROOT
         )
@@ -195,6 +197,7 @@ class ReleaseSession:
                 and acceptance_artifact_id > 0
                 and acceptance_artifact_id != artifact_id
                 and isinstance(acceptance_artifact_digest, str)
+                and acceptance_artifact_digest != artifact_digest
                 and canonical_digest(acceptance_artifact_digest) == acceptance_artifact_digest,
                 "invalid acceptance identity",
             )
@@ -339,14 +342,29 @@ class ReleaseSession:
         known_id = self.state.get("releaseId")
         require(known_id is None or release["id"] == known_id, "release ID changed")
         require(type(release.get("draft")) is bool, "release state missing")
-        if release["draft"] or self._admitted:
-            body = release.get("body")
-            require(
-                isinstance(body, str)
-                and [line for line in body.splitlines() if "<!-- docwen-candidate:" in line] == [self.binding()],
-                "draft belongs to another candidate",
+        if self.manifest["schema"] == SCHEMA:
+            body = release["body"] if isinstance(release.get("body"), str) else ""
+            marker = re.search(
+                r"^<!-- docwen-candidate:([0-9a-f]{64}) acceptance:([1-9][0-9]*):(sha256:[0-9a-f]{64}) -->(?=\r?$)",
+                body,
+                re.MULTILINE,
             )
+            if not marker or body.count("docwen-candidate:") != 1 or marker[1] != self.identity["manifestSha256"]:
+                raise PublicationError("release binding missing, ambiguous or belongs to another candidate")
+            require(
+                marker[2] != str(self.identity["artifactId"]) and marker[3] != self.identity["artifactDigest"],
+                "invalid acceptance identity",
+            )
+            if "acceptanceArtifactId" in self.identity:
+                require(marker[0] == self.binding(), "release acceptance changed")
+            require(self._observed_binding in (None, marker[0]), "release binding changed during readback")
+            self._observed_binding = marker[0]
             # GitHub ignores target_commitish for existing tags. verify_tag checks the actual Git object.
+        if release["draft"]:
+            require(
+                self._admitted and (known_id is not None or self.state.get("pending") == "create-draft"),
+                "existing draft requires its original publication progress",
+            )
 
     def binding(self) -> str:
         if self.manifest["schema"] == SCHEMA:
@@ -424,6 +442,7 @@ class ReleaseSession:
             )
             if operation == "create-draft":
                 self.validate_release(result)
+                require(result["draft"] is True, "draft creation returned a published release")
                 self.save(releaseId=result["id"], stage="draft-created", pending=None)
             elif operation == "publish":
                 self.validate_release(result)
@@ -437,7 +456,8 @@ class ReleaseSession:
                 # retry from the same receipt once the limit has lifted.
                 self.save(pending=None)
                 raise
-            if not error.transient and error.status != 422:
+            # A rejected create (including a tag conflict) cannot confer ownership of an existing draft.
+            if not error.transient and (operation == "create-draft" or error.status != 422):
                 self.save(pending=None)
                 raise
             # Unknown write outcomes are never automatically repeated,

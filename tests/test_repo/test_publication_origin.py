@@ -134,9 +134,18 @@ def test_fetch_publish_and_independent_readback_reuse_one_exact_candidate(
     assert len(api.writes) == (10 if branch_candidate else 9)
     assert not api.downloads
     writes = api.writes[:]
-    assert publication.main(["verify", *common, "--receipt", str(tmp_path / "readback.json")]) == 0
     readback = tmp_path / "readback.json"
+    acceptance = (
+        ["--acceptance-artifact-id", "80", "--acceptance-artifact-digest", api.acceptance["digest"]]
+        if branch_candidate
+        else []
+    )
+    assert publication.main(["verify", *common, *acceptance, "--receipt", str(readback)]) == 0
     original = readback.read_bytes()
+    if branch_candidate:
+        state = json.loads(original)
+        assert state["acceptanceArtifactId"] == 80
+        assert state["acceptanceArtifactDigest"] == api.acceptance["digest"]
     for operation in ("inspect", "verify"):
         assert publication.main([operation, *common, "--receipt", str(readback)]) == 1
         assert readback.read_bytes() == original

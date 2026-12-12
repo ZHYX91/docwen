@@ -279,10 +279,11 @@ def main(argv: list[str] | None = None) -> int:
         if operation == "fetch-platform":
             command.add_argument("--platform", choices=("windows", "linux", "macos"), required=True)
             command.add_argument("--source", type=Path, default=SOURCE_ROOT)
-        if operation == "publish":
-            command.add_argument("--notes", type=Path, required=True)
+        if operation in {"publish", "verify"}:
             command.add_argument("--acceptance-artifact-id", type=int)
             command.add_argument("--acceptance-artifact-digest", type=canonical_digest)
+        if operation == "publish":
+            command.add_argument("--notes", type=Path, required=True)
             command.add_argument("--resume-artifact-id", type=int)
             command.add_argument("--resume-artifact-digest", type=canonical_digest)
     args = parser.parse_args(argv)
@@ -380,6 +381,11 @@ def main(argv: list[str] | None = None) -> int:
             v3 = read_object(args.directory / MANIFEST_NAME).get("schema") == SCHEMA
             require(not v3 or explicit_digest, "explicit candidate digest required")
             require(args.operation != "publish" or v3, "historical candidates are read-only")
+            if args.operation == "verify" and not v3:
+                require(
+                    args.acceptance_artifact_id is None and args.acceptance_artifact_digest is None,
+                    "historical candidates have no acceptance binding",
+                )
             restored_progress = None
             if args.operation == "publish" and args.resume_artifact_id is not None:
                 restored_progress = restore_progress(

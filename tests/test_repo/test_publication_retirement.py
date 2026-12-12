@@ -22,8 +22,9 @@ ARTIFACT = {"expected_artifact_id": 124, "expected_artifact_digest": "sha256:" +
 class NativeGuard:
     """The real catalog and process observation live in the private owner tests."""
 
-    def __init__(self, held):
+    def __init__(self, held, on_request=None):
         self.held = held
+        self.on_request = on_request
         self.stdin = io.BytesIO()
         self.returncode = None
 
@@ -31,6 +32,9 @@ class NativeGuard:
     def stdout(self):
         request = self.stdin.getvalue().rstrip(b"\n")
         assert json.loads(request)["artifactId"] == ARTIFACT["expected_artifact_id"]
+        if self.on_request:
+            self.on_request()
+            self.on_request = None
         token = hashlib.sha256(request).hexdigest().encode("ascii")
         return io.BytesIO(b"held " + token + b"\n" if self.held else b"")
 
@@ -77,6 +81,11 @@ class NativeGuard:
         "wrong-stage",
         "blocked-apply",
         "malformed-id",
+        "handshake-extra",
+        "handshake-lease",
+        "handshake-target",
+        "handshake-receipt",
+        "handshake-hardlink",
     ],
 )
 def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault):
@@ -141,8 +150,22 @@ def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault)
     held = fault != "active"
     guards = []
 
+    def during_handshake():
+        if fault == "handshake-extra":
+            (target / "foreign").write_bytes(b"do not remove")
+        elif fault == "handshake-lease":
+            (target / workspace_cleanup.LEASE_NAME).write_text("{}")
+        elif fault == "handshake-target":
+            original = target.rename(tmp_path / "original-candidate")
+            shutil.copytree(original, target)
+        elif fault == "handshake-receipt":
+            original = receipt.rename(tmp_path / "original-receipt.json")
+            shutil.copy2(original, receipt)
+        elif fault == "handshake-hardlink":
+            os.link(receipt, tmp_path / "other-receipt.json")
+
     def acquire(*args, **kwargs):
-        guard = NativeGuard(held)
+        guard = NativeGuard(held, during_handshake if guards else None)
         guards.append(guard)
         return guard
 
@@ -157,7 +180,14 @@ def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault)
         (workspace / "diagnostics" / "old.progress.json").write_text(
             json.dumps({"schema": "docwen.housekeeping-progress.v1", "pending": {"path": str(target)}})
         )
-    if fault not in {"none", "active-apply", "lease-apply", "owner-change", "recovery-apply", "blocked-apply"}:
+    if not fault.startswith("handshake-") and fault not in {
+        "none",
+        "active-apply",
+        "lease-apply",
+        "owner-change",
+        "recovery-apply",
+        "blocked-apply",
+    }:
         with pytest.raises(workspace_cleanup.HousekeepingError):
             workspace_cleanup.plan_published_candidate(target, receipt, **ARTIFACT)
     else:
@@ -189,7 +219,13 @@ def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault)
                 workspace_cleanup.apply_saved_plan(saved, workspace_root=workspace)
             assert guards[-1].stdin.closed
         else:
+            if fault.startswith("handshake-"):
+                monkeypatch.setattr(
+                    workspace_cleanup.ApplyJournal, "begin", lambda *_: pytest.fail("unsafe journal begin")
+                )
             with pytest.raises(workspace_cleanup.HousekeepingError):
                 workspace_cleanup.apply_saved_plan(saved, workspace_root=workspace)
+            if fault.startswith("handshake-"):
+                assert len(guards) == 2 and guards[-1].stdin.closed and guards[-1].on_request is None
             assert not saved.with_suffix(".progress.json").exists()
     assert target.exists() and receipt.exists()

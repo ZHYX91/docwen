@@ -301,6 +301,104 @@ def test_foreign_draft_is_never_modified(session) -> None:
     assert api.writes == []
 
 
+@pytest.mark.parametrize("lost_operation", ["create", "upload", "publish"])
+def test_fresh_run_cannot_adopt_matching_draft_after_interrupted_write(session, monkeypatch, lost_operation):
+    api, create, receipt, _ = session
+    original = api.request
+
+    def interrupted(method, path, **kwargs):
+        if method == "PATCH" and lost_operation == "publish":
+            raise KeyboardInterrupt
+        result = original(method, path, **kwargs)
+        if method == "POST" and (
+            (lost_operation == "create" and path.endswith("/releases"))
+            or (lost_operation == "upload" and "/assets?" in path)
+        ):
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(api, "request", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        create().publish(notes="Original")
+    monkeypatch.setattr(api, "request", original)
+    assert api.release["draft"] is True
+    original_progress = receipt.read_bytes()
+    original_draft = copy.deepcopy(api.release)
+    writes = api.writes[:]
+    other = receipt.with_name("another-run.json")
+    for _ in range(2):
+        fresh = ReleaseSession(
+            api, api.directory, other, restored_progress=other.read_bytes() if other.exists() else None, **api.args
+        )
+        with pytest.raises(PublicationError, match="original publication progress"):
+            fresh.publish(notes="Other run")
+        assert "releaseId" not in read_object(other)
+        assert api.writes == writes and api.release == original_draft
+        assert receipt.read_bytes() == original_progress
+
+
+@pytest.mark.parametrize(
+    "fault", ["missing", "duplicate", "another-manifest", "bad-marker", "different-id", "different-digest", "drift"]
+)
+def test_public_readback_rejects_mismatched_binding_before_download_or_cleanup(session, monkeypatch, fault):
+    from tools import workspace_cleanup
+
+    api, create, receipt, _ = session
+    publisher = create()
+    publisher.publish(notes="Original")
+    writes = api.writes[:]
+    readback = receipt.with_name("another-run.json")
+    monkeypatch.setattr(
+        workspace_cleanup, "plan_published_candidate", lambda *a, **kw: pytest.fail("cleanup attempted")
+    )
+    args = dict(api.args)
+    if fault not in {"different-id", "different-digest"}:
+        del args["acceptance_artifact_id"], args["acceptance_artifact_digest"]
+    marker = publisher.binding()
+    body = api.release["body"]
+    if fault == "missing":
+        del api.release["body"]
+    elif fault == "duplicate":
+        api.release["body"] = body + "\n" + marker
+    elif fault == "another-manifest":
+        api.release["body"] = body.replace(publisher.identity["manifestSha256"], "a" * 64)
+    elif fault == "bad-marker":
+        api.release["body"] = body.replace("acceptance:80:", "acceptance:0:")
+    elif fault == "different-id":
+        args["acceptance_artifact_id"] += 1
+    elif fault == "different-digest":
+        args["acceptance_artifact_digest"] = "sha256:" + "e" * 64
+    reader = ReleaseSession(api, api.directory, readback, **args)
+    with pytest.raises(PublicationError, match=r"binding|acceptance"):
+        release = reader.load_release()
+        reader.save(releaseId=release["id"])
+        if fault == "drift":
+            api.release["body"] = body.replace("acceptance:80:", "acceptance:81:")
+        reader.verify_published()
+    assert not readback.exists() or read_object(readback)["stage"] != "verified"
+    assert api.writes == writes and not api.downloads
+
+
+def test_rejected_create_cannot_claim_a_concurrent_matching_draft(session, monkeypatch):
+    api, create, receipt, _ = session
+    original = api.request
+
+    def concurrent(method, path, **kwargs):
+        result = original(method, path, **kwargs)
+        if method == "POST" and path.endswith("/releases"):
+            raise ApiError(422)
+        return result
+
+    monkeypatch.setattr(api, "request", concurrent)
+    with pytest.raises(ApiError):
+        create().publish(notes="Competing request")
+    assert read_object(receipt)["pending"] is None
+    monkeypatch.setattr(api, "request", original)
+    with pytest.raises(PublicationError, match="original publication progress"):
+        create().publish(notes="Second run")
+    assert len(api.writes) == 1 and not api.release["assets"]
+
+
 @pytest.mark.parametrize("basis", ["exact", "ancestor", "squash"])
 def test_publishing_requires_default_branch_acceptance_without_rebuilding(session, basis) -> None:
     api, create, receipt, _ = session
