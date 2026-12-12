@@ -3,7 +3,7 @@
   "manifestId": "docwen-windows-production",
   "product": {
     "name": "DocWen",
-    "version": "0.24.2",
+    "version": "1.0.0",
     "stableSemverOnly": true,
     "cliJsonProtocolVersion": 3,
     "releaseTagFormat": "{version}"
@@ -335,10 +335,10 @@
   },
   "releaseAssetAllowlist": [
     "DocWen-windows-x64.zip",
-    "DocWen-0.24.2-linux-x64.tar.gz",
-    "DocWenCLI-0.24.2-linux-x64.tar.gz",
-    "DocWen-0.24.2-macos-arm64.tar.gz",
-    "DocWenCLI-0.24.2-macos-arm64.tar.gz",
+    "DocWen-1.0.0-linux-x64.tar.gz",
+    "DocWenCLI-1.0.0-linux-x64.tar.gz",
+    "DocWen-1.0.0-macos-arm64.tar.gz",
+    "DocWenCLI-1.0.0-macos-arm64.tar.gz",
     "zhyx91-docwen-machine-client-0.1.0.tgz",
     "SHA256SUMS.txt"
   ]

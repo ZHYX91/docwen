@@ -5,6 +5,10 @@
 
 ## Unreleased / 未发布
 
+## 1.0.0
+
+- Machine 2.1 lets integrations analyze Markdown attachments before conversion and bind them to the exact text used for export.
+- Machine 2.1 允许插件在转换前分析 Markdown 附件，并将附件与本次导出的原文绑定。
 - The Chinese interface and guides now use DocWen · 博文简记 (Simplified Chinese) and DocWen · 博文簡記 (Traditional Chinese). The `docwen` command and executable names stay the same.
 - DocWen 的正式中文名为“博文简记”（繁体为“博文簡記”）。中文界面和文档已采用新名称，`docwen` 命令及可执行文件名保持不变。
 - Keep inline images in the surrounding text and preserve image hyperlinks when converting between Word and Markdown. The Machine interface can round-trip inline Base64 images.
