@@ -23,6 +23,7 @@ from docwen_core.links._markdown_inline import (
     _normalize_reference_label,
     _reference_definition_parts,
     parse_inline_link,
+    parse_markdown_destination,
 )
 
 _LABEL = r"(?:\r\n|[^\r\\\[\]]|\r(?!\n)|\\[^\r\n]){0,500}"
@@ -141,20 +142,22 @@ def reference_image_source(
     from docwen_core.links._block_context import MarkdownBlockContext, markdown_inline_regions, markdown_source_lines
 
     context = MarkdownBlockContext(extended_headings=extended_headings)
-    chars = list(source)
+    parts: list[str] = []
     prefixes: list[tuple[int, int]] = []
     offset = 0
+    cursor = 0
     for line in markdown_source_lines(source):
         row = context.line(line, allow_lazy=True)
         if row.content_start:
             end = offset + row.content_start
             prefixes.append((offset, end))
-            chars[offset:end] = " " * row.content_start
+            parts.extend((source[cursor:offset], " " * row.content_start))
+            cursor = end
         offset += len(line)
     regions = markdown_inline_regions(source, structural_tables=structural_tables, extended_headings=extended_headings)
     return ReferenceImageSource(
         source,
-        "".join(chars),
+        "".join((*parts, source[cursor:])) if parts else source,
         tuple(prefixes),
         tuple(start for start, _end in prefixes),
         (0, *(end for _start, end in regions)),
@@ -234,13 +237,31 @@ def parse_reference_definition(text: str) -> tuple[MarkdownReferenceDefinition |
 
 
 def markdown_reference_definitions(
-    source: str, *, extended_headings: bool = False, include_front_matter: bool = True
+    source: str,
+    *,
+    extended_headings: bool = False,
+    include_front_matter: bool = True,
+    protect_source_comments: bool = False,
 ) -> dict[str, MarkdownReferenceDefinition]:
     """Collect first definitions from actual visible, eligible source blocks."""
-    from docwen_core.links._non_embed import _split_fenced_code_blocks
+    from docwen_core.links._non_embed import _map_visible_markdown, _split_fenced_code_blocks
     from docwen_core.yaml_tools import yaml_front_matter_end
 
     definitions: dict[str, MarkdownReferenceDefinition] = {}
+    if protect_source_comments:
+
+        def collect(segment: str) -> str:
+            definitions.update(_ACTIVE_REFERENCE_DEFINITIONS.get() or {})
+            return segment
+
+        _map_visible_markdown(
+            source,
+            collect,
+            extended_headings=extended_headings,
+            include_front_matter=include_front_matter,
+            protect_source_comments=True,
+        )
+        return definitions
     _split_fenced_code_blocks(
         source,
         extended_headings=extended_headings,
@@ -269,20 +290,22 @@ def parse_markdown_image(
     text: str, start: int, definitions: Mapping[str, MarkdownReferenceDefinition] | None = None
 ) -> MarkdownInlineLink | None:
     """Read inline, full, collapsed or shortcut image syntax at one position."""
+    if not text.startswith("![", start) or _is_backslash_escaped(text, start):
+        return None
     inline = parse_inline_link(text, start, image=True)
-    if inline is not None:
+    if inline is not None and text.find("\n", start, inline.end) < 0 and text.find("\r", start, inline.end) < 0:
         return inline
     if definitions is None:
         definitions = _ACTIVE_REFERENCE_DEFINITIONS.get() or {}
-    if not definitions or not text.startswith("![", start) or _is_backslash_escaped(text, start):
-        return None
     projection = _ACTIVE_REFERENCE_IMAGE_SOURCE.get()
     if projection is None or projection.source != text:
+        if not definitions and "\n" not in text and "\r" not in text:
+            return None
         projection = reference_image_source(text)
     neutral = projection.neutral
     # An inline destination still wins when container prefixes were the only
     # obstacle to reading the authored image. Source labels retain their length.
-    projected_inline = parse_inline_link(neutral, start, image=True)
+    projected_inline = inline if neutral is text else parse_inline_link(neutral, start, image=True)
     if projected_inline is not None and projection.contains(start, projected_inline.end):
         close = start + 2 + len(projected_inline.label)
         return MarkdownInlineLink(
@@ -292,6 +315,8 @@ def parse_markdown_image(
             is_image=True,
             display_label=projection.label(start + 2, close),
         )
+    if not definitions:
+        return None
     close = _link_label_close(neutral, start + 1)
     if close is None:
         return None
@@ -319,3 +344,20 @@ def parse_markdown_image(
         is_image=True,
         display_label=projection.label(start + 2, close),
     )
+
+
+def is_standalone_markdown_image(
+    source: str, definitions: Mapping[str, MarkdownReferenceDefinition] | None = None
+) -> bool:
+    """Recognize an image with a resource destination, optionally as the whole label of a link."""
+    inline = source.strip()
+    if inline.startswith("["):
+        link = parse_inline_link(inline, 0, image=False)
+        if link is None or link.end != len(inline):
+            return False
+        inline = link.label.strip()
+    image = parse_markdown_image(inline, 0, definitions={} if definitions is None else definitions)
+    if image is None or image.end != len(inline):
+        return False
+    destination = parse_markdown_destination(image.target, allow_image_size=True)
+    return destination is not None and bool(destination.destination)

@@ -31,7 +31,7 @@ from docwen_core.links import (
     process_markdown_links,
     reject_declared_input_link_lookups,
 )
-from docwen_core.markdown_extensions import resolve_markdown_extensions
+from docwen_core.markdown_extensions import MarkdownExtensions, resolve_markdown_extensions
 from docwen_core.models.artifact import (
     ARTIFACT_KIND_PRIMARY,
     ArtifactManifest,
@@ -70,6 +70,7 @@ from docwen_plugin_markdown.mistune_extensions import parse_markdown_text
 from docwen_plugin_markdown.navigation_links import DocxNavigationLinks
 from docwen_plugin_markdown.preprocessor import (
     materialize_image_placeholders,
+    restore_authored_image_nodes,
 )
 from docwen_plugin_markdown.renderer import MdToDocxRenderer
 from docwen_plugin_markdown.resolved_conversion_v4 import claims_resolved_v4_inputs
@@ -654,6 +655,27 @@ def _save_rendered_document(
     return targets
 
 
+def _prepare_source_body(
+    source: str,
+    link_config: LinkRuntimeConfig,
+    extensions: MarkdownExtensions,
+    *,
+    render_body: bool,
+    declared_inputs: bool,
+    cancellation_check: Callable[[], None],
+) -> tuple[dict[str, Any], str, DocxNavigationLinks]:
+    # Consume only the document signature. A BOM after YAML belongs to the body.
+    render_source = source.removeprefix("\ufeff")
+    yaml_dict, md_body = extract_yaml_front_matter(render_source)
+    cancellation_check()
+    # Declared resources cannot expand another Markdown document into the body.
+    navigation_links = DocxNavigationLinks(link_config, allow_implicit=declared_inputs or "![[" not in md_body)
+    if render_body and not extensions.captions_references:
+        body_start = len(render_source) - len(md_body)
+        md_body = navigation_links.mark_heading_ids(render_source, extensions)[body_start:]
+    return yaml_dict, md_body, navigation_links
+
+
 class MdToDocxConverter:
     """Convert Markdown to DOCX using the 5-stage template-driven pipeline.
 
@@ -704,16 +726,20 @@ class MdToDocxConverter:
                     resources={
                         item.logical_path: item.path for item in declared_inputs if item.input_role == "linked_resource"
                     },
+                    staging_dir=Path(workspace.staging_dir),
                 )
             progress.report_progress(5.0, "Reading Markdown input")
             content, input_bytes = read_input_markdown(input_path)
             cancellable.check()
             authored_content = content
+            extensions = resolve_markdown_extensions(options, context.config, direction="input")
             if declared_resource_resolver is not None:
                 declared_resource_resolver = declared_resource_resolver.with_bindings(
-                    content, options.get("markdown_resource_bindings")
+                    content,
+                    options.get("markdown_resource_bindings"),
+                    structural_tables=extensions.structural_tables,
+                    extended_headings=extensions.extended_headings,
                 )
-            extensions = resolve_markdown_extensions(options, context.config, direction="input")
 
             # Analyze the exact accepted input before numbering, YAML
             # extraction, or generic link preprocessing can change source
@@ -804,8 +830,7 @@ class MdToDocxConverter:
 
             numbering_text = render_mode == "text"
             numbering_comments = bool(_config_value(context.config, "template_fill.gongwen_numbering_comments", False))
-            numbering_provenance = NumberingProvenance(content) if numbering_text else None
-            added_prefixes: list[str] = []
+            numbering_provenance = NumberingProvenance(content)
             unanchored_number_comments = 0
             if add_num and render_body:
                 scheme = str(
@@ -911,6 +936,7 @@ class MdToDocxConverter:
                     rules=cleanup_rules,
                     extended_headings=extensions.extended_headings,
                     structural_tables=extensions.structural_tables,
+                    removed_prefix_marker=numbering_provenance.mark_removed,
                 )
                 cancellable.check()
 
@@ -923,6 +949,7 @@ class MdToDocxConverter:
                             rules=cleanup_rules,
                             extended_headings=extensions.extended_headings,
                             structural_tables=extensions.structural_tables,
+                            removed_prefix_marker=numbering_provenance.mark_removed,
                         )
                 else:
                     try:
@@ -932,7 +959,7 @@ class MdToDocxConverter:
                             registry=context.numbering_registry,
                             extended_headings=extensions.extended_headings,
                             structural_tables=extensions.structural_tables,
-                            prefix_marker=numbering_provenance.mark if numbering_provenance is not None else None,
+                            prefix_marker=numbering_provenance.mark,
                         )
                     except NumberingSchemeResolutionError as exc:
                         return _numbering_resolution_failure(task_id, t_start, exc)
@@ -940,12 +967,15 @@ class MdToDocxConverter:
             # ── Stage 1: YAML extraction ───────────────────────────────
             progress.report_progress(15.0, "Extracting YAML front matter")
             cancellable.check()
-            # Consume the complete document's signature only in this render
-            # projection. A leading U+FEFF after YAML is authored body text.
-            yaml_dict, md_body = extract_yaml_front_matter(content.removeprefix("\ufeff"))
-            cancellable.check()
             link_config = _request_link_config(context.config)
-            navigation_links = DocxNavigationLinks(link_config, md_body)
+            yaml_dict, md_body, navigation_links = _prepare_source_body(
+                content,
+                link_config,
+                extensions,
+                render_body=render_body,
+                declared_inputs=declared_resource_resolver is not None,
+                cancellation_check=cancellable.check,
+            )
 
             # ── Stage 2: Preprocess & Parse ────────────────────────────
             progress.report_progress(20.0, "Preprocessing Markdown")
@@ -972,6 +1002,7 @@ class MdToDocxConverter:
                         declared_wiki_link=declared_resource_resolver.resolve_wiki_link,
                     )
                 image_scope = secrets.token_urlsafe(24)
+                image_sources: dict[str, tuple[str, str]] = {}
                 cancellable.check()
                 md_body = process_markdown_links(
                     link_source,
@@ -983,6 +1014,7 @@ class MdToDocxConverter:
                     local_lookup_allowed=declared_resource_resolver is None,
                     temp_dir=str(workspace.staging_dir),
                     image_scope=image_scope,
+                    image_sources=image_sources,
                     extended_headings=extensions.extended_headings,
                     structural_tables=extensions.structural_tables,
                     protect_source_comments=True,
@@ -999,6 +1031,7 @@ class MdToDocxConverter:
                 md_body = materialize_image_placeholders(
                     md_body,
                     image_scope=image_scope,
+                    image_sources=image_sources,
                     extended_headings=extensions.extended_headings,
                     structural_tables=extensions.structural_tables,
                 )
@@ -1024,21 +1057,23 @@ class MdToDocxConverter:
                 # 2g. Parse with extended mistune
                 progress.report_progress(30.0, "Parsing Markdown")
                 cancellable.check()
-                if numbering_provenance is not None:
-                    md_body, added_prefixes, unanchored_number_comments = numbering_provenance.prepare_source(
-                        md_body,
-                        extended_headings=extensions.extended_headings,
-                        structural_tables=extensions.structural_tables,
-                    )
-                    if not numbering_comments:
-                        unanchored_number_comments = 0
+                md_body, numbering_prefixes, unanchored_number_comments = numbering_provenance.prepare_source(
+                    md_body,
+                    extended_headings=extensions.extended_headings,
+                    structural_tables=extensions.structural_tables,
+                )
+                if not numbering_comments:
+                    unanchored_number_comments = 0
                 raw_ast = parse_markdown_text(
                     md_body, auto_link_bare_url=False, extensions=extensions, consume_initial_bom=False
                 )
-                if numbering_text:
-                    unanchored_number_comments += annotate_numbering_prefixes(
-                        raw_ast, added_prefixes, comments=numbering_comments, text_numbering=add_num
-                    )
+                restore_authored_image_nodes(raw_ast, image_sources)
+                unanchored_number_comments += annotate_numbering_prefixes(
+                    raw_ast,
+                    numbering_prefixes,
+                    comments=numbering_comments and numbering_text,
+                    text_numbering=add_num and numbering_text,
+                )
                 if numbering_comments and word_native_translation is not None:
                     annotate_native_numbering(raw_ast, supported_heading_levels or set())
                 cancellable.check()
@@ -1059,6 +1094,7 @@ class MdToDocxConverter:
                         [],
                         input_bytes=input_bytes,
                     )
+                navigation_links.attach_heading_ids(raw_ast)
 
                 # The paragraph policy applies only to ordinary authored prose.
                 # Semantic source owners and nested containers are not split.

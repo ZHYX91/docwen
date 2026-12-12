@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from itertools import pairwise
 
-from docwen_core.links._block_context import markdown_inline_regions, markdown_source_lines
+from docwen_core.links._block_context import markdown_source_lines
 from docwen_core.links._markdown_inline import (
     _ACTIVE_REFERENCE_LABELS,
     MarkdownInlineSourceOwner,
@@ -109,20 +109,10 @@ def _collect_source_owners(
             projection = "".join(parts)
         image_source = (
             reference_image_source(projection, structural_tables=structural_tables, extended_headings=extended_headings)
-            if definitions or _ACTIVE_REFERENCE_DEFINITIONS.get()
+            if full_document or _ACTIVE_REFERENCE_DEFINITIONS.get()
             else None
         )
-        regions = (
-            (
-                pairwise(image_source.boundaries)
-                if image_source
-                else markdown_inline_regions(
-                    projection, structural_tables=structural_tables, extended_headings=extended_headings
-                )
-            )
-            if full_document
-            else [(0, len(projection))]
-        )
+        regions = pairwise(image_source.boundaries) if full_document and image_source else [(0, len(projection))]
         for region_start, region_end in regions:
             reference_token = _ACTIVE_REFERENCE_LABELS.set(
                 frozenset(definitions) if definitions is not None else _ACTIVE_REFERENCE_LABELS.get()

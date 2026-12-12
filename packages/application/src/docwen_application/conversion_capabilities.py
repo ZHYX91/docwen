@@ -316,6 +316,7 @@ _DOCX_TO_MARKDOWN_OPTIONS = _strict_options(
             "type": "string",
             "enum": ["image_md", "main_md"],
             "default": "main_md",
+            "description": "Use main_md with Base64 images.",
         },
         # Omitted numbering options inherit the request's document settings.
         "remove_numbering": {"type": "boolean"},

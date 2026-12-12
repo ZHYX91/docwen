@@ -143,6 +143,19 @@ type `text/markdown` plus zero or more declared `linked_resource` image resource
 rejected. Resource lookup is limited to those typed inputs; the converter does not scan a consumer workspace or
 filesystem namespace to find a matching image.
 
+An inline Base64 image in Markdown is part of the source document and needs no separate `linked_resource`.
+The declared-source converter accepts `data:image/<type>;base64,...` in Markdown image syntax for PNG,
+JPEG (including `image/jpg`), GIF, BMP, and TIFF. The decoded bytes must match the declared image type and
+fit within 10 MiB per image. The converter materializes valid inline images in its task workspace. Remote
+images remain outside the declared-source capability. Word-to-Markdown emits standard embedded Markdown image
+syntax for inline Base64 data and images within a hyperlink. The `image_link_style` option controls standalone
+references to separate image files.
+
+Markdown 图片语法中的 Base64 内联图像属于源文档，无需另行声明 `linked_resource`。支持 PNG、JPEG
+（含 `image/jpg`）、GIF、BMP、TIFF。图像内容须与声明的类型一致，每张解码后不得超过 10 MiB。
+转换器在任务工作区处理有效的内联图像。此入口不下载远程图片。Word 转 Markdown 时，Base64 图片和链接内的
+图片均使用标准 Markdown 嵌图语法。`image_link_style` 决定指向独立图片文件的普通引用写法。
+
 Input array order does not select the main document: the `source` role owns routing, source identity and
 resource-relative paths even when one or more `linked_resource` handles precede it. The declared role, kind,
 media type and cardinality checks still apply before execution; no source-first constraint is imposed.
@@ -242,10 +255,19 @@ none. In every combination there is exactly one `primary` entry and no page frag
 Node instruction. `image_mode` controls Markdown presentation only and does not override either boolean or whether
 an exported image is a Bundle resource.
 
-With the default `image_mode=file`, authenticated DOCX Figures and ordinary image anchors keep their image owner in
+Base64 images use `ocr_placement=main_md`. Specify `image_md` with a separate-file image mode to receive OCR fragments.
+An image inside a hyperlink keeps its reference in the link label when resources are preserved. In primary
+Markdown, OCR for a visible image in a paragraph follows that paragraph at its original list or quote level,
+including paragraphs in content controls. If omitting the image leaves its paragraph empty, the recognized
+text occupies the paragraph's place. Ordinary images in a table keep their OCR in the original cell. For a
+linked table image, OCR follows the table and its block ID. With `image_md`, the separate OCR fragment
+contains the recognized content and the primary Markdown keeps the linked image.
+
+With the default `image_mode=file`, authenticated DOCX captions bound to images and ordinary image anchors keep their image owner in
 the primary Markdown in all six observable combinations (`recognize_text=false` with either preservation value, plus
 `recognize_text=true` with either preservation value under each OCR placement). With preservation on, that owner is
-the exported image reference. With preservation off, it is the exact resource-less carrier `![image omitted]()`. A
+the exported image reference. With preservation off, it is the exact resource-less carrier `![image omitted]()`.
+For a hyperlinked image the carrier stands on its own line, followed by any remaining link text. A
 different presentation mode remains independent of resource preservation, but if it cannot retain the authenticated
 image owner the task fails closed; it cannot coerce either boolean, replace the owner with a comment, or silently move
 the owner. Under `main_md`, a

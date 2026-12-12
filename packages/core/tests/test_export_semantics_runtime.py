@@ -416,7 +416,6 @@ class TestFormatImageLink:
             False,
             "https://example.invalid/a%5B1%5D%7Cb.png?q=%25#part",
         ),
-        ("data:image/png;base64,AA+/==", False, "data:image/png;base64,AA+/=="),
     ],
 )
 def test_wiki_image_target_role_preserves_raw_path_or_reference_identity(
@@ -424,6 +423,13 @@ def test_wiki_image_target_role_preserves_raw_path_or_reference_identity(
 ) -> None:
     link = format_image_link("A|[B]&amp;\r\n", target, style="wiki_link", raw_resource_path=raw_resource_path)
     assert link == f"[[{expected_target}|A&#124;&#91;B&#93;&amp;amp;&#13;&#10;]]"
+
+
+@pytest.mark.parametrize("style", sorted(VALID_LINK_STYLES))
+def test_inline_image_uses_markdown_embed_regardless_of_file_link_style(style: str) -> None:
+    target = "data:image/png;base64,AA+/=="
+    assert format_image_link("Alt [text]", target, style=style).startswith("![")
+    assert format_image_link("Alt [text]", target, style=style).endswith(f"]({target})")
 
 
 @pytest.mark.parametrize("raw_resource_path", [False, True])

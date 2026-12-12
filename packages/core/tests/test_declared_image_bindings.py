@@ -5,9 +5,11 @@ from __future__ import annotations
 import base64
 import hashlib
 from dataclasses import replace
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from docwen_core.export_semantics import LinkRuntimeConfig
 from docwen_core.links import markdown_source_projection, process_markdown_links
@@ -35,6 +37,8 @@ def _bindings(source: str, token: str, logical: str = "assets/chart.png") -> dic
         ("`![[chart.png]]`", "![[chart.png]]"),
         ("```md\n![[chart.png]]\n```", "![[chart.png]]"),
         ("![chart](chart.png)", "![[chart.png]]"),
+        ("[see `![hidden](chart.png)`](https://example.invalid)", "![hidden](chart.png)"),
+        ('[see](https://example.invalid "![hidden](chart.png)")', "![hidden](chart.png)"),
     ],
 )
 def test_rejects_bindings_for_inert_or_absent_images(source: str, token: str) -> None:
@@ -56,6 +60,67 @@ def test_rejects_changed_source_undeclared_and_conflicting_bindings() -> None:
     bindings["images"].append({"authored_token": source, "logical_path": "other/chart.png"})
     with pytest.raises(DeclaredResourceError, match="conflicting"):
         resolver.with_bindings(source, bindings)
+
+
+def test_declared_inline_raster_is_owned_by_the_request_and_reused(tmp_path: Path) -> None:
+    output = BytesIO()
+    Image.new("RGB", (2, 3), "green").save(output, format="PNG")
+    uri = "data:image/png;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+    resolver = DeclaredResourceResolver("note.md", {}, staging_dir=tmp_path)
+    physical = resolver.resolve_image(f"![image]({uri})", uri)
+    assert Path(physical).parent == tmp_path
+    assert Path(physical).read_bytes() == output.getvalue()
+    assert resolver.resolve_image(f"![duplicate]({uri})", uri) == physical
+    assert resolver.resolve(physical) == physical
+    other_request = DeclaredResourceResolver("note.md", {}, staging_dir=tmp_path)
+    with pytest.raises(DeclaredResourceError, match="relative POSIX path"):
+        other_request.resolve(physical)
+    with pytest.raises(DeclaredResourceError, match="relative POSIX path"):
+        resolver.resolve_image(f"![[{uri}]]", uri)
+
+
+def test_declared_inline_cmyk_jpeg_is_normalized_to_word_compatible_jpeg(tmp_path: Path) -> None:
+    output = BytesIO()
+    Image.new("CMYK", (4, 3), (0, 255, 255, 0)).save(output, format="JPEG")
+    assert output.getvalue()[6:11] == b"Adobe"
+    uri = "data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+    resolver = DeclaredResourceResolver("note.md", {}, staging_dir=tmp_path)
+    physical = resolver.resolve_image(f"![image]({uri})", uri)
+    assert Path(physical).read_bytes()[6:10] == b"JFIF"
+    with Image.open(physical) as image:
+        assert image.mode == "RGB"
+        assert image.size == (4, 3)
+        assert image.getpixel((0, 0)) == (254, 0, 0)
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n", "\r"])
+def test_first_quote_behind_bom_authenticates_the_exact_authored_image(eol: str) -> None:
+    token = f"![Figure](active.png{eol}> =20x10)"
+    source = f"\ufeff> {token}{eol}"
+    resolver = DeclaredResourceResolver("note.md", {"assets/chart.png": "/declared.png"})
+    bound = resolver.with_bindings(source, _bindings(source, token))
+    assert bound.resolve_image(token, "active.png") == "/declared.png"
+    with pytest.raises(DeclaredResourceError, match="hash mismatch"):
+        resolver.with_bindings(source, _bindings(source.removeprefix("\ufeff"), token))
+
+
+@pytest.mark.parametrize("kind", ["malformed", "oversize", "mismatch", "svg"])
+def test_declared_inline_rasters_reject_invalid_or_unsupported_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    png = BytesIO()
+    Image.new("RGB", (2, 3), "green").save(png, format="PNG")
+    payload = base64.b64encode(png.getvalue()).decode("ascii")
+    if kind == "oversize":
+        monkeypatch.setattr("docwen_core.links._data_uri._MAX_DATA_URI_IMAGE_BYTES", 10)
+    if kind == "malformed":
+        payload = "X"
+    mime = {"mismatch": "jpeg", "svg": "svg+xml"}.get(kind, "png")
+    uri = f"data:image/{mime};base64,{payload}"
+    resolver = DeclaredResourceResolver("note.md", {}, staging_dir=tmp_path)
+    with pytest.raises(DeclaredResourceError, match="supported base64 raster"):
+        resolver.resolve_image(f"![image]({uri})", uri)
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize(

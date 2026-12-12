@@ -62,6 +62,9 @@ Group 3: height in pixels (optional — may be ``None``).
 
 # ── Markdown embed-image pattern ────────────────────────────────────────────
 
+RESOURCELESS_IMAGE_CARRIER = "![image omitted]()"
+"""Reserved authored marker for an image owner recovered without resource bytes."""
+
 MD_EMBED_IMAGE_PATTERN = r"!\[([^\]]*)\]\(([^)\s]+)(?:\s*=\s*(\d*)x(\d*))?\s*\)"
 r"""Regex matching standard Markdown image embed syntax with optional size.
 

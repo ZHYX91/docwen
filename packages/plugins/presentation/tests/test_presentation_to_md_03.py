@@ -144,7 +144,7 @@ class TestPptxToMd:
         assert result.success
         image_artifact = next(artifact for artifact in result.artifacts if artifact.kind == "image")
         content = Path(result.artifacts[0].staging_path).read_text(encoding="utf-8")
-        assert f"![slide1_img1.png]({image_artifact.suggested_name})" in content
+        assert rf"![slide1\_img1.png]({image_artifact.suggested_name})" in content
         assert f"![[{image_artifact.suggested_name}]]" not in content
 
     def test_pptx_nonempty_snapshot_owns_export_semantics(

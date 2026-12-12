@@ -67,7 +67,10 @@ def test_md_to_docx_uses_text_config_when_request_numbering_options_are_omitted(
 
     calls: list[tuple[str, str | None]] = []
 
-    def remove_numbering(content: str, *, rules, extended_headings: bool, structural_tables: bool) -> str:
+    def remove_numbering(
+        content: str, *, rules, extended_headings: bool, structural_tables: bool, removed_prefix_marker=None
+    ) -> str:
+        assert callable(removed_prefix_marker)
         calls.append(("remove", None))
         return content
 

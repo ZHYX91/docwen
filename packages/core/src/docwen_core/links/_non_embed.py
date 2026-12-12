@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import secrets
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from copy import copy
 from itertools import pairwise
 from pathlib import Path, PureWindowsPath
@@ -14,7 +14,6 @@ from urllib.parse import quote, unquote, urlsplit
 from docwen_core.links._block_context import (
     MarkdownBlockContext,
     html_block_mode,
-    markdown_inline_regions,
     markdown_source_lines,
 )
 from docwen_core.links._embed_dispatch import _is_table_context
@@ -24,6 +23,7 @@ from docwen_core.links._markdown_inline import (
     _ACTIVE_REFERENCE_LABELS,
     _ANGLE_AUTOLINK_RE,
     _INLINE_HTML_RE,
+    MarkdownInlineLink,
     MarkdownInlineSourceOwner,
     _contains_active_protected_token,
     _is_backslash_escaped,
@@ -47,7 +47,7 @@ from docwen_core.links._markdown_references import (
     parse_reference_definition,
     reference_image_source,
 )
-from docwen_core.links._patterns import WIKI_EMBED_PATTERN
+from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER, WIKI_EMBED_PATTERN
 from docwen_core.links._resolver import resolve_file_path
 from docwen_core.markdown_math import DISPLAY_MATH_START, display_math_closer, match_formula
 from docwen_core.yaml_tools import yaml_front_matter_end
@@ -509,6 +509,42 @@ def _split_inline_code_spans(
     return parts or [(segment, False)]
 
 
+def _visible_markdown_images(
+    segment: str,
+    *,
+    cancellation_check: Callable[[], None] | None = None,
+    include_resource_less: bool = False,
+) -> Iterator[tuple[int, MarkdownInlineLink]]:
+    """Visit linked image resources, including image occurrences in link labels."""
+    index = label_end = link_end = 0
+    label_atoms: dict[int, int] = {}
+    while index < len(segment):
+        if cancellation_check is not None:
+            cancellation_check()
+        if index == label_end and index < link_end:
+            index = link_end
+            continue
+        if index in label_atoms:
+            index = label_atoms[index]
+            continue
+        image = parse_markdown_image(segment, index)
+        if image is not None and (index >= label_end or image.end <= label_end):
+            resource_less = image.end - index == len(RESOURCELESS_IMAGE_CARRIER) and segment.startswith(
+                RESOURCELESS_IMAGE_CARRIER, index
+            )
+            if include_resource_less or not resource_less:
+                yield index, image
+            index = image.end
+            continue
+        link = parse_inline_link(segment, index, image=False) if index >= label_end else None
+        if link is not None:
+            index += 1
+            label_end, link_end = index + len(link.label), link.end
+            label_atoms = {index + atom.start: index + atom.end for atom in _inline_source_owners(link.label)}
+        else:
+            index += 1
+
+
 def split_markdown_inline_segments(
     segment: str,
     *,
@@ -524,18 +560,6 @@ def split_markdown_inline_segments(
     label are protected; ordinary label text remains visible.
     """
 
-    if not _ACTIVE_REFERENCE_DEFINITIONS.get():
-        return [
-            part
-            for start, end in markdown_inline_regions(
-                segment, structural_tables=structural_tables, extended_headings=extended_headings
-            )
-            for part in _split_inline_code_spans(
-                segment[start:end],
-                protect_bare_urls=protect_bare_urls,
-                protect_link_label_atoms=protect_link_label_atoms,
-            )
-        ]
     projection = reference_image_source(
         segment, structural_tables=structural_tables, extended_headings=extended_headings
     )
@@ -634,7 +658,7 @@ def _map_visible_markdown(
     block_parts: list[str] = []
     block_offset = 0
     for segment, is_protected in block_segments:
-        prefix_length = source_prefixes.get(block_offset, 0) if reference_definitions else 0
+        prefix_length = source_prefixes.get(block_offset, 0)
         block_parts.append(mask(segment, container_prefix=segment[:prefix_length]) if is_protected else segment)
         block_offset += len(segment)
     block_masked = "".join(block_parts)
@@ -657,8 +681,6 @@ def _map_visible_markdown(
             reference_image_source(
                 inline_masked, structural_tables=structural_tables, extended_headings=extended_headings
             )
-            if reference_definitions
-            else None
         )
         try:
             result = transform(inline_masked)
@@ -818,6 +840,7 @@ def _process_non_embed_links(
     markdown_hyperlink_fallback: str = "extract_text",
     hyperlink_renderer: Callable[[str, str], str] | None = None,
     hyperlink_projection: Callable[[str, str, str, str], str] | None = None,
+    authored_markdown_link: Callable[[str], str] | None = None,
     declared_wiki_link: Callable[[str, str], str | None] | None = None,
     protect_source_comments: bool = False,
     structural_tables: bool = False,
@@ -1076,6 +1099,8 @@ def _process_non_embed_links(
         return "".join(parts)
 
     def project_markdown(display: str, target: str, original: str) -> str | None:
+        if authored_markdown_link is not None:
+            original = authored_markdown_link(original)
         result = _replace_markdown(display, target, original)
         if literal_projection is not None and result not in issued_links:
             return literal_projection(original if result is None else result)

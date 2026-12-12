@@ -14,7 +14,11 @@ import logging
 import os
 import re
 import tempfile
+import warnings
+from io import BytesIO
 from pathlib import Path
+
+from PIL import Image, ImageSequence
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +34,14 @@ _DATA_URI_IMAGE_MIME_TO_EXT: dict[str, str] = {
     "webp": ".webp",
     "svg+xml": ".svg",
     "icon": ".ico",
+}
+_DOCX_RASTER_FORMATS = {
+    "png": "PNG",
+    "jpeg": "JPEG",
+    "jpg": "JPEG",
+    "gif": "GIF",
+    "bmp": "BMP",
+    "tiff": "TIFF",
 }
 
 
@@ -97,7 +109,46 @@ def decode_data_uri_image(data_uri: str) -> tuple[bytes, str] | None:
     return image_bytes, ext
 
 
-def resolve_data_uri_image_to_temp_file(data_uri: str, *, temp_dir: str | None = None) -> str | None:
+def _decode_docx_raster_data_uri(data_uri: str) -> tuple[bytes, str] | None:
+    separator = data_uri.find(",", 0, 32)
+    if separator < 0:
+        return None
+    header = data_uri[:separator]
+    mime = header.removeprefix("data:image/").removesuffix(";base64")
+    if mime not in _DOCX_RASTER_FORMATS or header != f"data:image/{mime};base64":
+        return None
+    decoded = decode_data_uri_image(data_uri)
+    if decoded is None:
+        return None
+    content, _extension = decoded
+    formats = [_DOCX_RASTER_FORMATS[mime]]
+    known_jpeg_header = content[6:10] in {b"JFIF", b"Exif"}
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(content), formats=formats) as image:
+                image.verify()
+            with Image.open(BytesIO(content), formats=formats) as image:
+                pixels = 0
+                for frame in ImageSequence.Iterator(image):
+                    pixels += frame.width * frame.height
+                    if Image.MAX_IMAGE_PIXELS is not None and pixels > Image.MAX_IMAGE_PIXELS:
+                        return None
+                    frame.load()
+                if formats == ["JPEG"] and (image.mode == "CMYK" or not known_jpeg_header):
+                    with image.convert("RGB") as rgb, BytesIO() as normalized:
+                        rgb.save(normalized, format="JPEG", quality=95)
+                        if normalized.tell() > _MAX_DATA_URI_IMAGE_BYTES:
+                            return None
+                        return normalized.getvalue(), _extension
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, SyntaxError, ValueError):
+        return None
+    return decoded
+
+
+def resolve_data_uri_image_to_temp_file(
+    data_uri: str, *, temp_dir: str | None = None, docx_raster: bool = False
+) -> str | None:
     """Decode a base64 data URI image into an explicitly owned directory.
 
     ``temp_dir`` must name an existing absolute directory.  Omitting it fails
@@ -108,11 +159,6 @@ def resolve_data_uri_image_to_temp_file(data_uri: str, *, temp_dir: str | None =
     the data URI or destination is invalid, the payload exceeds the size
     limit, or decoding / writing fails.
     """
-    decoded = decode_data_uri_image(data_uri)
-    if decoded is None:
-        return None
-    image_bytes, ext = decoded
-
     if temp_dir is None:
         logger.warning("data URI image materialisation requires an explicit owned temp directory")
         return None
@@ -120,6 +166,10 @@ def resolve_data_uri_image_to_temp_file(data_uri: str, *, temp_dir: str | None =
     if not temp_root.is_absolute() or not temp_root.is_dir():
         logger.warning("data URI image temp directory is not an existing absolute directory: %s", temp_root)
         return None
+    decoded = _decode_docx_raster_data_uri(data_uri) if docx_raster else decode_data_uri_image(data_uri)
+    if decoded is None:
+        return None
+    image_bytes, ext = decoded
 
     fd = None
     temp_path: str | None = None

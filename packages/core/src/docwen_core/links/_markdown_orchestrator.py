@@ -29,9 +29,10 @@ from docwen_core.links._non_embed import (
     _map_visible_markdown,
     _process_non_embed_links,
     _split_fenced_code_blocks,
+    _visible_markdown_images,
     split_markdown_inline_segments,
 )
-from docwen_core.links._patterns import WIKI_EMBED_PATTERN
+from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER, WIKI_EMBED_PATTERN
 from docwen_core.yaml_tools import yaml_front_matter_end
 
 logger = logging.getLogger(__name__)
@@ -97,25 +98,22 @@ def _replace_markdown_images(
     declared_image: Callable[[str, str], str] | None = None,
     on_missing_embed: Callable[[], None] | None = None,
     cancellation_check: Callable[[], None] | None = None,
+    image_projection: Callable[[str, str], str] | None = None,
 ) -> str:
     """Apply the image policy to inline and defined reference occurrences."""
     normalized_mode = EmbeddedImageMode(mode)
     parts: list[str] = []
     cursor = 0
-    index = 0
-
-    while index < len(segment):
-        if cancellation_check is not None:
-            cancellation_check()
-        construct = parse_markdown_image(segment, index)
-        if construct is None:
-            index += 1
-            continue
+    for index, construct in _visible_markdown_images(
+        segment, cancellation_check=cancellation_check, include_resource_less=image_projection is not None
+    ):
         original = segment[index : construct.end]
         in_table = table_safe and _is_table_context(segment, index)
         alt = construct.display_label if construct.display_label is not None else construct.label
         target = construct.target.strip(" \t\r\n")
-        if normalized_mode is EmbeddedImageMode.EXTRACT_TEXT:
+        if original == RESOURCELESS_IMAGE_CARRIER and image_projection is not None:
+            replacement = image_projection(original, original)
+        elif normalized_mode is EmbeddedImageMode.EXTRACT_TEXT:
             image_target, _, _ = _parse_markdown_image_target(target)
             replacement = alt.strip() or Path(unquote(image_target)).name
             if target_format == "docx":
@@ -152,14 +150,15 @@ def _replace_markdown_images(
                 replacement = escape_markdown_source_literal(original)
             else:
                 replacement = embedded
+                if image_projection is not None and embedded.startswith(f"{{{{IMAGE@{image_scope}:"):
+                    replacement = image_projection(original, embedded)
         else:
             replacement = original
         if in_table:
             replacement = escape_unescaped_pipes(replacement)
         parts.append(segment[cursor:index])
         parts.append(replacement)
-        index = construct.end
-        cursor = index
+        cursor = construct.end
 
     parts.append(segment[cursor:])
     return "".join(parts)
@@ -348,6 +347,7 @@ def process_markdown_links(
     temp_dir: str | None = None,
     table_safe: bool = False,
     image_scope: str | None = None,
+    image_sources: dict[str, tuple[str, str]] | None = None,
     include_front_matter: bool = True,
     _visited_files: set[str] | None = None,
     _depth: int = 0,
@@ -365,7 +365,7 @@ def process_markdown_links(
     extended_headings: bool = False,
     cancellation_check: Callable[[], None] | None = None,
 ) -> str:
-    """Process Markdown links using one immutable request policy."""
+    """Process Markdown links, optionally retaining authored and rendered images by private token."""
     if cancellation_check is not None:
         cancellation_check()
     if not text:
@@ -398,6 +398,22 @@ def process_markdown_links(
     )
 
     protected_expansions: dict[str, str] = {}
+    image_aliases = image_sources if image_sources is not None else {}
+    image_alias_prefix = f"{{{{DOCWENIMAGE@{image_scope}:"
+    image_alias_re = re.compile(re.escape(image_alias_prefix) + r"[0-9]+\}\}")
+    retain_image_source = (
+        normalized_target == "docx"
+        and image_scope is not None
+        and (hyperlink_projection is not None or image_sources is not None)
+    )
+
+    def project_image(authored: str, embedded: str) -> str:
+        alias = f"{image_alias_prefix}{len(image_aliases)}}}}}"
+        image_aliases[alias] = (authored, embedded)
+        return alias
+
+    def authored_link(original: str) -> str:
+        return image_alias_re.sub(lambda match: image_aliases.get(match.group(), (match.group(), ""))[0], original)
 
     def _protect_expansion(expanded: str) -> str:
         index = len(protected_expansions)
@@ -428,6 +444,7 @@ def process_markdown_links(
             temp_dir=temp_dir,
             table_safe=table_safe,
             image_scope=image_scope,
+            image_sources=image_sources,
             include_front_matter=False,
             _visited_files=inner_visited,
             _depth=inner_depth,
@@ -501,6 +518,8 @@ def process_markdown_links(
             )
             if normalized_target == "docx" and replacement == original:
                 replacement = escape_markdown_source_literal(original)
+            elif retain_image_source and replacement.startswith(f"{{{{IMAGE@{image_scope}:"):
+                replacement = project_image(original, replacement)
             if in_table:
                 replacement = escape_unescaped_pipes(replacement)
             parts.append(replacement)
@@ -546,6 +565,7 @@ def process_markdown_links(
             table_safe=table_safe,
             image_scope=image_scope,
             cancellation_check=cancellation_check,
+            image_projection=project_image if retain_image_source else None,
         ),
         include_front_matter=False,
         protect_source_comments=protect_source_comments,
@@ -560,6 +580,7 @@ def process_markdown_links(
         literal_projection=literal_projection,
         markdown_text_renderer=markdown_text_renderer,
         hyperlink_projection=hyperlink_projection,
+        authored_markdown_link=authored_link if image_aliases else None,
         wiki_mode=resolved_wiki_mode,
         wiki_hyperlink_fallback=link_config.wiki_hyperlink_fallback,
         markdown_hyperlink_fallback=link_config.markdown_hyperlink_fallback,
@@ -575,6 +596,8 @@ def process_markdown_links(
         extended_headings=extended_headings,
         cancellation_check=cancellation_check,
     )
+    if image_aliases and image_sources is None:
+        result = image_alias_re.sub(lambda match: image_aliases.get(match.group(), ("", match.group()))[1], result)
     if table_safe:
         result = _escape_table_image_placeholder_pipes(result, image_scope)
     result, expansion_ranges = _restore_expansions_with_ranges(
@@ -613,6 +636,7 @@ def process_markdown_links(
                 temp_dir=temp_dir,
                 table_safe=False,
                 image_scope=image_scope,
+                image_sources=image_sources,
                 include_front_matter=False,
                 _visited_files=_visited_files,
                 _depth=_depth,

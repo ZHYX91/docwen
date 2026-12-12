@@ -34,6 +34,8 @@ from docwen_core.docx_semantics import (
     DocxSemanticRenderer,
     apply_semantic_table_roles,
 )
+from docwen_core.docx_semantics_v3 import append_resource_less_image_marker
+from docwen_core.links import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.models.resolved_numbering import (
     RESOLVED_DOCUMENT_SCHEMA,
     ResolvedDocumentTarget,
@@ -44,6 +46,7 @@ from docwen_core.models.semantic_document import (
 )
 from docwen_core.text.heading_merge import HALFWIDTH_HEADING_MERGE_PUNCTUATION
 from docwen_plugin_markdown.callouts import add_callout_comment
+from docwen_plugin_markdown.common_utils import is_single_image_inline
 from docwen_plugin_markdown.html_text import project_html_block_text
 from docwen_plugin_markdown.renderer_inlines import (
     extract_text_content,
@@ -314,7 +317,7 @@ class MdToDocxRenderer:
         self._semantic_v3_session = semantic_v3_session
         self._resolved_numbering_session = resolved_numbering_session
         self._pending_resolved_captions: list[tuple[Any, tuple[Any, ...], ResolvedDocumentTarget, bool]] = []
-        self._resolved_caption_paragraphs: set[Any] = set()
+        self._caption_paragraphs: set[Any] = set()
         if semantic_v3_session is not None and resolved_numbering_session is not None:
             raise ValueError("v3 and resolved-v4 DOCX sessions are mutually exclusive")
         # Both routes share the already-frozen, profile-free ordinary-anchor
@@ -600,7 +603,6 @@ class MdToDocxRenderer:
         else:
             caption.add_run(target.authored_text)
         self._pending_resolved_captions.append((caption, object_elements, target, has_resolved_inline))
-        self._resolved_caption_paragraphs.add(caption._p)
         return caption
 
     # ═══════════════════════════════════════════════════════════════════
@@ -619,14 +621,23 @@ class MdToDocxRenderer:
             return None
 
         children = node.get("children", [])
-        image_only = self._is_image_only_paragraph(children)
+        image_only = is_single_image_inline(children)
         body_style = self._paragraph_style(image_only=image_only)
         p = self._doc.add_paragraph(style=body_style)
         if not image_only and self._quote_depth == 0 and self._body_paragraph_format is not None:
             self._body_paragraph_format.apply_to(p)
 
-        if children:
-            self._render_body_inline_children(p, children)
+        v3_target = node.get("_docwen_v3_caption_target")
+        carrier = (
+            self._semantic_v3_session is not None
+            and len(children) == 1
+            and children[0].get("_docwen_authored_inline") == RESOURCELESS_IMAGE_CARRIER
+            and (v3_target is not None or (node.get("_docwen_v3_ordinary_anchor") or {}).get("block_kind") == "image")
+        )
+        if carrier:
+            append_resource_less_image_marker(p)
+        elif children:
+            self._render_body_inline_children(p, children, standalone_image=image_only)
             if not image_only and self._quote_depth == 0 and self._body_run_format is not None:
                 self._body_run_format.apply_to(p)
         resolved_target = self._resolved_caption_target(node)
@@ -642,7 +653,6 @@ class MdToDocxRenderer:
                 return [p, caption]
             p._p.addprevious(caption._p)
             return [caption, p]
-        v3_target = node.get("_docwen_v3_caption_target")
         if v3_target is not None:
             caption = self._create_v3_caption(v3_target)
             if v3_target["kind"] == "figure":
@@ -1020,11 +1030,10 @@ class MdToDocxRenderer:
                     style = self._quote_styles.get(style_level)
                     for item in items:
                         if hasattr(item, "_p"):
-                            if (
-                                item._p not in self._resolved_caption_paragraphs
-                                and child.get("type") in {"paragraph", "block_text"}
-                                and not self._is_image_only_paragraph(child.get("children", []))
-                            ):
+                            if item._p not in self._caption_paragraphs and child.get("type") in {
+                                "paragraph",
+                                "block_text",
+                            }:
                                 apply_quote_style(item, style=style, level=style_level)
                             else:
                                 apply_quote_container_accent(item, style=style)
@@ -1667,6 +1676,7 @@ class MdToDocxRenderer:
         )
 
     def _style_semantic_caption(self, paragraph, kind: str):
+        self._caption_paragraphs.add(paragraph._p)
         managed_style = self._caption_styles.get(kind)
         if managed_style is not None:
             paragraph.style = managed_style
@@ -1716,7 +1726,9 @@ class MdToDocxRenderer:
             source_end=int(node["source_end"]),
         )
 
-    def _render_body_inline_children(self, paragraph, children: list[dict[str, Any]]) -> None:
+    def _render_body_inline_children(
+        self, paragraph, children: list[dict[str, Any]], *, standalone_image: bool = False
+    ) -> None:
         has_request_semantics = _contains_request_semantics(children)
         if self._formatting_mode == "minimal" and not has_request_semantics:
             text = extract_text_content(children)
@@ -1733,6 +1745,7 @@ class MdToDocxRenderer:
                 code_font=self._code_font,
                 code_bg_color=self._code_bg_color,
                 renderer_instance=self,
+                standalone_image=standalone_image,
             )
 
     def _paragraph_style(self, *, image_only: bool):
@@ -1750,16 +1763,6 @@ class MdToDocxRenderer:
         if self._body_style is None or self._body_style.style_id == normal_id:
             return self._body_managed_style
         return self._body_style
-
-    @staticmethod
-    def _is_image_only_paragraph(children: list[dict[str, Any]]) -> bool:
-        meaningful = [
-            child
-            for child in children
-            if child.get("type") not in {"softbreak", "linebreak"}
-            and (child.get("type") != "text" or str(child.get("raw", "") or child.get("text", "")).strip())
-        ]
-        return len(meaningful) == 1 and meaningful[0].get("type") == "image"
 
     def _is_three_line_table(self) -> bool:
         key = (self._table_style_key or "").strip().lower()
@@ -1916,7 +1919,7 @@ class MdToDocxRenderer:
         strip_formatting: bool = False,
     ) -> None:
         """Delegate to standalone hyperlink helper."""
-        from docwen_plugin_markdown.renderer_inlines import add_hyperlink
+        from docwen_plugin_markdown.renderer_inlines import _render_image, add_hyperlink, render_unlinked_label
 
         link_children = text if isinstance(text, list) else [{"type": "text", "raw": text}]
 
@@ -1931,13 +1934,19 @@ class MdToDocxRenderer:
                 renderer_instance=self,
             )
 
+        def render_label_image(target_paragraph, image: dict[str, Any]) -> None:
+            _render_image(target_paragraph, image, self, inline=True)
+
         anchor = None
         if self._navigation_links is not None:
             navigation = self._navigation_links.resolve(url)
             if navigation is not None:
-                anchor, fallback = navigation
+                anchor = navigation.anchor
                 if anchor is None:
-                    paragraph.add_run(fallback)
+                    if navigation.fallback_mode == "extract_text":
+                        render_unlinked_label(paragraph, link_children, render_label_image)
+                    else:
+                        paragraph.add_run(navigation.fallback_text)
                     return
         add_hyperlink(
             paragraph,
@@ -1953,15 +1962,18 @@ class MdToDocxRenderer:
             code_bg_color=self._code_bg_color,
             inline_code_properties=project_character_style_properties(self.inline_code_style, paragraph=paragraph),
             fallback_renderer=render_plain,
+            image_renderer=render_label_image,
         )
 
     def embed_image(
         self,
         paragraph,
         src: str,
-        alt: str = "",
+        alt: str | None = None,
         width: int | None = None,
         height: int | None = None,
+        *,
+        inline: bool = False,
     ) -> None:
         """Delegate to standalone image embedding helper."""
         from docwen_plugin_markdown.renderer_inlines import embed_image
@@ -1981,6 +1993,7 @@ class MdToDocxRenderer:
             width=width,
             height=height,
             fail_closed=resolved_v4,
+            inline=inline,
         )
 
     def _render_footnote_ref(self, parent, node: dict[str, Any]) -> None:

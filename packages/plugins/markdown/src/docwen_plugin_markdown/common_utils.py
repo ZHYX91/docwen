@@ -26,6 +26,24 @@ from docwen_core.text.heading_numbering import (
 )
 from docwen_plugin_markdown.mistune_extensions import create_extended_markdown
 
+
+def is_single_image_inline(children: list[dict[str, Any]]) -> bool:
+    """Recognize one visually standalone image, including a single ordinary link wrapper."""
+
+    def meaningful(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            node
+            for node in nodes
+            if node.get("type") not in {"softbreak", "linebreak"}
+            and (node.get("type") != "text" or str(node.get("raw", "") or node.get("text", "")).strip())
+        ]
+
+    visible = meaningful(children)
+    if len(visible) == 1 and visible[0].get("type") == "link":
+        visible = meaningful(visible[0].get("children", []))
+    return len(visible) == 1 and visible[0].get("type") == "image"
+
+
 # ── File reading ───────────────────────────────────────────────────────
 
 
@@ -67,7 +85,12 @@ def read_input_markdown(path: str) -> tuple[str, int]:
 
 
 def remove_md_numbering(
-    content: str, *, rules: Any = (), extended_headings: bool = False, structural_tables: bool = False
+    content: str,
+    *,
+    rules: Any = (),
+    extended_headings: bool = False,
+    structural_tables: bool = False,
+    removed_prefix_marker: Callable[[str], str] | None = None,
 ) -> str:
     """Remove heading numbering patterns from Markdown headings."""
     result: list[str] = []
@@ -79,7 +102,10 @@ def remove_md_numbering(
         original = content[heading.text_start : heading.text_end]
         prefix, cleaned = strip_heading_prefix(original, rules=rules)
         if prefix:
-            cleaned = cleaned.lstrip(" \t")
+            title = cleaned.lstrip(" \t")
+            if title and removed_prefix_marker is not None:
+                result.append(removed_prefix_marker(prefix + cleaned[: len(cleaned) - len(title)]))
+            cleaned = title
         result.append(cleaned)
         cursor = heading.text_end
     result.append(content[cursor:])
@@ -94,7 +120,7 @@ def add_md_numbering(
     extended_headings: bool = False,
     structural_tables: bool = False,
     added_prefixes: list[str] | None = None,
-    prefix_marker: Callable[[str], str] | None = None,
+    prefix_marker: Callable[[str, str], str] | None = None,
 ) -> str:
     """Add heading numbering using one exact configured scheme.
 
@@ -130,7 +156,7 @@ def _apply_numbering(
     extended_headings: bool = False,
     structural_tables: bool = False,
     added_prefixes: list[str] | None = None,
-    prefix_marker: Callable[[str], str] | None = None,
+    prefix_marker: Callable[[str, str], str] | None = None,
 ) -> str:
     """Apply a ``HeadingFormatter`` to all heading lines in Markdown content.
 
@@ -151,7 +177,7 @@ def _apply_numbering(
         if formatted and heading.requires_separator:
             result.append(" ")
         if prefix_marker is not None and prefix:
-            result.append(prefix_marker(prefix))
+            result.append(prefix_marker(prefix, heading_text))
         result.append(formatted)
         cursor = heading.text_end
     result.append(content[cursor:])

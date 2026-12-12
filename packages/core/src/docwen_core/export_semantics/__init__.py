@@ -12,6 +12,8 @@ from html import escape
 from typing import Any
 from urllib.parse import quote
 
+from docwen_core.text.markdown_literal import escape_markdown_literal
+
 logger = logging.getLogger(__name__)
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -592,6 +594,9 @@ def format_image_link(
     ``markdown_link`` → ``[alt](target)``
     """
     normalized = _normalize_link_style(style)
+    if not raw_resource_path and target.startswith("data:image/") and target.find(";base64,", 0, 64) >= 0:
+        # A data URI contains its image bytes. Resource-link styles target separate files.
+        normalized = "markdown_embed"
     if normalized == "wiki_embed":
         return f"![[{target}]]"
     if normalized == "wiki_link":
@@ -601,12 +606,12 @@ def format_image_link(
         alias = escape(alt, quote=False).replace("|", "&#124;").replace("[", "&#91;").replace("]", "&#93;")
         alias = alias.replace("\r", "&#13;").replace("\n", "&#10;")
         return f"[[{wiki_target}|{alias}]]"
-    if normalized == "markdown_embed":
-        markdown_target = quote(target, safe="/:@!$&'*+,;=-._~") if raw_resource_path else target
-        return f"![{alt}]({markdown_target})"
-    # markdown_link
+    lines = alt.splitlines()
+    label = " ".join(line.strip() for line in lines if line.strip()) if len(lines) > 1 else "".join(lines)
+    escaped_label = escape_markdown_literal(label)
     markdown_target = quote(target, safe="/:@!$&'*+,;=-._~") if raw_resource_path else target
-    return f"[{alt}]({markdown_target})"
+    prefix = "!" if normalized == "markdown_embed" else ""
+    return f"{prefix}[{escaped_label}]({markdown_target})"
 
 
 def _normalize_link_style(raw: str | None) -> str:

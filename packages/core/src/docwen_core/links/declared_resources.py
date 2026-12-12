@@ -5,12 +5,16 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from dataclasses import dataclass, field, replace
+from itertools import chain
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
+from docwen_core.links._data_uri import resolve_data_uri_image_to_temp_file
+from docwen_core.links._markdown_inline import parse_inline_link
 from docwen_core.links._markdown_references import parse_markdown_image
-from docwen_core.links._non_embed import _map_visible_markdown
+from docwen_core.links._non_embed import _map_visible_markdown, _visible_markdown_images
+from docwen_core.links._patterns import WIKI_EMBED_PATTERN
 
 MARKDOWN_RESOURCE_BINDINGS_SCHEMA = {
     "type": "object",
@@ -46,6 +50,7 @@ MARKDOWN_RESOURCE_BINDINGS_SCHEMA = {
 }
 
 _WIKI_LINK_RE = re.compile(r"!?\[\[(?:[^\]\\]|\\.)+\]\]")
+_WIKI_EMBED_RE = re.compile(WIKI_EMBED_PATTERN)
 _REMOTE_LINK_SCHEMES = frozenset({"ftp", "http", "https", "mailto"})
 _DECLARED_WIKI_SCHEMES = frozenset({"http", "https", "mailto", "obsidian"})
 
@@ -56,14 +61,18 @@ class DeclaredResourceError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class DeclaredResourceResolver:
-    """Resolve logical Markdown targets without consulting the physical filesystem."""
+    """Resolve Markdown targets through declared inputs and request staging."""
 
     source_logical_path: str
     resources: dict[str, str]
     bindings: dict[str, str] = field(default_factory=dict)
     wiki_links: dict[str, str] = field(default_factory=dict)
+    staging_dir: Path | None = None
+    _inline_paths: dict[bytes, str] = field(default_factory=dict, init=False, repr=False, compare=False)
 
-    def with_bindings(self, source: str, value: object) -> DeclaredResourceResolver:
+    def with_bindings(
+        self, source: str, value: object, *, structural_tables: bool = False, extended_headings: bool = False
+    ) -> DeclaredResourceResolver:
         """Authenticate token bindings against this source and the declared inventory."""
         if value is None:
             return self
@@ -77,25 +86,35 @@ class DeclaredResourceResolver:
         images = value["images"]
         if not isinstance(images, list):
             raise DeclaredResourceError("invalid Markdown image bindings")
+        raw_wiki_links = value.get("wiki_links", [])
+        if not isinstance(raw_wiki_links, list):
+            raise DeclaredResourceError("invalid Markdown wiki link bindings")
+        image_token_lengths = {
+            len(token)
+            for item in images
+            if isinstance(item, dict) and isinstance(token := item.get("authored_token"), str)
+        }
         visible_tokens: set[str] = set()
         visible_wiki_links: set[str] = set()
 
         def collect(segment: str) -> str:
-            from docwen_core.links._markdown_inline import parse_inline_link
-            from docwen_core.links._patterns import WIKI_EMBED_PATTERN
-
+            if images:
+                visible_tokens.update(
+                    segment[start : image.end]
+                    for start, image in _visible_markdown_images(segment)
+                    if image.end - start in image_token_lengths
+                )
             index = 0
             while index < len(segment):
                 construct = parse_markdown_image(segment, index)
                 if construct is not None:
-                    visible_tokens.add(segment[index : construct.end])
                     index = construct.end
                     continue
                 link = parse_inline_link(segment, index, image=False)
                 if link is not None:
                     index = link.end
                     continue
-                wiki = re.compile(WIKI_EMBED_PATTERN).match(segment, index)
+                wiki = _WIKI_EMBED_RE.match(segment, index)
                 if wiki is not None:
                     visible_tokens.add(wiki.group(0))
                     index = wiki.end()
@@ -108,7 +127,14 @@ class DeclaredResourceResolver:
                 index += 1
             return segment
 
-        _map_visible_markdown(source, collect, protect_source_comments=True)
+        if images or raw_wiki_links:
+            _map_visible_markdown(
+                source.removeprefix("\ufeff"),
+                collect,
+                protect_source_comments=True,
+                structural_tables=structural_tables,
+                extended_headings=extended_headings,
+            )
         bindings: dict[str, str] = {}
         for item in images:
             if not isinstance(item, dict) or set(item) != {"authored_token", "logical_path"}:
@@ -122,9 +148,6 @@ class DeclaredResourceResolver:
                 raise DeclaredResourceError("conflicting image bindings")
             bindings[token] = logical
         wiki_links: dict[str, str] = {}
-        raw_wiki_links = value.get("wiki_links", [])
-        if not isinstance(raw_wiki_links, list):
-            raise DeclaredResourceError("invalid Markdown wiki link bindings")
         for item in raw_wiki_links:
             if not isinstance(item, dict) or set(item) != {"authored_token", "href"}:
                 raise DeclaredResourceError("invalid Markdown wiki link binding")
@@ -139,16 +162,31 @@ class DeclaredResourceResolver:
             if token in wiki_links and wiki_links[token] != href:
                 raise DeclaredResourceError("conflicting wiki link bindings")
             wiki_links[token] = href
-        return DeclaredResourceResolver(
-            self.source_logical_path,
-            self.resources,
-            bindings,
-            wiki_links,
-        )
+        return replace(self, bindings=bindings, wiki_links=wiki_links)
 
     def resolve_image(self, authored_token: str, target: str) -> str:
         logical = self.bindings.get(authored_token)
-        return self.resources[logical] if logical is not None else self.resolve(target)
+        if logical is not None:
+            return self.resources[logical]
+        if target[:5].lower() == "data:" and not _WIKI_EMBED_RE.fullmatch(authored_token):
+            return self._resolve_inline_image(target)
+        return self.resolve(target)
+
+    def _resolve_inline_image(self, target: str) -> str:
+        if self.staging_dir is None:
+            raise DeclaredResourceError("inline image requires a request staging directory")
+        identity = hashlib.sha256(target.encode("utf-8")).digest()
+        if identity in self._inline_paths:
+            return self._inline_paths[identity]
+        path = resolve_data_uri_image_to_temp_file(target, temp_dir=str(self.staging_dir), docx_raster=True)
+        if path is None:
+            raise DeclaredResourceError("inline image is not a supported base64 raster within the size limit")
+        self._inline_paths[identity] = path
+        return path
+
+    def owns_inline_image(self, path: str) -> bool:
+        """Identify an inline raster already validated for this request."""
+        return path in self._inline_paths.values()
 
     def resolve_wiki_link(self, authored_token: str, target: str) -> str | None:
         """Return the authenticated navigation URI for one authored WikiLink."""
@@ -159,7 +197,7 @@ class DeclaredResourceResolver:
     def resolve(self, target: str) -> str:
         decoded_target = unquote(target)
         normalized_physical = decoded_target.replace("/", "\\")
-        for physical in self.resources.values():
+        for physical in chain(self.resources.values(), self._inline_paths.values()):
             if normalized_physical == physical.replace("/", "\\"):
                 return physical
         parsed = urlsplit(target)
@@ -184,12 +222,7 @@ def bind_declared_markdown_images(text: str, resolver: DeclaredResourceResolver)
     def bind(segment: str) -> str:
         parts: list[str] = []
         cursor = 0
-        index = 0
-        while index < len(segment):
-            construct = parse_markdown_image(segment, index)
-            if construct is None:
-                index += 1
-                continue
+        for index, construct in _visible_markdown_images(segment):
             parsed = parse_markdown_destination(construct.target, allow_image_size=True)
             if parsed is None:
                 raise DeclaredResourceError("invalid Markdown image destination")
@@ -199,7 +232,6 @@ def bind_declared_markdown_images(text: str, resolver: DeclaredResourceResolver)
             replacement = f"![{label}](<{escaped}>{parsed.suffix})"
             parts.extend((segment[cursor:index], replacement))
             cursor = construct.end
-            index = construct.end
         parts.append(segment[cursor:])
         return "".join(parts)
 
@@ -213,8 +245,6 @@ def reject_declared_input_link_lookups(
     declared_wiki_link: Callable[[str, str], str | None] | None = None,
 ) -> None:
     """Reject link forms that would make a declared-input task probe local files."""
-
-    from docwen_core.links._markdown_inline import parse_inline_link
 
     if wiki_mode in {"keep", "extract_text", "extract_address", "remove"}:
         return

@@ -460,8 +460,7 @@ class TestNormalizeNumberingOptions:
         result = normalize_numbering_options("remove", "gongwen_standard")
         assert "heading_numbering_render_mode" not in result
 
-    def test_render_mode_standalone_no_add(self) -> None:
-        """render_mode alone (no add_numbering) is still valid and emitted."""
+    def test_render_mode_alone_does_not_override_numbering_configuration(self) -> None:
         from docwen_cli.commands.execution_options import normalize_numbering_options
 
         result = normalize_numbering_options(
@@ -469,12 +468,7 @@ class TestNormalizeNumberingOptions:
             None,
             render_mode="word_native",
         )
-        assert result == {
-            "remove_numbering": False,
-            "add_numbering": False,
-            "numbering_scheme": "",
-            "heading_numbering_render_mode": "word_native",
-        }
+        assert result == {"heading_numbering_render_mode": "word_native"}
 
     def test_render_mode_invalid_raises(self) -> None:
         from docwen_cli.commands.execution_options import normalize_numbering_options

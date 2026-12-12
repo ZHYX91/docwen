@@ -111,6 +111,123 @@ def test_ordinary_navigation_survives_native_numbering_review(tmp_path: Path) ->
     assert source.read_bytes() == original
 
 
+@pytest.mark.parametrize("render_mode", ["text", "word_native"])
+def test_added_numbering_preserves_the_authored_heading_navigation(
+    render_mode: str, tmp_path: Path, round_trip_runtime
+) -> None:
+    source = tmp_path / "numbered-links.md"
+    original = (
+        b"[Explicit](#some-id) [Implicit](#overview) [Plain](#plain-title) "
+        b"[Ambiguous](#repeated) [Missing](#no-target) [Numbered](#1-overview) "
+        b"[Handwritten](#2024report) [Stripped](#report)\n\n"
+        b"# Overview {#some-id}\n\n# **Plain title**\n\n# Repeated\n\n# Repeated\n\n# 2024Report\n"
+    )
+    source.write_bytes(original)
+    output = md_to_docx(
+        round_trip_runtime,
+        source,
+        tmp_path / "forward",
+        options={
+            "add_numbering": True,
+            "heading_numbering_render_mode": render_mode,
+            "markdown_extensions": {"input": {"captions_references": False}},
+        },
+    )
+    document = Document(str(output))
+    headings = {
+        mark.get(qn("w:name")): paragraph.text
+        for paragraph in document.paragraphs
+        for mark in paragraph._p.iter(qn("w:bookmarkStart"))
+    }
+    actual = {
+        "".join(text.text or "" for text in link.iter(qn("w:t"))): headings[link.get(qn("w:anchor"))]
+        for link in document.element.iter(qn("w:hyperlink"))
+        if link.get(qn("w:anchor"))
+    }
+    expected = {"Explicit": "Overview", "Implicit": "Overview", "Plain": "Plain title", "Handwritten": "2024Report"}
+    if render_mode == "text":
+        expected = {
+            "Explicit": "1 Overview",
+            "Implicit": "1 Overview",
+            "Plain": "2 Plain title",
+            "Handwritten": "5 2024Report",
+        }
+    assert actual == expected
+    assert all(label in document.paragraphs[0].text for label in ("Ambiguous", "Missing", "Numbered", "Stripped"))
+    assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("add_numbering", "render_mode", "remove_numbering", "heading_texts"),
+    [
+        (True, "word_native", False, ["Overview", "Overview", "Appendix"]),
+        (True, "text", True, ["1 Overview", "2 Overview", "3 Appendix"]),
+        (False, "text", True, ["Overview", "Overview", "Appendix"]),
+    ],
+)
+def test_replacing_existing_numbering_preserves_authored_aliases_and_ambiguity(
+    tmp_path: Path,
+    round_trip_runtime,
+    add_numbering: bool,
+    render_mode: str,
+    remove_numbering: bool,
+    heading_texts: list[str],
+) -> None:
+    source = tmp_path / "existing-numbers.md"
+    original = (
+        b"[As authored](#2-overview) [Explicit](#selected) [Ambiguous](#overview) "
+        b"[Original appendix](#7-appendix) [Cleaned appendix](#appendix)\n\n"
+        b"# 2. Overview {#selected}\n\n# Overview\n\n# 7. Appendix\n"
+    )
+    source.write_bytes(original)
+    output = md_to_docx(
+        round_trip_runtime,
+        source,
+        tmp_path / "forward",
+        options={
+            "add_numbering": add_numbering,
+            "heading_numbering_render_mode": render_mode,
+            "remove_numbering": remove_numbering,
+            "markdown_extensions": {"input": {"captions_references": False}},
+        },
+    )
+    document = Document(str(output))
+    first, second, appendix = document.paragraphs[-3:]
+    assert [first.text, second.text, appendix.text] == heading_texts
+    [first_bookmark] = list(first._p.iter(qn("w:bookmarkStart")))
+    assert not list(second._p.iter(qn("w:bookmarkStart")))
+    [appendix_bookmark] = list(appendix._p.iter(qn("w:bookmarkStart")))
+    actual = {
+        "".join(text.text or "" for text in link.iter(qn("w:t"))): link.get(qn("w:anchor"))
+        for link in document.element.iter(qn("w:hyperlink"))
+    }
+    assert actual == {
+        "As authored": first_bookmark.get(qn("w:name")),
+        "Explicit": first_bookmark.get(qn("w:name")),
+        "Original appendix": appendix_bookmark.get(qn("w:name")),
+        "Cleaned appendix": appendix_bookmark.get(qn("w:name")),
+    }
+    assert "Ambiguous" in document.paragraphs[0].text
+    assert "DWNUM" not in document.element.xml
+    assert source.read_bytes() == original
+
+
+def test_inline_math_contributes_to_the_heading_navigation_title(tmp_path: Path, round_trip_runtime) -> None:
+    source = tmp_path / "formula-title.md"
+    source.write_text(
+        "[Slug](#project-x2) and [[#Project x^2|Exact]] and [Partial](#project)\n\n# Project $x^2$\n", encoding="utf-8"
+    )
+    output = md_to_docx(round_trip_runtime, source, tmp_path / "forward")
+    document = Document(str(output))
+    heading = document.paragraphs[-1]
+    [bookmark] = list(heading._p.iter(qn("w:bookmarkStart")))
+    assert list(heading._p.iter(qn("m:oMath")))
+    links = list(document.element.iter(qn("w:hyperlink")))
+    assert ["".join(text.text or "" for text in link.iter(qn("w:t"))) for link in links] == ["Slug", "Exact"]
+    assert {link.get(qn("w:anchor")) for link in links} == {bookmark.get(qn("w:name"))}
+    assert "Partial" in document.paragraphs[0].text
+
+
 @pytest.mark.parametrize("tamper", ["hint", "anchor", "duplicate_heading"])
 def test_untrusted_navigation_changes_import_as_plain_text(tmp_path: Path, round_trip_runtime, tamper: str) -> None:
     source = tmp_path / "navigation.md"
