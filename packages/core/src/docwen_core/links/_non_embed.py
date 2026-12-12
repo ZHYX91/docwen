@@ -47,15 +47,13 @@ from docwen_core.links._markdown_references import (
     parse_reference_definition,
     reference_image_source,
 )
-from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER, WIKI_EMBED_PATTERN
+from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.links._resolver import resolve_file_path
+from docwen_core.links._wiki import match_wiki_embed, match_wiki_link
 from docwen_core.markdown_math import DISPLAY_MATH_START, display_math_closer, match_formula
 from docwen_core.yaml_tools import yaml_front_matter_end
 
 logger = logging.getLogger(__name__)
-
-_WIKI_NON_EMBED_RE = re.compile(r"(?<!!)" + WIKI_EMBED_PATTERN[1:])
-_WIKI_EMBED_RE = re.compile(WIKI_EMBED_PATTERN)
 
 
 def _unescape_pipe(text: str) -> str:
@@ -426,9 +424,9 @@ def _inline_source_owners(
                 owners.append(MarkdownInlineSourceOwner(label_close, construct.end, "link_metadata"))
             index = construct.end
             continue
-        wiki_match = _WIKI_EMBED_RE.match(segment, index)
+        wiki_match = match_wiki_embed(segment, index)
         if wiki_match is None:
-            wiki_match = _WIKI_NON_EMBED_RE.match(segment, index)
+            wiki_match = match_wiki_link(segment, index)
         if wiki_match is not None:
             if include_link_metadata:
                 owners.append(MarkdownInlineSourceOwner(index, wiki_match.end(), "wikilink"))
@@ -1079,7 +1077,7 @@ def _process_non_embed_links(
             if construct is not None:
                 index = construct.end
                 continue
-            match = _WIKI_NON_EMBED_RE.match(segment, index)
+            match = match_wiki_link(segment, index)
             if match is None:
                 index += 1
                 continue

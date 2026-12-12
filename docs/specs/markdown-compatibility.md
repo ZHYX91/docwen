@@ -50,6 +50,18 @@ These policies cover the existing parser-owned ordinary inline Wiki/Markdown con
 and autolink syntax keep their existing handling; bare-URL conversion remains a separate default-off option.
 Text extraction in used YAML fields and spreadsheet cells projects Markdown label formatting as visible text,
 while kept source syntax and literal Wiki alias punctuation remain unchanged.
+Wiki recognition follows backslash parity at the opening punctuation: `\![[Note]]`
+and `\\\![[Note]]` contain ordinary navigation after a literal exclamation mark,
+while `![[Note]]` and `\\![[Note]]` contain an embed. An escaped opening bracket
+such as `\[[Note]]` stays literal. Conversion, embed recursion, source ownership
+and authenticated Machine bindings share this boundary; escaped text does not
+authorize a resource read or become an image binding.
+
+Wiki 识别在起始标点处按反斜线奇偶判断：`\![[Note]]` 与 `\\\![[Note]]`
+表示字面感叹号后的普通导航，`![[Note]]` 与 `\\![[Note]]` 才是嵌入；
+`\[[Note]]` 这样的转义起始方括号保持字面内容。转换、嵌入递归、源码归属
+和经过认证的 Machine 绑定共用此边界；字面转义内容不会获得读取资源或图片绑定权限。
+
 Plain labels in fields, cells and heading-link fallbacks use the same inline text rules as DOCX hyperlinks:
 formulas retain readable LaTeX, line breaks become spaces, and unhandled inline syntax stays literal. Leading heading
 or list markers within a label remain part of its text.
