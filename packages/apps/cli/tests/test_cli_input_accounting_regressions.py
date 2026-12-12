@@ -339,3 +339,66 @@ def test_mixed_batch_options_keep_per_item_results(tmp_path, monkeypatch, capsys
         assert items[2]["details"]["execution_state"] == "not_started"
     assert items[3]["error"]["code"] == "invalid_input"
     assert controller.execute_single.call_count == (2 if keep_going else 1)
+
+
+@pytest.mark.parametrize("missing", ["Missing[2026].md", "missing-*.md", "missing-?.md", "empty"])
+def test_batch_validate_counts_each_unmatched_argument(tmp_path, monkeypatch, capsys, missing):
+    from docwen_cli.commands.execution_v3 import execute_execution
+    from docwen_cli.main import _build_parser
+
+    good = tmp_path / "valid.md"
+    good.write_text("# valid", encoding="utf-8")
+    absent = tmp_path / missing
+    if missing == "empty":
+        absent.mkdir()
+    files = [str(good), str(absent)]
+    args = _build_parser().parse_args(["batch", "validate", *files, "--json"])
+    controller = make_controller_mock_with_cancellation()
+    controller.has_runtime = True
+    controller.execute_single.return_value = ConversionResult(task_id="good", success=True)
+    catalog = bundled_available_runtime_catalog()
+    monkeypatch.setattr(convert, "runtime_route_catalog", lambda _controller: catalog)
+
+    assert execute_execution(args, controller) == 9
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["total"] == 2 and data["failed"] == 1
+    assert [item["input"] for item in data["results"]] == files
+    assert data["results"][1]["error"]["code"] == "invalid_input"
+
+
+@pytest.mark.parametrize("pattern", ["directory", "glob"])
+@pytest.mark.parametrize("preflight", [False, True])
+def test_password_prompt_rejects_expanded_inputs_before_runtime(tmp_path, monkeypatch, capsys, pattern, preflight):
+    from docwen_cli.commands.execution_v3 import execute_execution, preflight_execution
+    from docwen_cli.main import _build_parser
+
+    folder = tmp_path / "sheets"
+    folder.mkdir()
+    for name in ("a.csv", "b.csv"):
+        (folder / name).write_text("a,b,c\n1,2,3\n", encoding="utf-8")
+    raw = str(folder if pattern == "directory" else folder / "*.csv")
+    args = _build_parser().parse_args(
+        [
+            "convert",
+            raw,
+            "--to",
+            "xlsx",
+            "--output-dir",
+            str(tmp_path / "out"),
+            "--spreadsheet-password-prompt",
+            "--json",
+        ]
+    )
+    monkeypatch.setattr("getpass.getpass", lambda *_: pytest.fail("must reject before prompting"))
+    controller = make_controller_mock_with_cancellation()
+    controller.has_runtime = True
+    if preflight:
+        assert preflight_execution(args) is None
+        assert len(args._docwen_expanded_inputs) == 2
+        result = execute_execution(args, controller)
+    else:
+        result = convert.execute_convert(args, controller)
+    assert result == 2
+    assert "exactly one input" in json.loads(capsys.readouterr().out)["error"]["message"]
+    controller.describe_runtime_capabilities.assert_not_called()
+    controller.execute_single.assert_not_called()

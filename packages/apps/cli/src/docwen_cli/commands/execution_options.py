@@ -42,7 +42,8 @@ def validate_execution_options(
     if template is not None and not is_canonical_template_id(str(template)):
         raise ValueError("--template requires an exact canonical ID from resources list templates")
 
-    if getattr(args, "spreadsheet_password_prompt", False) and len(getattr(args, "files", ()) or ()) != 1:
+    inputs = getattr(args, "_docwen_expanded_inputs", getattr(args, "files", ()))
+    if getattr(args, "spreadsheet_password_prompt", False) and len(inputs or ()) != 1:
         raise ValueError("--spreadsheet-password-prompt requires exactly one input")
 
     if getattr(args, "recognize_tables", None) is not None and not getattr(args, "ocr", False):

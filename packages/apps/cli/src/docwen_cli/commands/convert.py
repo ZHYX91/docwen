@@ -176,7 +176,10 @@ def execute_convert(
     elif hasattr(args, "file") and args.file:
         raw_files = [str(args.file)]
     frozen = getattr(args, "_docwen_expanded_inputs", None)
-    files = list(frozen) if frozen is not None else expand_paths(raw_files)
+    if frozen is None:
+        frozen = tuple(expand_paths(raw_files))
+        args._docwen_expanded_inputs = frozen
+    files = list(frozen)
 
     if not files:
         return _print_invalid_input(
@@ -192,7 +195,8 @@ def execute_convert(
         inspection_cache=inspections,
     )
 
-    if invalid_files and execution_request.public_command(args).startswith("merge "):
+    aggregate = execution_request.public_command(args).startswith("merge ")
+    if invalid_files and aggregate:
         return _print_invalid_input(
             action,
             args,
@@ -297,7 +301,8 @@ def execute_convert(
         return _print_invalid_input(action, args, str(exc), error_code="capability_unavailable")
 
     # ── dry-run path ─────────────────────────────────────────────
-    if getattr(args, "dry_run", False):
+    dry_run = bool(getattr(args, "dry_run", False))
+    if dry_run and not aggregate:
         if len(files) != 1:
             return _print_invalid_input(
                 action,
@@ -329,17 +334,13 @@ def execute_convert(
         verbose=getattr(args, "verbose", False),
         json_mode=json_mode,
     )
-    deadline = ExecutionDeadline(controller, float(getattr(args, "timeout", 600))).start()
+    deadline = ExecutionDeadline(controller, float(getattr(args, "timeout", 600)))
+    if not dry_run:
+        deadline.start()
 
     try:
         # ── Aggregate path (merge-* actions: many-to-one) ──────────
-        if execution_request.public_command(args).startswith("merge "):
-            if len(valid_files) < 2:
-                return _print_invalid_input(
-                    action,
-                    args,
-                    cli_t("cli.messages.error_aggregate_need_two", count=len(valid_files)),
-                )
+        if aggregate:
             return _execute_aggregate(
                 controller,
                 action,
@@ -830,6 +831,31 @@ def _execute_aggregate(
         options=request_options,
         output_policy=execution_request.output_policy(args),
     )
+
+    if getattr(args, "dry_run", False):
+        effective = execution_request.redacted_options(request_options)
+        if json_mode:
+            from docwen_cli.presenters.json_presenter import JsonPresenter
+
+            presenter = JsonPresenter()
+            _add_json_warnings(presenter, [_inspection_for(path, inspections) for path in files])
+            presenter.present_data(
+                command=execution_request.public_command(args),
+                data={
+                    "inputs": files,
+                    "routing": {"target_format": request_target, "action_name": request_action},
+                    "expected_output": request_target,
+                    "effective_options": effective,
+                },
+                success=True,
+            )
+        elif not getattr(args, "quiet", False):
+            print(f"{execution_request.public_command(args)} ({len(files)}) → {request_target}")
+            for path in files:
+                print(path)
+            if effective:
+                print(effective)
+        return int(ExitCode.OK)
 
     deadline = deadline or NoopDeadline()
     reservation = deadline.register(request)

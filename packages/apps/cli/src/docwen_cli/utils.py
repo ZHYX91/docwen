@@ -56,6 +56,8 @@ def expand_paths(raw_paths: list[str]) -> list[str]:
         if p.is_dir():
             scan = scan_input_directory(p)
             result.extend(str(entry.resolve()) for entry in scan.files)
+            if not scan.files:
+                result.append(str(p.resolve()))
         elif p.exists():
             result.append(str(p.resolve()))
         elif _has_glob(cleaned):
@@ -69,8 +71,12 @@ def expand_paths(raw_paths: list[str]) -> list[str]:
                         base_dir = Path(*parts[:idx])
                         pattern = str(Path(*parts[idx:]))
                         break
-            matched = sorted(str(m.resolve()) for m in base_dir.glob(pattern) if m.is_file())
-            result.extend(matched)
+            try:
+                matched = sorted(str(m.resolve()) for m in base_dir.glob(pattern) if m.is_file())
+            except ValueError:
+                matched = []
+            # Keep unmatched arguments in the frozen list for admission and batch accounting.
+            result.extend(matched or [os.path.abspath(cleaned)])
         else:
             # File may not exist yet (e.g. output target); keep as-is
             result.append(os.path.abspath(cleaned))

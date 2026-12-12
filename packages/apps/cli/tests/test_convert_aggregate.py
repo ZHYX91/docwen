@@ -9,6 +9,7 @@ Tests verify:
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -642,3 +643,62 @@ class TestExecuteConvertAggregateRouting:
             exit_code = execute_convert(args, controller=mock_controller)  # type: ignore[arg-type]
 
         assert exit_code != 0
+
+
+@pytest.mark.parametrize("case", ["one", "duplicate", "two", "missing", "unsupported_option"])
+def test_merge_dry_run_checks_frozen_inputs_and_options_without_execution(tmp_path, capsys, case):
+    from PIL import Image
+
+    from docwen_cli.commands.execution_v3 import execute_execution, preflight_execution
+    from docwen_cli.main import _build_parser
+
+    first, second = tmp_path / "one.png", tmp_path / "two.png"
+    for source in (first, second):
+        Image.new("RGB", (2, 2)).save(source)
+    output = tmp_path / "merged.tif"
+    files = [str(first), str(second)]
+    if case == "one":
+        files.pop()
+    elif case == "duplicate":
+        files[1] = files[0]
+    elif case == "missing":
+        files.append(str(tmp_path / "missing-*.png"))
+    argv = ["merge", "images", *files, "--output", str(output), "--dry-run", "--json"]
+    if case == "unsupported_option":
+        argv.append("--keep-alpha")
+    args = _build_parser().parse_args(argv)
+    controller = _aggregate_controller()
+    assert preflight_execution(args) is None
+    result = execute_execution(args, controller)
+    payload = json.loads(capsys.readouterr().out)
+    assert result == (0 if case == "two" else 2)
+    if case == "two":
+        assert payload["data"]["inputs"] == files
+        assert payload["data"]["routing"]["target_format"] == "tif"
+        assert payload["data"]["routing"]["action_name"] == "merge_images_to_tiff"
+        assert payload["data"]["effective_options"] == {}
+    elif case == "unsupported_option":
+        assert "keep_alpha" in payload["error"]["message"]
+    elif case == "missing":
+        assert payload["error"]["details"]["invalid_inputs"][0]["path"] == files[-1]
+    controller.execute_aggregate.assert_not_called()
+    controller.execute_single.assert_not_called()
+    controller.prepare_execution_cancellation.assert_not_called()
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_merge_requires_one_common_route_even_in_preview(dry_run, capsys):
+    from dataclasses import replace
+
+    from docwen_cli.commands.convert import _execute_aggregate
+
+    files = ["/test/a.png", "/test/b.jpg"]
+    action = "merge_images_to_tiff"
+    routes = _aggregate_routes(files, action, "tif")
+    routes[files[1]] = replace(routes[files[1]], id="different-route")
+    args = _fake_args({"command_path": "merge images", "dry_run": dry_run, "json": True})
+    controller = _aggregate_controller()
+    assert _execute_aggregate(controller, action, files, "tif", {}, args, json_mode=True, routes_by_file=routes) == 2
+    assert "one canonical runtime route" in json.loads(capsys.readouterr().out)["error"]["message"]
+    controller.execute_aggregate.assert_not_called()
