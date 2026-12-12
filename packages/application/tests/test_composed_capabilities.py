@@ -131,6 +131,46 @@ def test_plan_preserves_admitted_source_and_uses_declared_optimizer_options(
     assert plan.effective_options["numbering_scheme"] == "gongwen_standard"
 
 
+@pytest.mark.parametrize("source", ["docx", "doc", "wps", "rtf", "odt"])
+@pytest.mark.parametrize("route", ["convert", "optimize.gongwen"])
+def test_document_chain_table_recognition_requires_effective_ocr(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: str, route: str
+) -> None:
+    path = tmp_path / f"source.{source}"
+    path.write_bytes(b"admission handle fixture")
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    controller = _OptimizerController(_projection(monkeypatch))
+    service = ConversionService(controller, _Committer())
+    request = _request(path, staging, capability_id=f"{route}.{source}.to_markdown", media_type=get_media_type(source))
+    request = replace(request, inputs=(replace(request.inputs[0], kind="document"),))
+    for disabled in ({}, {"recognize_text": False}):
+        with pytest.raises(ConversionServiceError) as error:
+            service.plan(replace(request, options={**disabled, "recognize_tables": True}))
+        assert error.value.code == "option_value_invalid"
+        assert error.value.details == {"option_key": "recognize_tables"}
+        plan = service.plan(replace(request, options={**disabled, "recognize_tables": False}))
+        assert plan.effective_options["recognize_text"] is False
+        assert plan.effective_options["recognize_tables"] is False
+    assert not controller.prepared and not list(staging.iterdir())
+    inherited = service.plan(replace(request, options={"recognize_text": True}))
+    assert "recognize_tables" not in inherited.effective_options
+    options = {"recognize_text": True, "recognize_tables": True, "image_mode": "base64"}
+    plan = service.plan(replace(request, options=options))
+    assert options.items() <= plan.effective_options.items()
+    if route == "optimize.gongwen":
+        assert "ocr_placement" not in plan.effective_options
+    else:
+        assert plan.effective_options["ocr_placement"] == "main_md"
+    replay = service.plan(replace(request, options=plan.effective_options))
+    assert replay.effective_options == plan.effective_options
+    service.accept(replay.plan_id)
+    [prepared] = controller.prepared
+    assert prepared.options["to_md_enable_ocr"] is True
+    assert prepared.options["recognize_tables"] is True
+    assert "recognize_text" not in prepared.options
+
+
 def test_optimizer_rejects_options_from_the_plain_route_and_invalid_enums(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

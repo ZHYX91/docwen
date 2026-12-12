@@ -86,8 +86,8 @@ def composed_capability_bindings(
                     input_media_type=get_media_type(source),
                     runtime_route_id=plan.final_route.id,
                     action_name=resource.action_name,
+                    # Keep the optimizer's declared keys and inherit the document export OCR rules.
                     options_schema=options_schema,
-                    resolve_options=None,  # Optimizers own their option contracts.
                     output_shape=replace(
                         base.output_shape, relation_types=(*base.output_shape.relation_types, "attachment_of")
                     ),
