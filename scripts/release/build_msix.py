@@ -21,11 +21,12 @@ import sys
 import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape, quoteattr
 
-from PIL import Image
+if TYPE_CHECKING:
+    from PIL import Image
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
@@ -99,6 +100,13 @@ def validate_package_version(value: str) -> tuple[int, int, int, int]:
     return parts  # type: ignore[return-value]
 
 
+def _shell_names() -> dict[str, str]:
+    localized = {"zh-CN": "DocWen · 博文简记", "zh-TW": "DocWen · 博文簡記"}
+    languages = sorted(path.stem.replace("_", "-") for path in (_REPO_ROOT / "i18n/locales").glob("*.toml"))
+    _require({"zh-CN", "zh-TW", "en-US"}.issubset(languages), "msix_shell_locales_missing")
+    return {language: localized.get(language, "DocWen") for language in languages}
+
+
 def read_config(path: Path) -> dict[str, Any]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -141,6 +149,7 @@ def read_config(path: Path) -> dict[str, Any]:
         set(application) == {"id", "displayName", "description", "executable", "cliExecutable", "cliAlias"},
         "msix_config_application_keys",
     )
+    _require(application["id"] == "DocWen" and application["displayName"] == "DocWen", "msix_config_application_name")
     for key in application:
         _as_text(application[key], f"application_{key}")
     _require(
@@ -155,7 +164,7 @@ def read_config(path: Path) -> dict[str, Any]:
     _as_text(target["maxVersionTested"], "max_version_tested")
 
     languages = config["languages"]
-    supported_languages = {path.stem.replace("_", "-") for path in (_REPO_ROOT / "i18n/locales").glob("*.toml")}
+    supported_languages = set(_shell_names())
     _require(
         isinstance(languages, list)
         and all(isinstance(language, str) for language in languages)
@@ -224,11 +233,11 @@ def render_manifest(config: Mapping[str, Any]) -> str:
   <Applications>
     <Application Id={values["application_id"]} Executable={values["executable"]}
       EntryPoint="Windows.FullTrustApplication" desktop4:SupportsMultipleInstances="true">
-      <uap:VisualElements DisplayName={quoteattr(str(application["displayName"]))}
+      <uap:VisualElements DisplayName="ms-resource:AppDisplayName"
         Description={values["description"]} BackgroundColor="transparent"
         Square150x150Logo="assets\\msix\\Square150x150Logo.png"
         Square44x44Logo="assets\\msix\\Square44x44Logo.png">
-        <uap:DefaultTile ShortName={quoteattr(str(application["displayName"]))}>
+        <uap:DefaultTile ShortName="ms-resource:AppDisplayName">
           <uap:ShowNameOnTiles>
             <uap:ShowOn Tile="square150x150Logo" />
           </uap:ShowNameOnTiles>
@@ -278,6 +287,8 @@ def _copy_payload(payload_root: Path, staging_root: Path, config: Mapping[str, A
 
 
 def _write_assets(staging_root: Path) -> None:
+    from PIL import Image
+
     candidates = (staging_root / "assets" / "icon.svg", _REPO_ROOT / "assets" / "icon.svg")
     icon_path = next((path for path in candidates if path.is_file()), None)
     _require(icon_path is not None, "msix_icon_svg_source_missing")
@@ -300,6 +311,7 @@ def _write_assets(staging_root: Path) -> None:
 def _render_svg_icon(svg_path: Path, size: tuple[int, int]) -> Image.Image:
     """Render one MSIX asset directly from the canonical SVG source."""
 
+    from PIL import Image
     from PySide6.QtCore import QRectF, Qt
     from PySide6.QtGui import QImage, QPainter
     from PySide6.QtSvg import QSvgRenderer
@@ -559,8 +571,47 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _write_shell_strings(staging_root: Path) -> list[Path]:
+    """Provide only MakePri inputs. Compiled strings ship inside resources.pri."""
+    strings = staging_root / "Strings"
+    strings.mkdir()
+    files = []
+    for language, name in _shell_names().items():
+        path = strings / language / "Resources.resw"
+        path.parent.mkdir()
+        root = ElementTree.Element("root")
+        entry = ElementTree.SubElement(root, "data", name="AppDisplayName")
+        ElementTree.SubElement(entry, "value").text = name
+        with path.open("xb") as stream:
+            ElementTree.ElementTree(root).write(stream, encoding="utf-8", xml_declaration=True)
+        files.append(path)
+    return files
+
+
+def _verify_shell_index(dump: Path) -> None:
+    """Fail closed if the SDK indexed loose string files or lost a language or logo."""
+    names: dict[str, str] = {}
+    icons: set[str] = set()
+    for resource in ElementTree.parse(dump).iter("NamedResource"):
+        uri = resource.get("uri", "")
+        if "/Files/assets/msix/" in uri:
+            icons.update(node.findtext("Value", "") for node in resource.findall("Candidate"))
+            continue
+        _require(uri.casefold().endswith("/resources/appdisplayname"), "msix_unexpected_shell_resource")
+        for candidate in resource.findall("Candidate"):
+            languages = [
+                q.get("value", "").casefold() for q in candidate.iter("Qualifier") if q.get("name") == "Language"
+            ]
+            _require(len(languages) == 1, "msix_shell_language_missing")
+            language = languages[0]
+            _require(language not in names, "msix_shell_language_duplicate")
+            names[language] = candidate.findtext("Value", "")
+    _require(names == {tag.casefold(): name for tag, name in _shell_names().items()}, "msix_shell_names_mismatch")
+    _require({f"assets\\msix\\{name}" for name in _ASSET_SPECS} <= icons, "msix_shell_icons_missing")
+
+
 def write_resource_index(staging_root: Path, lease: OwnedRunLease, makepri: Path) -> None:
-    """Index Shell icon qualifiers; loose qualified PNGs alone are insufficient.
+    """Index Shell names and icons together in one language- and scale-aware PRI.
 
     Keep the SDK-generated defaults but index only the Shell assets. Python
     payload paths are not Windows localized resources. Do not split scale
@@ -599,24 +650,32 @@ def write_resource_index(staging_root: Path, lease: OwnedRunLease, makepri: Path
     # avoiding an index of the unrelated Python payload.
     # PRI physical paths are consumed by native Appx readers, which reject "/".
     # Logical resource URIs are independently generated with forward slashes.
+    strings = _write_shell_strings(staging_root)
+    icons = sorted((staging_root / "assets/msix").glob("*.png"))
     resource_list = staging_root / "docwen-shell.resfiles"
     with resource_list.open("x", encoding="utf-8") as stream:
         stream.write(
-            "\n".join(
-                str(path.relative_to(staging_root)).replace("/", "\\")
-                for path in sorted((staging_root / "assets/msix").glob("*.png"))
-            )
-            + "\n"
+            "\n".join(str(path.relative_to(staging_root)).replace("/", "\\") for path in [*icons, *strings]) + "\n"
         )
     index.set("startIndexAt", resource_list.name)
     for indexer in index.findall("indexer-config"):
         index.remove(indexer)
     ElementTree.SubElement(index, "indexer-config", {"type": "RESFILES", "qualifierDelimiter": "."})
+    ElementTree.SubElement(index, "indexer-config", {"type": "RESW", "convertDotsToSlashes": "true"})
     tree.write(config_path, encoding="utf-8", xml_declaration=True)
     run(["new", "/pr", str(staging_root), "/cf", str(config_path), "/of", str(staging_root / "resources.pri"), "/o"])
     _verify_work(lease)
+    pri = staging_root / "resources.pri"
+    _require(pri.is_file(), "makepri_output_missing")
+    dump = work / "shell-pri.xml"
+    run(["dump", "/if", str(pri), "/of", str(dump), "/dt", "detailed"])
+    _verify_work(lease)
+    _verify_shell_index(dump)
     resource_list.unlink()
-    _require((staging_root / "resources.pri").is_file(), "makepri_output_missing")
+    for path in strings:
+        path.unlink()
+        path.parent.rmdir()
+    (staging_root / "Strings").rmdir()
 
 
 def package_content_identity(path: Path) -> tuple[int, str]:

@@ -272,7 +272,15 @@ The optional full `portable_commit` SHA defaults to the selected packaging commi
 
 可选的 `portable_commit` 默认为打包提交。仅修复商店打包时，除精确制品 ID 和摘要外，传入便携包原始完整 SHA。流程另行检出原提交供 v3 源输入校验，打包代码仍来自所选工作流提交。元数据分别记录 `packagingCommit` 和 `sourceCandidate.sourceCommit`。
 
-PRI logical resource URIs use `/Files/assets/msix/...`, while physical candidate values must use Windows backslashes. The Windows SDK regression checks each unmodified PRI candidate against the native Appx package reader; a readable PRI dump alone does not establish that Store can resolve its images.
+The reserved package name (`Properties/DisplayName`) and application ID remain `DocWen`. Windows Shell reads `ms-resource:AppDisplayName` for the application and tile. The builder indexes only Shell icons and the generated `Resources.resw` strings, checks the detailed PRI dump and removes the temporary strings before packing. Each shipped language has a name. The default is `en-US`.
+
+| Windows display language | Application and tile name |
+| --- | --- |
+| `zh-CN` | DocWen · 博文简记 |
+| `zh-TW` | DocWen · 博文簡記 |
+| Other supported languages and English fallback | DocWen |
+
+PRI icon URIs use `/Files/assets/msix/...`. Physical paths use Windows backslashes. Run the Windows SDK tests in `tests/test_repo/test_msix_packaging.py` to check string candidates, icon qualifiers and native Appx access to every indexed icon. On installed candidates, check the Start menu name and icon under Simplified Chinese, Traditional Chinese and English. Confirm launch, the `docwen.exe` alias and the unchanged package identity. Review Store listing names separately in Partner Center.
 
 ## macOS production packages / macOS 生产包
 
