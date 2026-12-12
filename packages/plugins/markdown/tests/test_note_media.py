@@ -48,6 +48,35 @@ def test_note_media_relationships(tmp_path, label, kind):
         assert b"https://example.org/Go" not in package.read("word/_rels/document.xml.rels")
 
 
+@pytest.mark.parametrize(("label", "kind"), [("1", "footnote"), ("endnote:1", "endnote")])
+@pytest.mark.parametrize("destination", ["https://example.org", "#missing"])
+def test_note_in_link_label_preserves_reference_and_media(tmp_path, label, kind, destination):
+    Image.new("RGB", (7, 8), "red").save(tmp_path / "one.png")
+    source = f"[**link[^{label}]** tail]({destination})\n\n[^{label}]: ![img](one.png)"
+    result = _convert(
+        tmp_path,
+        _template(),
+        [source],
+        [{"input_id": "one.png"}],
+        config={"conversion.markdown_extensions.input": {"typed_endnotes": True}},
+    )
+    assert result.success, result.error
+    with ZipFile(result.artifacts[0].staging_path) as package:
+        doc = etree.fromstring(package.read("word/document.xml"))
+        (reference,) = doc.iter(qn(f"w:{kind}Reference"))
+        assert reference.get(qn("w:id")) == "1"
+        if destination.startswith("https:"):
+            (link,) = doc.iter(qn("w:hyperlink"))
+            assert reference in link.iter()
+        assert "".join(node.text or "" for node in doc.iter(qn("w:t"))) == "link tail"
+        notes = etree.fromstring(package.read(f"word/{kind}s.xml"))
+        (note,) = [n for n in notes if n.get(qn("w:id")) == reference.get(qn("w:id"))]
+        (drawing,) = note.iter(qn("a:blip"))
+        rels = etree.fromstring(package.read(f"word/_rels/{kind}s.xml.rels"))
+        (image,) = [rel for rel in rels if rel.get("Id") == drawing.get(qn("r:embed"))]
+        assert package.read("word/" + image.attrib["Target"]) == (tmp_path / "one.png").read_bytes()
+
+
 def test_linked_picture_in_repeated_note(tmp_path):
     Image.new("RGB", (6, 10), "blue").save(tmp_path / "one.png")
     source = "a[^1] b[^1]\n\n[^1]: [![blue](one.png)](https://example.org/)"

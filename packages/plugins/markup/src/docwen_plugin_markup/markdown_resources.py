@@ -386,6 +386,9 @@ def _write_image_ocr_sidecar(
         md_link_style=md_file_link_style,
         ocr_markdown=ocr_markdown,
         ocr_blockquote_title=ocr_blockquote_title,
+        yaml_key_labels=getattr(getattr(context, "request", None), "options", {}).get(
+            "yaml_key_labels", getattr(context, "yaml_key_labels", None)
+        ),
     )
     sidecar_path = context.workspace.create_artifact_path(ARTIFACT_KIND_AUXILIARY, ".md")  # pyright: ignore[reportAttributeAccessIssue]
     Path(sidecar_path).write_text(sidecar_text, encoding="utf-8")

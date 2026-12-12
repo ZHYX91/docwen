@@ -73,6 +73,61 @@ def _plain_text(cell, _row: int, _column: int) -> str:
     return "".join(node.text or "" for node in cell.iter(qn("w:t"))).replace("|", "\\|")
 
 
+def test_horizontal_merge_runs_combine_grid_spans_before_vertical_resolution():
+    table = Document().add_table(rows=2, cols=4)
+    table.cell(0, 0).text = "wide"
+    table.cell(1, 3).text = "last"
+    for index, row in enumerate(table.rows):
+        cells = row._tr.tc_lst
+        row._tr.remove(cells[2])
+        for column, cell in enumerate(cells[:2]):
+            props = cell.get_or_add_tcPr()
+            if column:
+                span = OxmlElement("w:gridSpan")
+                span.set(qn("w:val"), "2")
+                props.append(span)
+            for tag, restart in (("w:hMerge", column == 0), ("w:vMerge", index == 0)):
+                merge = OxmlElement(tag)
+                if restart:
+                    merge.set(qn("w:val"), "restart")
+                props.append(merge)
+
+    layout = docx_table_layout(table._tbl)
+    assert [(a.row, a.column, a.row_span, a.column_span) for a in layout.anchors] == [
+        (0, 0, 2, 3),
+        (0, 3, 1, 1),
+        (1, 3, 1, 1),
+    ]
+    assert [(r, c) for r, c, _ in iter_docx_table_origin_cells(table._tbl)] == [(0, 0), (0, 3), (1, 3)]
+    assert render_docx_table_rows(table._tbl, cell_text_resolver=_plain_text) == [
+        ["wide", "wide", "wide", ""],
+        ["wide", "wide", "wide", "last"],
+    ]
+
+
+@pytest.mark.parametrize("issue", ["orphan", "mismatch", "invalid", "drawing"])
+def test_horizontal_merge_rejects_ambiguous_continuations_at_source(issue):
+    table = Document().add_table(rows=1, cols=2)
+    first, second = table.rows[0]._tr.tc_lst
+    if issue != "orphan":
+        restart = OxmlElement("w:hMerge")
+        restart.set(qn("w:val"), "restart")
+        first.get_or_add_tcPr().append(restart)
+    continuation = OxmlElement("w:hMerge")
+    second.get_or_add_tcPr().append(continuation)
+    if issue == "mismatch":
+        second.get_or_add_tcPr().append(OxmlElement("w:vMerge"))
+    if issue == "invalid":
+        continuation.set(qn("w:val"), "CONTINUE")
+    if issue == "drawing":
+        second.p_lst[0].add_r().append(OxmlElement("w:drawing"))
+    for visit in (docx_table_layout, lambda table: list(iter_docx_table_origin_cells(table))):
+        with pytest.raises(DocxTableGeometryError) as error:
+            visit(table._tbl)
+        assert error.value.code == "hmerge_invalid"
+        assert "w:tc[2]" in error.value.location
+
+
 def test_docx_table_markdown_preserves_rows_columns_and_escaped_pipes() -> None:
     doc = Document()
     table = doc.add_table(rows=2, cols=2)

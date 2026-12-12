@@ -2,6 +2,8 @@
 
 import pytest
 from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from tests.support.docx_tables import add_header_boundary_table
 
 from docwen_core.docx_table_roles import inject_table_roles, prepare_table_roles
@@ -67,3 +69,39 @@ def test_verified_role_crossing_is_not_downgraded(tmp_path):
     result = _convert(tmp_path, doc, carrier=carrier)
     assert not result.success and result.error is not None
     assert "verified" in result.error.message.lower() and "w:tc" in result.error.message
+
+
+def _legacy_horizontal_table(continuation=""):
+    doc = Document()
+    table = doc.add_table(rows=2, cols=3)
+    for cell, value in zip(table.rows[0].cells, ("A", "B", "C"), strict=True):
+        cell.text = value
+    table.cell(1, 0).text = "main"
+    table.cell(1, 1).text = continuation
+    table.cell(1, 2).text = "tail"
+    for index, value in enumerate(("restart", "continue")):
+        merge = OxmlElement("w:hMerge")
+        merge.set(qn("w:val"), value)
+        table.cell(1, index)._tc.get_or_add_tcPr().append(merge)
+    return doc
+
+
+@pytest.mark.parametrize("structural", [True, False])
+def test_legacy_horizontal_merge_follows_structural_output_policy(tmp_path, trees, structural):
+    result = _convert(tmp_path, _legacy_horizontal_table(), structural)
+    markdown = _markdown_from_result(result)
+    [original] = trees[0].blocks
+    assert original.anchor_at(1, 0).column_span == 2
+    assert ("| main | < | tail |" if structural else "| main | main | tail |") in markdown
+    losses = [
+        d for d in result.diagnostics if d.code == "docwen.conversion.markdown_extension.structural_tables.flattened"
+    ]
+    assert len(losses) == int(not structural)
+
+
+def test_legacy_horizontal_merge_does_not_discard_another_authored_cell(tmp_path):
+    result = _convert(tmp_path, _legacy_horizontal_table("important"))
+    assert not result.success and not result.artifacts
+    [error] = result.diagnostics
+    assert error.code == "DOCX-TABLE-HMERGE-INVALID"
+    assert "w:tr[2]/w:tc[2]" in error.location

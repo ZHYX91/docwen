@@ -448,6 +448,9 @@ class DocxToMarkdownConverter:
             if isinstance(exc, DocxTableGeometryError) and exc.code == "alternate_unsupported":
                 code = "DOCX-TABLE-ALTERNATE-UNSUPPORTED"
                 location = exc.location
+            elif isinstance(exc, DocxTableGeometryError) and exc.code == "hmerge_invalid":
+                code = "DOCX-TABLE-HMERGE-INVALID"
+                location = exc.location
 
             return ConversionResult(
                 task_id=task_id,
@@ -1819,7 +1822,19 @@ class DocxToMarkdownConverter:
             )
 
         ocr_only = layout.body(text) if not is_heading and _formula_text is None else ""
-        if not text and _formula_text is None and not ocr_only:
+        # A native list marker is visible even if its paragraph is empty
+        # or its sole image yielded neither a retained link nor OCR text.
+        num_id, ilvl, list_type = None, None, None
+        if not is_heading and para is not None and numbering_index is not None:
+            from docwen_core.docx_parsing.list_processing import detect_list_item
+
+            num_id, ilvl, list_type = detect_list_item(para, numbering_index)
+            if layout.list_owner is not None and list_type:
+                num_id = layout.list_owner.numbering_id
+                ilvl = layout.list_owner.level
+                list_type = "ordered" if layout.list_owner.ordered else "bullet"
+
+        if not text and _formula_text is None and not ocr_only and not list_type:
             # Empty paragraph — emit page/section break separators if any
             if has_page_break and self._page_break_separator:
                 _append_block_separator(self._page_break_separator)
@@ -2053,18 +2068,7 @@ class DocxToMarkdownConverter:
             stats["headings"] += 1
         else:
             # ── 8. Regular paragraph ────────────────────────────────
-            from docwen_core.docx_parsing.list_processing import (
-                detect_list_item,
-                format_list_marker,
-            )
-
-            num_id, ilvl, list_type = None, None, None
-            if para is not None and numbering_index is not None:
-                num_id, ilvl, list_type = detect_list_item(para, numbering_index)
-                if layout.list_owner is not None and list_type:
-                    num_id = layout.list_owner.numbering_id
-                    ilvl = layout.list_owner.level
-                    list_type = "ordered" if layout.list_owner.ordered else "bullet"
+            from docwen_core.docx_parsing.list_processing import format_list_marker
 
             if ocr_only:
                 display = ocr_only
@@ -2120,6 +2124,8 @@ class DocxToMarkdownConverter:
             )
             if ocr_only and page_parts is not None:
                 page_parts = [("text", display), *(part for part in page_parts if part[0] == "separator")]
+            elif list_type and page_parts and all(kind == "separator" for kind, _ in page_parts):
+                page_parts.insert(0, ("text", display))
 
             def _append_display(part: str, prefix: str = "") -> None:
                 if ocr_only:
@@ -2128,7 +2134,7 @@ class DocxToMarkdownConverter:
                         "\n".join([prefix + first, *(layout.continuation + line if line else "" for line in remaining)])
                     )
                 else:
-                    _append_paragraph_line(prefix + part)
+                    _append_paragraph_line(prefix + part if part else prefix.rstrip())
 
             # Keep the established pStyle layout/removal policy while using
             # the concrete binding and the same counter as direct numPr.
@@ -2650,6 +2656,10 @@ class DocxToMarkdownConverter:
                 ocr_text=ocr_text,
                 md_link_style=md_style,
                 ocr_markdown=ocr_markdown or None,
+                ocr_blockquote_title=self._request_policy.ocr_blockquote_title,
+                yaml_key_labels=getattr(getattr(context, "request", None), "options", {}).get(
+                    "yaml_key_labels", getattr(context, "yaml_key_labels", None)
+                ),
             )
             # Write sidecar to staging
             from pathlib import Path
@@ -2961,7 +2971,7 @@ class DocxToMarkdownConverter:
             if (
                 structural
                 or table_metadata.repeat_header == "always"
-                or any(node.tag.rsplit("}", 1)[-1] in {"gridSpan", "vMerge"} for node in tbl_element.iter())
+                or any(node.tag.rsplit("}", 1)[-1] in {"gridSpan", "hMerge", "vMerge"} for node in tbl_element.iter())
             ):
                 self._record_extension_loss(
                     "structural_tables",

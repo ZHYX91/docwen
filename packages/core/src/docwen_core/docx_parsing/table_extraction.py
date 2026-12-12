@@ -37,18 +37,11 @@ def iter_docx_table_origin_cells(
     Keep only the preceding row's active spans while walking physical cells in
     document order. Coordinates include omitted leading grid columns.
     """
-    from docx.oxml.ns import qn
-
     active_spans: dict[int, int] = {}
     for row_index, row in enumerate(logical_table_rows(tbl_element)):
         column, _after = _row_grid_offsets(row)
         next_spans: dict[int, int] = {}
-        for cell in logical_row_cells(row):
-            if check_cancelled is not None:
-                check_cancelled()
-            properties = cell.find(qn("w:tcPr"))
-            span = _grid_span(properties)
-            merge = _vertical_merge_state(properties)
+        for cell, span, merge in _row_anchors(row, check_cancelled):
             if merge == "continue":
                 if active_spans.get(column) != span:
                     raise DocxTableGeometryError(
@@ -106,21 +99,21 @@ def docx_table_layout(tbl_element: Any, *, check_cancelled: Callable[[], None] |
 
     table_grid = tbl_element.find(qn("w:tblGrid"))
     declared_grid_width = len(table_grid.findall(qn("w:gridCol"))) if table_grid is not None else 0
-    row_layouts: list[tuple[Any, list[Any], list[int], int, int]] = []
+    row_layouts: list[list[tuple[Any, int, str | None]]] = []
+    widths: list[tuple[int, int, int]] = []
     for row_index, row in enumerate(rows):
         if check_cancelled is not None:
             check_cancelled()
-        cells = logical_row_cells(row)
+        cells = list(_row_anchors(row, check_cancelled))
         if not cells:
             raise DocxTableGeometryError(
                 "cells_missing",
                 f"DOCX table row {row_index} has no cells.",
             )
-        spans = [_grid_span(cell.find(qn("w:tcPr"))) for cell in cells]
         grid_before, grid_after = _row_grid_offsets(row)
-        row_layouts.append((row, cells, spans, grid_before, grid_after))
+        row_layouts.append(cells)
+        widths.append((grid_before, sum(span for _, span, _ in cells), grid_after))
 
-    widths = [(before, sum(spans), after) for _, _, spans, before, after in row_layouts]
     if declared_grid_width > 0:
         # As a short grid expands, previously conflicting offsets can become
         # admissible. Resolve each offset once in increasing order.
@@ -136,16 +129,13 @@ def docx_table_layout(tbl_element: Any, *, check_cancelled: Callable[[], None] |
 
     anchors: list[DocxTableAnchor] = []
     active: dict[int, int] = {}
-    for row_index, ((_, cells, spans, _, _), column) in enumerate(
-        zip(row_layouts, effective_grid_befores, strict=True)
-    ):
+    for row_index, (cells, column) in enumerate(zip(row_layouts, effective_grid_befores, strict=True)):
         pending: dict[int, int] = {}
         if column:
             anchors.append(DocxTableAnchor(row_index, 0, 1, column, None))
-        for cell, span in zip(cells, spans, strict=True):
+        for cell, span, merge in cells:
             if check_cancelled is not None:
                 check_cancelled()
-            merge = _vertical_merge_state(cell.find(qn("w:tcPr")))
             if merge == "continue":
                 index = active.get(column)
                 if index is None or anchors[index].column_span != span:
@@ -384,23 +374,74 @@ def _grid_offset(element: Any, *, name: str) -> int:
     return offset
 
 
-def _vertical_merge_state(tc_pr: Any) -> str | None:
-    """Return one strict OOXML vertical-merge state."""
+def _row_anchors(row: Any, check_cancelled: Callable[[], None] | None) -> Iterator[tuple[Any, int, str | None]]:
+    """Fold legacy hMerge runs into grid spans before validating vertical merges."""
+    from docx.oxml.ns import qn
+
+    pending: tuple[Any, int, str | None] | None = None
+    for cell in logical_row_cells(row):
+        if check_cancelled is not None:
+            check_cancelled()
+        properties = cell.find(qn("w:tcPr"))
+        span = _grid_span(properties)
+        vertical = _merge_state(properties, "vMerge")
+        horizontal = _merge_state(properties, "hMerge")
+        if horizontal == "continue":
+            if pending is None or pending[2] != vertical or not _empty_continuation(cell):
+                path = cell.getroottree().getpath(cell)
+                raise DocxTableGeometryError(
+                    "hmerge_invalid",
+                    f"Orphan, mismatched or nonempty DOCX horizontal merge continuation at {path}.",
+                    location=path,
+                )
+            pending = (pending[0], pending[1] + span, vertical)
+            continue
+        if pending is not None:
+            yield pending
+            pending = None
+        if horizontal == "restart":
+            pending = (cell, span, vertical)
+        else:
+            yield cell, span, vertical
+    if pending is not None:
+        yield pending
+
+
+def _empty_continuation(cell: Any) -> bool:
+    """Discard only formatting and empty paragraphs, never authored content or resources."""
+    from docx.oxml.ns import qn
+
+    pending = list(cell)
+    while pending:
+        node = pending.pop()
+        if node.tag in {qn("w:tcPr"), qn("w:pPr"), qn("w:rPr")}:
+            continue
+        if node.tag in {qn("w:p"), qn("w:r")}:
+            pending.extend(node)
+        elif node.tag != qn("w:t") or node.text:
+            return False
+    return True
+
+
+def _merge_state(tc_pr: Any, name: str) -> str | None:
+    """Return one strict OOXML merge state."""
 
     from docx.oxml.ns import qn
 
     if tc_pr is None:
         return None
-    vertical_merge = tc_pr.find(qn("w:vMerge"))
-    if vertical_merge is None:
+    merge = tc_pr.find(qn(f"w:{name}"))
+    if merge is None:
         return None
-    raw_value = vertical_merge.get(qn("w:val"))
+    raw_value = merge.get(qn("w:val"))
     if raw_value is None:
         return "continue"
     if raw_value not in {"continue", "restart"}:
+        path = merge.getroottree().getpath(merge)
         raise DocxTableGeometryError(
-            "vmerge_invalid",
-            "DOCX table vMerge must be continue, restart, or omitted.",
+            f"{name.lower()}_invalid",
+            f"DOCX table {name} must be continue, restart, or omitted at {path}.",
+            location=path,
         )
     return raw_value
 

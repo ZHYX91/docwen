@@ -361,7 +361,6 @@ def _render_link(
             children=children,
             override_style=override_style,
             strip_formatting=strip_formatting,
-            image_renderer=lambda paragraph, image: _render_image(paragraph, image, None, inline=True),
         )
     else:
         render_inlines(
@@ -478,8 +477,7 @@ def add_hyperlink(
     code_font: str = "Consolas",
     code_bg_color: str = "E7E6E6",
     inline_code_properties: tuple[Any, ...] | None = None,
-    fallback_renderer: Callable[[Any, list[dict[str, Any]]], None] | None = None,
-    image_renderer: Callable[[Any, dict[str, Any]], None] | None = None,
+    inline_renderer: Callable[[Any, list[dict[str, Any]]], None] | None = None,
 ) -> None:
     """Add a clickable hyperlink to a DOCX paragraph.
 
@@ -493,8 +491,8 @@ def add_hyperlink(
         not target
         or not target.lower().startswith(("http://", "https://", "mailto:", "ftp://", "file://", "obsidian://"))
     ):
-        if fallback_renderer is not None:
-            fallback_renderer(paragraph, link_children)
+        if inline_renderer is not None:
+            inline_renderer(paragraph, link_children)
             return
         _append_plain_link_runs(
             paragraph,
@@ -513,11 +511,11 @@ def add_hyperlink(
 
         hyperlink = OxmlElement("w:hyperlink")
 
-        for segment in _link_segments(link_children, include_images=image_renderer is not None):
-            if segment.image is not None and image_renderer is not None:
+        for segment in _link_segments(link_children, include_native=True):
+            if segment.native is not None:
                 start = len(paragraph._p)
-                image_renderer(paragraph, segment.image)
-                # Drawing runs use this paragraph's own part, sizing and resource inventory.
+                (inline_renderer or render_inlines)(paragraph, [segment.native])
+                # Reuse this paragraph's image inventory and note context in label order.
                 for run in paragraph._p[start:]:
                     hyperlink.append(run)
                 continue
@@ -565,8 +563,8 @@ def add_hyperlink(
                 part.drop_rel(r_id)
             raise
     except Exception:
-        if fallback_renderer is not None:
-            fallback_renderer(paragraph, link_children)
+        if inline_renderer is not None:
+            inline_renderer(paragraph, link_children)
             return
         _append_plain_link_runs(
             paragraph,
@@ -592,7 +590,7 @@ class _LinkSegment:
     subscript: bool = False
     formula: bool = False
     line_break: bool = False
-    image: dict[str, Any] | None = None
+    native: dict[str, Any] | None = None
 
     @property
     def is_plain(self) -> bool:
@@ -624,14 +622,14 @@ def _link_segments(
     superscript: bool = False,
     subscript: bool = False,
     formula: bool = False,
-    include_images: bool = False,
+    include_native: bool = False,
 ) -> list[_LinkSegment]:
     segments: list[_LinkSegment] = []
     for child in children:
         child_type = child.get("type", "")
         nested = child.get("children", [])
-        if child_type == "image" and include_images:
-            segments.append(_LinkSegment("", image=child))
+        if include_native and child_type in {"image", "footnote_ref"}:
+            segments.append(_LinkSegment("", native=child))
         elif child_type in {"linebreak", "softbreak"}:
             segments.append(
                 _LinkSegment(
@@ -661,7 +659,7 @@ def _link_segments(
                     superscript=superscript or (child_type == "superscript" and not subscript),
                     subscript=subscript or (child_type == "subscript" and not superscript),
                     formula=formula or child_type in {"inline_math", "block_math"},
-                    include_images=include_images,
+                    include_native=include_native,
                 )
             )
         else:
@@ -1233,18 +1231,18 @@ def plain_link_label(label: str) -> str:
 
 
 def render_unlinked_label(
-    paragraph, children: list[dict[str, Any]], image_renderer: Callable[[Any, dict[str, Any]], None]
+    paragraph, children: list[dict[str, Any]], inline_renderer: Callable[[Any, list[dict[str, Any]]], None]
 ) -> None:
-    """Write an unresolved link's visible label and drawings without a hyperlink."""
+    """Write an unresolved link's visible label, notes and drawings without a hyperlink."""
     text: list[str] = []
-    for segment in _link_segments(children, include_images=True):
-        if segment.image is None:
+    for segment in _link_segments(children, include_native=True):
+        if segment.native is None:
             text.append(segment.text)
         else:
             if text:
                 paragraph.add_run("".join(text))
                 text.clear()
-            image_renderer(paragraph, segment.image)
+            inline_renderer(paragraph, [segment.native])
     if text:
         paragraph.add_run("".join(text))
 

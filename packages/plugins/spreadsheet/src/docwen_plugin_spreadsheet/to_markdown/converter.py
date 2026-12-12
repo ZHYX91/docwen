@@ -931,6 +931,9 @@ class SpreadsheetToMarkdownConverter:
                                             md_link_style=md_link_style,
                                             ocr_markdown=ocr_markdown or None,
                                             ocr_blockquote_title=request_policy.ocr_blockquote_title,
+                                            yaml_key_labels=options.get(
+                                                "yaml_key_labels", getattr(context, "yaml_key_labels", None)
+                                            ),
                                         )
                                         from pathlib import Path as _Path
 

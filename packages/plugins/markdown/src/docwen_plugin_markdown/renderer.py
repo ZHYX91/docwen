@@ -1147,6 +1147,10 @@ class MdToDocxRenderer:
                     if not reuse_task_paragraph:
                         paragraphs.append(p)
                 elif ctype in ("list", "bullet_list", "ordered_list"):
+                    # The nested list owns its own markers. Its first child
+                    # cannot also carry the enclosing item's number.
+                    if not paragraphs:
+                        paragraphs.append(self._doc.add_paragraph(style=self._list_block_style))
                     nested_id = num_id
                     nested_type = "ordered" if child.get("attrs", {}).get("ordered", False) else "unordered"
                     nested_start = int(child.get("attrs", {}).get("start", 1) or 0)
@@ -1215,12 +1219,11 @@ class MdToDocxRenderer:
                 paragraphs.extend(sub_items)
 
         if ntype in {"list_item", "task_list_item"}:
-            if paragraphs and not hasattr(paragraphs[0], "_p"):
+            if not paragraphs or not hasattr(paragraphs[0], "_p"):
                 marker = self._doc.add_paragraph(style=self._list_block_style)
-                paragraphs[0]._element.addprevious(marker._p)
+                if paragraphs:
+                    paragraphs[0]._element.addprevious(marker._p)
                 paragraphs.insert(0, marker)
-            if not paragraphs:
-                return paragraphs
             if num_id is not None and paragraphs[0]._p.find(f"{qn('w:pPr')}/{qn('w:numPr')}") is None:
                 apply_list_to_paragraph(paragraphs[0], num_id, depth)
             if self._source_carrier_session is not None and node.get("_docwen_v3_ordinary_anchor") is not None:
@@ -1875,7 +1878,7 @@ class MdToDocxRenderer:
         strip_formatting: bool = False,
     ) -> None:
         """Delegate to standalone hyperlink helper."""
-        from docwen_plugin_markdown.renderer_inlines import _render_image, add_hyperlink, render_unlinked_label
+        from docwen_plugin_markdown.renderer_inlines import add_hyperlink, render_unlinked_label
 
         link_children = text if isinstance(text, list) else [{"type": "text", "raw": text}]
 
@@ -1890,9 +1893,6 @@ class MdToDocxRenderer:
                 renderer_instance=self,
             )
 
-        def render_label_image(target_paragraph, image: dict[str, Any]) -> None:
-            _render_image(target_paragraph, image, self, inline=True)
-
         anchor = None
         if self._navigation_links is not None:
             navigation = self._navigation_links.resolve(url)
@@ -1900,7 +1900,7 @@ class MdToDocxRenderer:
                 anchor = navigation.anchor
                 if anchor is None:
                     if navigation.fallback_mode == "extract_text":
-                        render_unlinked_label(paragraph, link_children, render_label_image)
+                        render_unlinked_label(paragraph, link_children, render_plain)
                     else:
                         paragraph.add_run(navigation.fallback_text)
                     return
@@ -1917,8 +1917,7 @@ class MdToDocxRenderer:
             code_font=self._code_font,
             code_bg_color=self._code_bg_color,
             inline_code_properties=project_character_style_properties(self.inline_code_style, paragraph=paragraph),
-            fallback_renderer=render_plain,
-            image_renderer=render_label_image,
+            inline_renderer=render_plain,
         )
 
     def embed_image(
