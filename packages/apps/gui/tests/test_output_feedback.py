@@ -15,6 +15,8 @@ from docwen_gui.view_models.task_history import TaskHistory
 from docwen_gui.widgets.batch_list import BatchEntryItemWidget, BatchList
 from docwen_gui.widgets.info_area import InfoArea
 
+from ._main_window_projection_binding_support import window as window
+
 pytestmark = pytest.mark.gui
 
 
@@ -179,3 +181,68 @@ def test_batch_summary_has_no_implicit_output_navigation(qtbot):
     assert not vm.status_action_target
     assert not view._status_summary_label.isEnabled()
     assert view._output_row.isHidden()
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_partial_page_output_without_primary_is_reachable_after_failure(window, tmp_path, batch):
+    from docwen_application.execution_outcomes import retained_outputs
+    from docwen_core.models.request import OutputPolicy
+    from docwen_gui.path_identity import normalize_path
+    from docwen_runtime.output.finalizer import OutputFinalizer
+
+    source = tmp_path / "input.pdf"
+    source.write_bytes(b"source")
+    output = tmp_path / "out"
+    output.mkdir()
+    (tmp_path / "two.png").write_bytes(b"page two")
+    result = OutputFinalizer().finalize(
+        task_id="partial-pages",
+        artifacts=[
+            ArtifactManifest(
+                name,
+                "image",
+                str(tmp_path / name),
+                name,
+                "image/png",
+                is_primary=page == 1,
+                metadata={"page": page, "total_pages": 2},
+            )
+            for page, name in enumerate(("one.png", "two.png"), 1)
+        ],
+        policy=OutputPolicy(output_dir=str(output)),
+    )
+    assert not result.success and result.error and result.error.diagnostic_code == "FINALIZER_PARTIAL"
+    retained = str(output / "two.png")
+    assert [a.staging_path for a in retained_outputs(result)] == [retained]
+    assert result_output_paths(result) == (retained,)
+    assert result_output_paths(result, existing_only=True) == (retained,)
+    normalized = normalize_path(str(source))
+    window._batch_list_vm.add_files([str(source)])
+    window._results.finished(
+        [result] if batch else result,
+        {"request_id": result.task_id, "file_path": normalized, "file_paths": [normalized], "batch": batch},
+    )
+    entry = window._batch_list_vm.get_file_entry(normalized)
+    assert entry and entry.status == "failed" and entry.output_path == retained
+    assert entry.output_paths == (retained,)
+    record = window._task_history.get(result.task_id)
+    outcome = record.outcomes[normalized]
+    assert outcome.output_paths == (retained,) and outcome.diagnostic.output_count == 1
+    assert window._info_area_vm.task_summary.failed_count == 1
+    assert window._info_area_vm.history_rows[-1].navigate_file_path == retained
+
+
+def test_failed_image_projection_requires_finalization_and_excludes_skipped_files(tmp_path):
+    from docwen_core.models.result import ConversionDiagnostic
+
+    path = tmp_path / "private.png"
+    path.write_bytes(b"staged")
+    image = ArtifactManifest("second", "image", str(path), path.name, "image/png", size_bytes=6, sha256="1" * 64)
+    result = ConversionResult(task_id="pages", success=False, artifacts=[image])
+    assert result_output_paths(result, existing_only=True) == ()
+    result.diagnostics.append(ConversionDiagnostic("error", "partial", code="FINALIZER_PARTIAL"))
+    image.metadata["skipped"] = True
+    assert result_output_paths(result, existing_only=True) == ()
+    image.metadata.clear()
+    image.staging_path = str(tmp_path / "missing.png")
+    assert result_output_paths(result, existing_only=True) == ()
