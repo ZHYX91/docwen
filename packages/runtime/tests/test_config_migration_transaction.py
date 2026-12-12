@@ -262,3 +262,27 @@ def test_edit_while_staging_rollback_is_preserved(tmp_path, legacy, monkeypatch)
         ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
     assert target.read_bytes() == external
     assert (tmp_path / tx.CONFIG_JOURNAL_NAME).is_file()
+
+
+def test_migration_rechecks_read_only_inputs_after_writes(tmp_path, monkeypatch):
+    source = tmp_path / "template_fill.toml"
+    source.write_bytes(b"gongwen_numbering_text = true\n")
+    target = tmp_path / "text.toml"
+    original = b'heading_numbering_render_mode = "word_native"\n'
+    target.write_bytes(original)
+    external = b"gongwen_numbering_text = false\n"
+    save = toml_io.save_toml_document
+
+    def edit(path, doc):
+        if path == target:
+            source.write_bytes(external)
+        save(path, doc)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(toml_io, "save_toml_document", edit)
+        with pytest.raises(OSError, match="migration"):
+            ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+    assert source.read_bytes() == external
+    assert target.read_bytes() == original
+    ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+    assert tomllib.loads(target.read_text())["heading_numbering_render_mode"] == "word_native"

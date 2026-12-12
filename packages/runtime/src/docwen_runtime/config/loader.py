@@ -666,20 +666,26 @@ class ConfigLoader:
             for name, previous in originals.items():
                 if _read_toml_file(self._user_dir / name, missing_ok=True) != previous:
                     raise OSError("User preferences changed before migration")
-            self._persist_migrations(migrations)
+            self._persist_migrations(migrations, planned)
             return  # The transaction already reloaded and published the new generation.
         self._config = merged
         self._heading_cleanup_recovery_backup = heading_cleanup_recovery_backup
         self._wire_logging()
 
-    def _persist_migrations(self, migrations: dict[str, tuple[dict[str, Any], dict[str, Any]]]) -> None:
+    def _persist_migrations(
+        self,
+        migrations: dict[str, tuple[dict[str, Any], dict[str, Any]]],
+        planned: dict[str, dict[str, Any]],
+    ) -> None:
         paths = [self._user_dir / name for name in migrations]
 
         def apply() -> None:
             for name, (before, after) in migrations.items():
                 self._mutate_user_document(require_spec(name), _migration_patch(before, after))
 
-        if not self._run_user_file_transaction_process_locked(paths, apply, operation="migrate_preferences"):
+        if not self._run_user_file_transaction_process_locked(
+            paths, apply, operation="migrate_preferences", migration_plan=planned
+        ):
             self._config_state_trusted = False
             raise OSError("Preference migration failed. Check the profile and recovery files.")
 
@@ -729,6 +735,7 @@ class ConfigLoader:
         mutate: Any,
         *,
         operation: str,
+        migration_plan: dict[str, dict[str, Any]] | None = None,
     ) -> bool:
         """Recover and mutate while the user-directory process lock is held."""
         active_operation = getattr(_CONFIG_TRANSACTION_STATE, "operation", None)
@@ -763,6 +770,7 @@ class ConfigLoader:
                 user_paths,
                 mutate,
                 operation=operation,
+                migration_plan=migration_plan,
             )
         finally:
             del _CONFIG_TRANSACTION_STATE.operation
@@ -774,6 +782,7 @@ class ConfigLoader:
         mutate: Any,
         *,
         operation: str,
+        migration_plan: dict[str, dict[str, Any]] | None = None,
     ) -> bool:
         """Apply one config operation with a durable before-image journal.
 
@@ -822,6 +831,14 @@ class ConfigLoader:
             if _CONFIG_TRANSACTION_STATE.nested_attempted:
                 raise RuntimeError("nested configuration persistence was rejected")
             if operation == "migrate_preferences":
+                # Read-only inputs can decide what is persisted in another file.
+                # Recheck them without ever adding them to the rollback set.
+                if migration_plan is None:
+                    raise RuntimeError("Missing preference migration plan")
+                for name, expected in migration_plan.items():
+                    path = self._user_dir / name
+                    if path not in preimages and _read_toml_file(path, missing_ok=True) != expected:
+                        raise OSError("User preferences changed during migration")
                 config_transaction.verify_migration(preimages.values())
             config_transaction.mark_transaction_committed(
                 self._user_dir,
