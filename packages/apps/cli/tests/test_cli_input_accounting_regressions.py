@@ -64,7 +64,9 @@ def test_actual_batch_summary_counts_rejected_input_in_every_mode(
     files = [str(good), str(tmp_path / "missing.md")]
     if missing_first:
         files.reverse()
-    args = _make_execution_args(json=json_mode, quiet=quiet, batch=explicit_batch, files=files)
+    args = _make_execution_args(
+        json=json_mode, quiet=quiet, batch=explicit_batch, files=files, continue_on_error=explicit_batch
+    )
     args.command = "batch" if explicit_batch else "convert"
     args.batch_command = "convert" if explicit_batch else None
     args.to = "docx"
@@ -135,13 +137,161 @@ def test_invalid_batch_member_reaches_result_accounting_in_every_mode(
 
     calls: list[tuple[list[str], dict[str, object]]] = []
 
-    def record_batch(_controller, _action, selected, *_args, **kwargs):
+    def record_batch(_controller, selected, *_args, **kwargs):
         calls.append((selected, kwargs))
         return 9
 
     monkeypatch.setattr(convert, "_execute_batch", record_batch)
     assert convert.execute_convert(args, SimpleNamespace(has_runtime=True)) == 9
     assert len(calls) == 1
-    assert calls[0][0] == [good]
-    assert calls[0][1]["invalid_files"] == [(missing, "missing file")]
-    assert calls[0][1]["original_input_files"] == [good, missing]
+    assert calls[0][0] == [good, missing]
+    rejected = calls[0][1]["preflight"]
+    assert isinstance(rejected, dict) and rejected[missing].error.message == "missing file"
+
+
+@pytest.mark.parametrize("jobs", [1, 4])
+@pytest.mark.parametrize("command", ["batch convert", "batch validate"])
+@pytest.mark.parametrize("keep_going", [False, True])
+@pytest.mark.parametrize("missing_index", [0, 1, 2])
+def test_batch_admission_limits_submissions_in_input_order(
+    tmp_path, monkeypatch, capsys, jobs, command, keep_going, missing_index
+):
+    good = [tmp_path / f"good-{i}.md" for i in range(3)]
+    for path in good:
+        path.write_text("# valid", encoding="utf-8")
+    files = list(map(str, good))
+    files.insert(missing_index, str(tmp_path / "absent.md"))
+    files.append(str(tmp_path / "also-absent.md"))
+    from docwen_cli.commands.execution_v3 import execute_execution
+    from docwen_cli.main import _build_parser
+
+    argv = [*command.split(), *files, "--jobs", str(jobs), "--json"]
+    if command == "batch convert":
+        argv.extend(["--to", "docx", "--output-dir", str(tmp_path / "out")])
+    if keep_going:
+        argv.append("--continue-on-error")
+    args = _build_parser().parse_args(argv)
+    controller = make_controller_mock_with_cancellation()
+    controller.has_runtime = True
+    controller.execute_single.return_value = ConversionResult(task_id="good", success=True)
+    catalog = bundled_available_runtime_catalog()
+    monkeypatch.setattr(convert, "runtime_route_catalog", lambda _controller: catalog)
+
+    expected = list(map(str, good)) if keep_going else files[:missing_index]
+    assert execute_execution(args, controller) == (9 if expected else 2)
+    submitted = [call.args[0].input_refs[0].path for call in controller.execute_single.call_args_list]
+    assert sorted(submitted) == sorted(expected)
+    if jobs == 1:
+        assert submitted == expected
+    captured = capsys.readouterr()
+    assert not captured.err
+    payload = json.loads(captured.out)
+    assert payload["command"] == command
+    data = payload["data"]
+    assert data["total"] == 5 and data["processed"] == len(expected) + 2
+    assert data["not_started"] == 3 - len(expected)
+    assert [item["input"] for item in data["results"]] == files
+    for index, item in enumerate(data["results"]):
+        if index in (missing_index, 4):
+            assert item["error"]["code"] == "invalid_input"
+            assert item["error"]["message"] and item["details"] == {}
+        elif files[index] in expected:
+            assert item["success"]
+        else:
+            assert item["details"] == {"execution_state": "not_started", "stop_reason": "previous_failure"}
+            assert item["error"]["code"] == "batch_stopped_on_error"
+
+
+@pytest.mark.parametrize("keep_going", [False, True])
+def test_batch_keeps_each_rejection_without_runtime(tmp_path, capsys, keep_going):
+    empty = tmp_path / "empty.docx"
+    empty.touch()
+    files = [str(tmp_path / "absent.md"), str(empty), str(tmp_path / "second.md")]
+    args = _make_execution_args(
+        json=True,
+        batch=True,
+        command_path="batch convert",
+        to="docx",
+        files=files,
+        continue_on_error=keep_going,
+    )
+    assert convert.execute_convert(args) == 2
+    captured = capsys.readouterr()
+    assert not captured.err
+    payload = json.loads(captured.out)
+    assert payload["error"]["code"] == "invalid_input"
+    data = payload["data"]
+    assert data["total"] == data["processed"] == data["failed"] == 3 and data["not_started"] == 0
+    assert [item["input"] for item in data["results"]] == files
+    assert [item["error"]["code"] for item in data["results"]] == ["invalid_input", "file_empty", "invalid_input"]
+
+
+@pytest.mark.parametrize("keep_going", [True, False])
+def test_per_file_route_failure_does_not_discard_known_admission_failures(tmp_path, monkeypatch, capsys, keep_going):
+    from ._cli_contract_support import _write_ooxml
+
+    sheet = tmp_path / "unsupported.xlsx"
+    _write_ooxml(sheet)
+    files = [str(tmp_path / name) for name in ("before.md", sheet.name, "after.md", "missing.md")]
+    for index in (0, 2):
+        Path(files[index]).write_text("# valid", encoding="utf-8")
+    args = _make_execution_args(
+        command="batch",
+        batch_command="validate",
+        command_path="batch validate",
+        batch=True,
+        action="validate",
+        json=True,
+        to="",
+        files=files,
+        jobs=4,
+        continue_on_error=keep_going,
+    )
+    controller = make_controller_mock_with_cancellation()
+    controller.has_runtime = True
+    controller.execute_single.return_value = ConversionResult(task_id="validated", success=True)
+    catalog = bundled_available_runtime_catalog()
+    monkeypatch.setattr(convert, "runtime_route_catalog", lambda _controller: catalog)
+    assert convert.execute_convert(args, controller) == 9
+    items = json.loads(capsys.readouterr().out)["data"]["results"]
+    assert [item["input"] for item in items] == files
+    assert items[0]["success"]
+    assert "No canonical runtime route" in items[1]["error"]["message"]
+    assert items[2]["success"] == keep_going
+    if not keep_going:
+        assert items[2]["details"]["execution_state"] == "not_started"
+    assert items[3]["error"]["code"] == "invalid_input"
+    assert controller.execute_single.call_count == (2 if keep_going else 1)
+
+
+def test_batch_confirmation_keeps_typed_inspection_and_hint(tmp_path, capsys):
+    source = tmp_path / "layout.docx"
+    source.write_bytes(b"%PDF-1.4\n")
+    args = _make_execution_args(json=True, batch=True, command_path="batch convert", files=[str(source)])
+    assert convert.execute_convert(args) == 2
+    payload = json.loads(capsys.readouterr().out)
+    [item] = payload["data"]["results"]
+    assert item["error"] == payload["error"]
+    assert item["error"]["code"] == "file_format_confirmation_required"
+    assert item["error"]["details"]["admission"]["detected_format"] == "pdf"
+    assert "--use-detected-format" in item["error"]["hint"]
+
+
+def test_batch_dry_run_rejects_multiple_inputs_even_if_only_one_is_valid(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "valid.md"
+    source.write_text("# valid", encoding="utf-8")
+    args = _make_execution_args(
+        json=True,
+        batch=True,
+        dry_run=True,
+        command_path="batch convert",
+        to="docx",
+        files=[str(tmp_path / "missing.md"), str(source)],
+    )
+    controller = make_controller_mock_with_cancellation()
+    controller.has_runtime = True
+    catalog = bundled_available_runtime_catalog()
+    monkeypatch.setattr(convert, "runtime_route_catalog", lambda _controller: catalog)
+    assert convert.execute_convert(args, controller) == 2
+    assert "--dry-run" in json.loads(capsys.readouterr().out)["error"]["message"]
+    controller.execute_single.assert_not_called()

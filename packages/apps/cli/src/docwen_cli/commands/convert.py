@@ -14,6 +14,7 @@ from typing import Any
 
 from docwen_application.controller import CapabilityUnavailableError
 from docwen_application.conversion_routes import resolve_conversion_route_plan
+from docwen_application.execution_outcomes import stopped_result
 from docwen_application.runtime_capability_catalog import RuntimeCapabilityCatalog, RuntimeRoute
 from docwen_cli.batch_execution import execute_batch_requests
 from docwen_cli.capabilities import normalize_target_format, runtime_route_catalog
@@ -42,6 +43,7 @@ from docwen_core.detection import admission_error_type, inspect_file
 from docwen_core.errors import DocWenError
 from docwen_core.models.file_inspection import FileInspection
 from docwen_core.models.request import ConversionRequest, FileRef
+from docwen_core.models.result import ConversionErrorInfo, ConversionResult
 
 # ── Execution through application layer ────────────────────────────
 
@@ -53,61 +55,84 @@ def _resolve_runtime_routes(
     inspections: dict[str, FileInspection],
     action: str,
     target_format: str,
+    batch_failures: dict[str, ConversionResult] | None = None,
+    continue_on_error: bool = False,
 ) -> dict[str, RuntimeRoute]:
-    """Resolve every admitted file through the canonical route projection."""
-
+    """Keep route failures local to an explicit batch item, before scheduling."""
     resolved: dict[str, RuntimeRoute] = {}
-    for file_path in files:
-        inspection = _inspection_for(file_path, inspections)
-        if action and not target_format:
-            route = catalog.resolve_action_route(
-                detected_format=inspection.detected_format,
-                workflow_category=inspection.workflow_category,
-                action_name=action,
+    stopped = False
+    for index, path in enumerate(files):
+        if stopped:
+            assert batch_failures is not None
+            batch_failures[path] = stopped_result(f"batch-route-{index}", reason="previous_failure")
+            continue
+        inspection = _inspection_for(path, inspections)
+        try:
+            resolved[path] = _resolve_runtime_route(catalog, inspection, action, target_format)
+        except (CapabilityUnavailableError, ValueError) as exc:
+            if batch_failures is None:
+                raise
+            code = "capability_unavailable" if isinstance(exc, CapabilityUnavailableError) else "invalid_input"
+            batch_failures[path] = ConversionResult(
+                task_id=f"batch-route-{index}",
+                success=False,
+                error=ConversionErrorInfo(error_type=code, message=str(exc)),
             )
-        else:
-            if not target_format:
-                raise ValueError("Conversion target must be explicit.")
-            route = None
-        resolved_target = target_format or (route.target if route is not None else "")
-        plan = (
-            resolve_conversion_route_plan(
-                catalog,
-                source_format=inspection.detected_format,
-                source_category=inspection.workflow_category,
-                action_name=action,
-                target_format=resolved_target,
-            )
-            if resolved_target
-            else None
-        )
-        route = plan.final_route if plan is not None else None
-        if route is None:
-            requested_operation = "action" if action else "conversion"
-            valid_targets = sorted(
-                {
-                    candidate.target
-                    for candidate in catalog.effective_routes(
-                        inspection.detected_format,
-                        inspection.workflow_category,
-                    )
-                    if candidate.available
-                    and candidate.operation == requested_operation
-                    and candidate.action_name == action
-                }
-            )
-            target_hint = f" Available targets: {', '.join(valid_targets)}." if valid_targets else ""
-            requested_target = target_format or "<runtime-owned>"
-            raise ValueError(
-                "No canonical runtime route for "
-                f"{inspection.detected_format} -> {requested_target} (action={action!r})."
-                f"{target_hint}"
-            )
-        if plan is not None and not plan.available:
-            unavailable = next(step for step in plan.routes if not step.available)
-            raise CapabilityUnavailableError(f"Runtime route is unavailable: {unavailable.id} ({unavailable.state}).")
-        resolved[file_path] = route
+            stopped = not continue_on_error
     return resolved
+
+
+def _resolve_runtime_route(
+    catalog: RuntimeCapabilityCatalog, inspection: FileInspection, action: str, target_format: str
+) -> RuntimeRoute:
+    if action and not target_format:
+        route = catalog.resolve_action_route(
+            detected_format=inspection.detected_format,
+            workflow_category=inspection.workflow_category,
+            action_name=action,
+        )
+    else:
+        if not target_format:
+            raise ValueError("Conversion target must be explicit.")
+        route = None
+    resolved_target = target_format or (route.target if route is not None else "")
+    plan = (
+        resolve_conversion_route_plan(
+            catalog,
+            source_format=inspection.detected_format,
+            source_category=inspection.workflow_category,
+            action_name=action,
+            target_format=resolved_target,
+        )
+        if resolved_target
+        else None
+    )
+    route = plan.final_route if plan is not None else None
+    if route is None:
+        requested_operation = "action" if action else "conversion"
+        valid_targets = sorted(
+            {
+                candidate.target
+                for candidate in catalog.effective_routes(
+                    inspection.detected_format,
+                    inspection.workflow_category,
+                )
+                if candidate.available
+                and candidate.operation == requested_operation
+                and candidate.action_name == action
+            }
+        )
+        target_hint = f" Available targets: {', '.join(valid_targets)}." if valid_targets else ""
+        requested_target = target_format or "<runtime-owned>"
+        raise ValueError(
+            "No canonical runtime route for "
+            f"{inspection.detected_format} -> {requested_target} (action={action!r})."
+            f"{target_hint}"
+        )
+    if plan is not None and not plan.available:
+        unavailable = next(step for step in plan.routes if not step.available)
+        raise CapabilityUnavailableError(f"Runtime route is unavailable: {unavailable.id} ({unavailable.state}).")
+    return route
 
 
 def execute_convert(
@@ -173,10 +198,33 @@ def execute_convert(
         )
         for file, reason in invalid_files:
             print(f"  - {file}: {reason}", file=out)
+            if (
+                getattr(args, "batch", False)
+                and (inspection := inspections.get(file))
+                and inspection.requires_explicit_acceptance
+            ):
+                print(f"    {detected_format_acceptance_hint()}", file=out)
 
     if admission_messages and not getattr(args, "quiet", False) and not getattr(args, "json", False):
         for file, message in admission_messages:
             print(f"WARNING: {file}: {message}", file=sys.stderr)
+
+    explicit_batch = bool(getattr(args, "batch", False))
+    is_batch = len(files) > 1 or explicit_batch
+    continue_on_error = bool(getattr(args, "continue_on_error", False))
+    preflight: dict[str, ConversionResult] = {}
+    if is_batch and invalid_files and not getattr(args, "dry_run", False):
+        # Admission has already inspected every input. Keep all known failures,
+        # but only plan the eligible prefix before touching routes or workers.
+        rejected = dict(invalid_files)
+        for index, path in enumerate(files):
+            if path in rejected:
+                preflight[path] = _invalid_file_result(index, rejected[path], inspections.get(path))
+            elif preflight and explicit_batch and not continue_on_error:
+                preflight[path] = stopped_result(f"batch-{index}", reason="previous_failure")
+        valid_files = [path for path in valid_files if path not in preflight]
+        if not valid_files:
+            return _present_batch(args, files, [preflight[path] for path in files], inspections)
 
     if not valid_files:
         inspection = inspections.get(os.path.abspath(files[0])) if len(files) == 1 else None
@@ -211,7 +259,11 @@ def execute_convert(
             inspections=inspections,
             action=action,
             target_format=target_format,
+            batch_failures=preflight if explicit_batch and not getattr(args, "dry_run", False) else None,
+            continue_on_error=continue_on_error,
         )
+        if not routes_by_file and preflight:
+            return _present_batch(args, files, [preflight[path] for path in files], inspections)
     except ValueError as exc:
         return _print_invalid_input(action, args, str(exc))
     except CapabilityUnavailableError as exc:
@@ -234,7 +286,7 @@ def execute_convert(
 
     # ── dry-run path ─────────────────────────────────────────────
     if getattr(args, "dry_run", False):
-        if len(valid_files) != 1:
+        if len(files) != 1:
             return _print_invalid_input(
                 action,
                 args,
@@ -258,13 +310,7 @@ def execute_convert(
     # ── Convert path ─────────────────────────────────────────────
     json_mode = bool(getattr(args, "json", False))
     include_timing = bool(getattr(args, "timing", False))
-    continue_on_error = bool(getattr(args, "continue_on_error", False))
-    # Dispatch based on the *requested* inputs: an invalid sibling must not
-    # turn a multi-input request into a successful single-file request.
-    is_batch = len(files) > 1 or bool(getattr(args, "batch", False))
     jobs = max(1, int(getattr(args, "jobs", 1) or 1))
-    batch_invalid_files = invalid_files if is_batch else []
-    batch_input_files = files if batch_invalid_files else None
 
     progress_cb = create_progress_callback(
         quiet=getattr(args, "quiet", False),
@@ -317,18 +363,13 @@ def execute_convert(
         else:
             return _execute_batch(
                 controller,
-                action,
-                valid_files,
-                target_format,
+                files,
                 options,
                 args,
-                json_mode=json_mode,
-                include_timing=include_timing,
                 continue_on_error=continue_on_error,
                 max_workers=jobs,
                 progress_cb=progress_cb,
-                invalid_files=batch_invalid_files,
-                original_input_files=batch_input_files,
+                preflight=preflight,
                 deadline=deadline,
                 inspections=inspections,
                 routes_by_file=routes_by_file,
@@ -528,19 +569,14 @@ def _execute_single(
 
 def _execute_batch(
     controller: Any,
-    action: str,
     files: list[str],
-    target_format: str,
     options: dict[str, Any],
     args: argparse.Namespace,
     *,
-    json_mode: bool = False,
-    include_timing: bool = False,
     continue_on_error: bool = False,
     max_workers: int = 1,
     progress_cb: Any = None,
-    invalid_files: list[tuple[str, str]] | None = None,
-    original_input_files: list[str] | None = None,
+    preflight: dict[str, ConversionResult],
     deadline: Deadline | None = None,
     inspections: dict[str, FileInspection] | None = None,
     routes_by_file: dict[str, RuntimeRoute],
@@ -561,16 +597,8 @@ def _execute_batch(
     if max_workers < 1:
         max_workers = 1
 
-    invalid_by_file = dict(invalid_files or [])
-    presentation_files = list(original_input_files or files)
-    results: list[Any] = [None] * len(presentation_files)
-    files_to_convert: list[tuple[int, str]] = []
-    for index, file_path in enumerate(presentation_files):
-        invalid_reason = invalid_by_file.get(file_path)
-        if invalid_reason is not None:
-            results[index] = _invalid_file_result(index, invalid_reason)
-        else:
-            files_to_convert.append((index, file_path))
+    results: list[Any] = [preflight.get(path) for path in files]
+    files_to_convert = [(i, path) for i, path in enumerate(files) if path not in preflight]
     seen_result_count = 0
 
     def _build_request(file_path: str) -> ConversionRequest:
@@ -605,7 +633,7 @@ def _execute_batch(
         results[index] = result
         seen_result_count += 1
         if progress_cb:
-            progress_cb(f"... {seen_result_count}/{len(files)}")
+            progress_cb(f"... {seen_result_count}/{len(files_to_convert)}")
 
     def _on_submit(count: int) -> None:
         if progress_cb:
@@ -623,18 +651,36 @@ def _execute_batch(
     for index, result in batch.results.items():
         results[index] = result
 
-    if json_mode:
+    exit_code = _present_batch(
+        args, files, results, inspections, interrupted=batch.interrupted, timed_out=batch.timed_out
+    )
+    if progress_cb:
+        progress_cb("完成")
+
+    return exit_code
+
+
+def _present_batch(
+    args: argparse.Namespace,
+    presentation_files: list[str],
+    results: list[Any],
+    inspections: dict[str, FileInspection],
+    *,
+    interrupted: bool = False,
+    timed_out: bool = False,
+) -> int:
+    if getattr(args, "json", False):
         from docwen_cli.presenters.json_presenter import JsonPresenter
 
-        presenter = JsonPresenter(include_timing=include_timing)
-        _add_json_warnings(presenter, [_inspection_for(path, inspections) for path in files])
+        presenter = JsonPresenter(include_timing=getattr(args, "timing", False))
+        _add_json_warnings(presenter, list(inspections.values()))
         presenter.present_batch(
             results,
             command=execution_request.public_command(args),
-            action_name=action,
-            interrupted=batch.interrupted,
-            timed_out=batch.timed_out,
+            interrupted=interrupted,
+            timed_out=timed_out,
             input_files=presentation_files,
+            inspections=inspections,
         )
     else:
         from docwen_cli.presenters.text_presenter import TextPresenter
@@ -645,12 +691,9 @@ def _execute_batch(
         )
         presenter.present_batch(results, input_files=presentation_files)
 
-    if progress_cb:
-        progress_cb("完成")
-
-    if batch.interrupted:
+    if interrupted:
         return int(ExitCode.CANCELLED)
-    if batch.timed_out:
+    if timed_out:
         return int(ExitCode.TIMEOUT)
     return _batch_exit_code(results)
 
@@ -673,18 +716,17 @@ def _batch_exit_code(results: list[Any]) -> int:
     return int(exit_code_from_error_code(first_error_type))
 
 
-def _invalid_file_result(index: int, reason: str) -> Any:
-    from docwen_core.models.result import ConversionErrorInfo, ConversionMetrics, ConversionResult
-
+def _invalid_file_result(index: int, reason: str, inspection: FileInspection | None) -> ConversionResult:
+    code = _admission_error_code(inspection) if inspection else "invalid_input"
+    diagnostic = (
+        inspection.reason_code
+        if inspection
+        else ("unsupported_extension" if "扩展名" in reason or "extension" in reason else "invalid_input")
+    )
     return ConversionResult(
         task_id=f"batch-invalid-{index}",
         success=False,
-        error=ConversionErrorInfo(
-            error_type="invalid_input",
-            message=reason,
-            diagnostic_code="unsupported_extension" if "扩展名" in reason or "extension" in reason else "invalid_input",
-        ),
-        metrics=ConversionMetrics(),
+        error=ConversionErrorInfo(error_type=code, message=reason, diagnostic_code=diagnostic),
     )
 
 

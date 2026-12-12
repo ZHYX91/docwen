@@ -10,7 +10,9 @@ from typing import Any
 
 from docwen_application.execution_outcomes import retained_outputs
 from docwen_cli.error_registry import public_error_code
+from docwen_cli.file_admission_i18n import detected_format_acceptance_hint
 from docwen_cli.protocol import category_for_error_code, make_envelope
+from docwen_core.models.file_inspection import FileInspection
 from docwen_runtime.path_io import filesystem_path
 
 logger = logging.getLogger(__name__)
@@ -276,6 +278,7 @@ class JsonPresenter:
         interrupted: bool = False,
         timed_out: bool = False,
         input_files: list[str] | None = None,
+        inspections: dict[str, FileInspection] | None = None,
     ) -> None:
         """Emit a batch result envelope.
 
@@ -288,6 +291,7 @@ class JsonPresenter:
             timed_out: Whether the command deadline stopped remaining work.
             input_files: Optional original input files, aligned by index with
                 ``results``.  This avoids mutating slotted result objects.
+            inspections: Frozen facts for per-item admission errors.
         """
         del action_name  # internal runtime actions are not part of protocol 3
         total = len(results)
@@ -300,7 +304,8 @@ class JsonPresenter:
         batch_items: list[dict[str, Any]] = []
         for idx, r in enumerate(results):
             input_file = input_files[idx] if input_files is not None and idx < len(input_files) else None
-            batch_items.append(self._batch_item(r, input_file=input_file))
+            inspection = inspections.get(input_file) if inspections and input_file else None
+            batch_items.append(self._batch_item(r, input_file=input_file, inspection=inspection))
             warning_file = input_file or getattr(r, "input_file", "")
             self._warnings.extend(self._result_warning_payloads(r, file_path=warning_file))
 
@@ -372,7 +377,9 @@ class JsonPresenter:
         )
         self._emit(envelope)
 
-    def _batch_item(self, result: Any, *, input_file: str | None = None) -> dict[str, Any]:
+    def _batch_item(
+        self, result: Any, *, input_file: str | None = None, inspection: FileInspection | None = None
+    ) -> dict[str, Any]:
         """Format a single item inside the batch ``results`` array."""
         success = getattr(result, "success", False)
         file_path = input_file or getattr(result, "input_file", "")
@@ -401,10 +408,14 @@ class JsonPresenter:
             err = getattr(result, "error", None)
             if err is not None:
                 error_code = str(getattr(err, "error_type", "internal_error") or "internal_error")
+                details = getattr(err, "diagnostic_code", None) or None
+                hint = None
+                if inspection and details and details == inspection.reason_code:
+                    details = {"file": inspection.file_path, "admission": inspection.to_dict()}
+                    if inspection.requires_explicit_acceptance:
+                        hint = detected_format_acceptance_hint()
                 item["error"] = self._typed_error(
-                    error_code,
-                    getattr(err, "message", "转换失败"),
-                    details=getattr(err, "diagnostic_code", None) or None,
+                    error_code, getattr(err, "message", "转换失败"), details=details, hint=hint
                 )
             else:
                 item["error"] = self._typed_error(
