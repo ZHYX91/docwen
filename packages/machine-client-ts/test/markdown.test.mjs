@@ -214,6 +214,20 @@ for (const [mark, definition, target, valid] of [
   ["![x][a]", "[a]: img.png 'other.png'", "other.png", false],
   ["![x]( <dir/a.png> 'title')", "", "dir/a.png", true],
   ["![x][a]", "> [a]:\r\n> <dir/a.png> 'title'", "dir/a.png", true],
+  ["![`[\\]`](a.png)", "", "a.png", true],
+  ["![`[\\]`][a]", "[a]: a.png", "a.png", true],
+  ["![``[a`\\]``](a.png)", "", "a.png", true],
+  ["![``[\\]`](a.png)", "", "a.png", true],
+  ["![\\`[\\]`](a.png)", "", "a.png", false],
+  ["![`[\\\\]`](a.png)", "", "a.png", true],
+  ["![`\\]`](a.png)", "", "a.png", false],
+  ["![`\\[`](a.png)", "", "a.png", false],
+  ["![`unclosed \\]](a.png)", "", "a.png", true],
+  ["![x][a]", "[a]: a.png\f'title'", "a.png", true],
+  ["![x][a]", "[a]: <a.png>\f(title)", "a.png", true],
+  ["![x][a]", "[a]: a.png\v'title'", "a.png", false],
+  ["![x](a.png\f'title')", "", "a.png", false],
+  ["![x](<a.png>\f'title')", "", "a.png", false],
 ]) {
   test("image destination boundaries: " + mark + definition + " -> " + target, async () => {
     const text = mark + (definition ? "\n\n" + definition : "");

@@ -168,9 +168,35 @@ function escaped(text: string, offset: number): boolean {
 // Inspect only the supplied token. Core requires balanced brackets inside code
 // spans and treats an even run of backslashes before ] as another opening.
 function labelEnd(token: string, start: number): number {
+  // A run opens code only when a later run has exactly the same width.
+  // Index the last run per width once so unmatched openers never rescan the label.
+  let last: Map<number, number> | undefined;
   let depth = 1;
+  let code = 0;
+  let brackets = 0;
   for (let i = start + 1; i < token.length; i++) {
-    if (token[i] === "\\") {
+    if (token[i] === "`") {
+      if (!last) {
+        last = new Map();
+        for (const run of token.matchAll(/`+/gu)) last.set(run[0].length, run.index);
+      }
+      const first = i;
+      while (token[i + 1] === "`") i++;
+      let width = i - first + 1;
+      if (code) {
+        if (width === code) {
+          requireThat(brackets === 0);
+          code = 0;
+        }
+      } else {
+        // Core retries each suffix of an unmatched run as an opener.
+        while (width && (last.get(width) ?? -1) <= i) width--;
+        code = width;
+      }
+    } else if (code) {
+      if (token[i] === "[") brackets++;
+      if (token[i] === "]") requireThat(--brackets >= 0);
+    } else if (token[i] === "\\") {
       i++;
     } else if (token[i] === "[" || (token[i] === "]" && token[i - 1] === "\\")) {
       depth++;
@@ -208,6 +234,8 @@ function checkDestination(text: string, destination: Span, outer: Span, close?: 
   const start = destination.start - Number(angle);
   const end = destination.end + Number(angle);
   const inline = close !== undefined;
+  // Reference definitions also accept form feed between the destination and title.
+  const space = inline ? /[ \t\r\n]/u : /[ \t\r\n\f]/u;
   const limit = outer.end - Number(inline);
   requireThat(start >= outer.start && end <= limit);
   const prefix = text.slice(outer.start, start);
@@ -227,10 +255,10 @@ function checkDestination(text: string, destination: Span, outer: Span, close?: 
   else {
     for (let i = 0; i < raw.length; i++) {
       if (raw[i] === "\\" && !inline) i++;
-      else requireThat(!/[ \t\r\n]/u.test(raw[i]!));
+      else requireThat(!space.test(raw[i]!));
     }
   }
-  requireThat(end === limit || /[ \t\r\n]/u.test(text[end]!));
+  requireThat(end === limit || space.test(text[end]!));
   return label;
 }
 
