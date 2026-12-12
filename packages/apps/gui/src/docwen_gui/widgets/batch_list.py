@@ -1095,17 +1095,24 @@ class BatchList(QWidget):
         self._refresh_sort_button()
         self._rebuild()
 
-    def _on_status_changed(self, file_path: str, _status: str) -> None:
-        entry = self._vm.get_file_entry(file_path)
-        category = self._vm.get_file_display_category(file_path)
-        if entry is None or not category:
-            return
-        model = self._tabs[category].projection
-        if self._vm.entry_matches_filter(entry) != (file_path in model.rows):
-            self._rebuild(category)
-            return
-        model.refresh(file_path)
-        if file_path == self.get_current_file():
+    def _on_status_changed(self, paths: tuple[str, ...]) -> None:
+        # All rows have their final state. A filtered category needs at most one sort.
+        rebuilt: set[str] = set()
+        current = self.get_current_file()
+        for path in paths:
+            category = self._vm.get_file_display_category(path)
+            if not category or category in rebuilt:
+                continue
+            entry = self._vm.get_file_entry(path)
+            if entry is None:
+                continue
+            model = self._tabs[category].projection
+            if self._vm.entry_matches_filter(entry) != (path in model.rows):
+                self._rebuild(category)
+                rebuilt.add(category)
+            else:
+                model.refresh(path)
+        if not rebuilt and current in paths:
             self._refresh_details()
 
     def _on_filter_changed(self, _filter_key: str) -> None:

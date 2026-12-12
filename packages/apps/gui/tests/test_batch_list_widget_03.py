@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -31,6 +32,45 @@ from ._batch_list_widget_support import (
 
 
 class TestFilter:
+    @pytest.mark.parametrize("count", [10, 50])
+    def test_batch_status_reprojects_mtime_once_and_reads_external_changes(
+        self, widget: BatchList, vm: BatchListViewModel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int
+    ) -> None:
+        files = [tmp_path / f"{index}.docx" for index in range(count)]
+        for index, source in enumerate(files):
+            source.touch()
+            os.utime(source, (1700000000, 1700000000 + index))
+        paths, failed = _add_synthetic(vm, [str(source) for source in files])
+        assert not failed and len(paths) == count
+        vm.set_sort_state("mtime")
+        vm.set_status_filter("pending")
+        model = widget._tabs["document"].projection
+        assert list(model.rows) == paths
+
+        calls: list[Path] = []
+        original = Path.stat
+
+        def track(source: Path, *args, **kwargs):
+            if source.parent == tmp_path:
+                calls.append(source)
+            return original(source, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", track)
+        notifications: list[tuple[str, ...]] = []
+        vm.status_changed.connect(notifications.append)
+        with vm.batch_status_changes():
+            for path in paths:
+                vm.set_file_status(path, "processing", operation_id="batch")
+        assert notifications == [tuple(paths)]
+        assert not model.rows
+        assert calls == files
+
+        os.utime(files[0], (1700000100, 1700000100))
+        calls.clear()
+        vm.set_status_filter("processing")
+        assert list(model.rows) == paths[1:] + paths[:1]
+        assert calls == files
+
     def test_loaded_categories_survive_filter_and_single_category_has_no_tabs(self, qapp: QApplication) -> None:
         vm = BatchListViewModel()
         _add_synthetic(vm, ["/test/pending.docx"])

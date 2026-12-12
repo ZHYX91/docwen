@@ -18,7 +18,7 @@ State managed:
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -192,8 +192,8 @@ class BatchListViewModel(QObject):
     files_cleared = Signal()
     """Emitted when all files are cleared."""
 
-    status_changed = Signal(str, str)
-    """Emitted when file status changes (file_path, new_status)."""
+    status_changed = Signal(object)
+    """Publish changed paths after all row payloads are complete."""
 
     filter_changed = Signal(str)
     """Emitted when filter state changes (payload: filter_key)."""
@@ -228,6 +228,7 @@ class BatchListViewModel(QObject):
     ) -> None:
         super().__init__(parent)
         self._main_vm = main_vm
+        self._pending_status: dict[str, bool] | None = None
         self._entries: dict[str, tuple[str, BatchFileEntry]] = {}
         """Map file_path -> (category, BatchFileEntry)."""
         self._current_category: str = CATEGORY_ORDER[0]
@@ -525,6 +526,27 @@ class BatchListViewModel(QObject):
             return None
         return record[1]
 
+    @contextlib.contextmanager
+    def batch_status_changes(self) -> Iterator[None]:
+        """Defer projection until the outermost synchronous update finishes."""
+        if self._pending_status is not None:
+            yield
+            return
+        pending: dict[str, bool] = {}
+        self._pending_status = pending
+        try:
+            yield
+        finally:
+            self._pending_status = None
+            if pending:
+                self._publish_status(pending)
+
+    def _publish_status(self, changes: dict[str, bool]) -> None:
+        self.status_changed.emit(tuple(changes))
+        for path, pulse in changes.items():
+            if pulse:
+                self.pulse_requested.emit(path)
+
     def set_file_status(
         self,
         file_path: str,
@@ -566,14 +588,15 @@ class BatchListViewModel(QObject):
             entry.operation_id = operation_id
         entry.status = normalized_status
 
-        self.status_changed.emit(entry.file_path, normalized_status)
-
-        if (
+        pulse = (
             previous_status == "pending"
             and normalized_status == "processing"
             and should_pulse_processing_transition(len(self._entries))
-        ):
-            self.pulse_requested.emit(entry.file_path)
+        )
+        if self._pending_status is None:
+            self._publish_status({entry.file_path: pulse})
+        else:
+            self._pending_status[entry.file_path] = pulse
 
         return True
 
@@ -631,21 +654,12 @@ class BatchListViewModel(QObject):
     def reset_failed_files(self, file_paths: list[str]) -> list[str]:
         """Reset failed files back to pending state."""
         reset_files: list[str] = []
-        for path in file_paths:
-            normalized = path_key(path)
-            record = self._entries.get(normalized)
-            if record is None:
-                continue
-            _cat, entry = record
-            if entry.status != "failed":
-                continue
-            entry.clear_outcome()
-            entry.operation_id = None
-            entry.status = "pending"
-            reset_files.append(entry.file_path)
-        # Publish a coherent batch. An active filter can re-project once for all changes.
-        for path in reset_files:
-            self.status_changed.emit(path, "pending")
+        with self.batch_status_changes():
+            for path in file_paths:
+                entry = self.get_file_entry(path)
+                if entry is not None and entry.status == "failed":
+                    self.set_file_status(path, "pending")
+                    reset_files.append(entry.file_path)
         return reset_files
 
     # ── Category / Tab operations ──────────────────────────────────────

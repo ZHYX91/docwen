@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -204,7 +206,7 @@ class ExecutionPresenter(QObject):
             warning_messages = _result_warning_messages(result)
             completion_tone = "warning" if warning_messages else "success"
             merge_details = [item.message for item in result.diagnostics if item.code == "MERGE-SUMMARY"]
-            with self._task_history.batch_outcomes():
+            with self.batch_outcomes():
                 for index, path in enumerate(file_paths):
                     self.file_status(
                         path,
@@ -336,7 +338,7 @@ class ExecutionPresenter(QObject):
         total_count = int(context.get("total_count", len(file_paths) or 1))
         self._action_area_vm.hide_cancel()
         message = error_message or "Conversion failed"
-        with self._task_history.batch_outcomes():
+        with self.batch_outcomes():
             for path in file_paths:
                 self.file_status(
                     path,
@@ -395,7 +397,7 @@ class ExecutionPresenter(QObject):
         first_retained_failure: tuple[str, str, str] | None = None
 
         self._show_ocr_notice([r for r in results if isinstance(r, ConversionResult)], context)
-        with self._task_history.batch_outcomes():
+        with self.batch_outcomes():
             for index, file_path in enumerate(file_paths):
                 raw_result = results[index] if index < len(results) else None
                 if not isinstance(raw_result, ConversionResult):
@@ -602,6 +604,12 @@ class ExecutionPresenter(QObject):
             },
         )
 
+    @contextmanager
+    def batch_outcomes(self) -> Iterator[None]:
+        """Publish list and history updates once per execution callback."""
+        with self._task_history.batch_outcomes(), self._batch_list_vm.batch_status_changes():
+            yield
+
     def file_status(self, path: str, status: str, **values: Any) -> None:
         """Record task truth before projecting it into the editable list."""
         self._task_history.record(
@@ -643,7 +651,7 @@ class ExecutionPresenter(QObject):
         retained_paths = () if cancelled else result_output_paths(result, existing_only=True)
 
         entry_status = "cancelled" if cancelled else "failed"
-        with self._task_history.batch_outcomes():
+        with self.batch_outcomes():
             for path in file_paths:
                 self.file_status(
                     path,

@@ -65,7 +65,12 @@ class TestRuntimeRequestBinding:
         monkeypatch.setattr(window._requests, "batch", lambda **_kwargs: (request, context))
         monkeypatch.setattr(window, "_confirm_request_admission", lambda _request: True)
 
+        notifications: list[tuple[str, ...]] = []
+        window._batch_list_vm.status_changed.connect(notifications.append)
+        before_worker: list[tuple[bool, int]] = []
+
         def fail_thread_setup(**_kwargs: object) -> object:
+            before_worker.append((window._action_area_vm.cancel_visible, len(notifications)))
             raise RuntimeError("Batch QThread setup failed")
 
         monkeypatch.setattr("docwen_gui.qt_bridge.execution_supervisor.ExecutionThread", fail_thread_setup)
@@ -77,6 +82,8 @@ class TestRuntimeRequestBinding:
             options={},
         )
 
+        assert before_worker == [(True, 1)]
+        assert notifications == [tuple(paths), tuple(paths)]
         assert prepared == [(request, True)]
         assert released == [(request.request_id, reservation)]
         assert window._execution.threads == {}

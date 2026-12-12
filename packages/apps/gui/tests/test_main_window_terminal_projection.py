@@ -102,10 +102,11 @@ def test_execution_result_publishes_completed_with_output_path_atomically(
     observed: list[tuple[str, str]] = []
     summaries: list[dict] = []
 
-    def capture_terminal(file_path: str, status: str) -> None:
+    def capture_terminal(paths: tuple[str, ...]) -> None:
+        (file_path,) = paths
         entry = main_window._batch_list_vm.get_file_entry(file_path)
         assert entry is not None
-        observed.append((status, entry.output_path))
+        observed.append((entry.status, entry.output_path))
 
     main_window._batch_list_vm.status_changed.connect(capture_terminal)
     main_window.view_model.task_summary_changed.connect(summaries.append)
@@ -165,10 +166,11 @@ def test_execution_result_publishes_failure_payload_atomically(
     observed: list[tuple[str, str, str]] = []
     summaries: list[dict] = []
 
-    def capture_terminal(file_path: str, status: str) -> None:
+    def capture_terminal(paths: tuple[str, ...]) -> None:
+        (file_path,) = paths
         entry = main_window._batch_list_vm.get_file_entry(file_path)
         assert entry is not None
-        observed.append((status, entry.output_path, entry.error_message))
+        observed.append((entry.status, entry.output_path, entry.error_message))
 
     main_window._batch_list_vm.status_changed.connect(capture_terminal)
     main_window.view_model.task_summary_changed.connect(summaries.append)
@@ -334,6 +336,8 @@ def test_batch_result_publishes_one_aligned_operation_summary(
     )
     assert summaries == []
 
+    notifications: list[tuple[str, ...]] = []
+    main_window._batch_list_vm.status_changed.connect(notifications.append)
     main_window._results.finished(
         [
             ConversionResult(
@@ -358,6 +362,7 @@ def test_batch_result_publishes_one_aligned_operation_summary(
         _context(parent_id, paths, batch=True),
     )
 
+    assert notifications == [tuple(paths)]
     first_entry = main_window._batch_list_vm.get_file_entry(paths[0])
     second_entry = main_window._batch_list_vm.get_file_entry(paths[1])
     assert first_entry is not None
