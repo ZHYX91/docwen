@@ -1250,6 +1250,36 @@ def _publication_guard(entry: dict[str, Any]) -> Iterator[subprocess.Popen[bytes
             raise HousekeepingError("publication_guard_release_unconfirmed")
 
 
+def _verify_public_readback(state: dict[str, Any], producer: dict[str, Any]) -> None:
+    """Distinguish the anonymous v3 byte readback from a publish checkpoint."""
+    creation = state.get("draftCreationId")
+    basis = state.get("creationBasis")
+    if (
+        state.get("downloadAccess") != "anonymous"
+        or not isinstance(creation, str)
+        or not re.fullmatch("[0-9a-f]{32}", creation)
+        or basis not in ("created", "observed")
+    ):
+        raise HousekeepingError("publication_readback_incomplete")
+    if state["artifactId"] == producer["artifactId"] or state["artifactDigest"] == producer["artifactDigest"]:
+        raise HousekeepingError("publication_artifact_identity_conflict")
+    # A standalone verify observes the public release without acceptance
+    # arguments. A bound recheck of an existing release can also be observed.
+    if basis == "observed" and "acceptanceArtifactId" not in state and "acceptanceArtifactDigest" not in state:
+        return
+    acceptance = state.get("acceptanceArtifactId")
+    digest = state.get("acceptanceArtifactDigest")
+    if (
+        type(acceptance) is not int
+        or acceptance <= 0
+        or acceptance in (state["artifactId"], producer["artifactId"])
+        or not isinstance(digest, str)
+        or not re.fullmatch("sha256:[0-9a-f]{64}", digest)
+        or digest in (state["artifactDigest"], producer["artifactDigest"])
+    ):
+        raise HousekeepingError("publication_acceptance_identity_invalid")
+
+
 def _published_candidate_boundary(
     target: Path, *, workspace: Path, receipt: Path, artifact_id: int, artifact_digest: str
 ) -> tuple[Path, str, dict[str, int]]:
@@ -1261,6 +1291,7 @@ def _published_candidate_boundary(
         raise HousekeepingError("publication_receipt_not_plain")
     from scripts.release.publication_contract import (
         MANIFEST_NAME,
+        SCHEMA,
         SOURCE_ROOT,
         PublicationError,
         file_identity,
@@ -1312,6 +1343,8 @@ def _published_candidate_boundary(
         )
     except (PublicationError, KeyError, TypeError, ValueError) as exc:
         raise HousekeepingError("publication_asset_changed") from exc
+    if manifest["schema"] == SCHEMA:
+        _verify_public_readback(state, manifest["client"]["producer"])
     ids: set[int] = set()
     for name, identity in publication_assets(target, manifest).items():
         record = assets[name]

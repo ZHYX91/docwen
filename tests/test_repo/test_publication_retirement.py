@@ -17,6 +17,28 @@ from tools.workspace_root import initialize_workspace
 
 pytestmark = pytest.mark.unit
 ARTIFACT = {"expected_artifact_id": 124, "expected_artifact_digest": "sha256:" + "b" * 64}
+ACCEPTANCE = {"acceptanceArtifactId": 80, "acceptanceArtifactDigest": "sha256:" + "c" * 64}
+CREATED = {**ACCEPTANCE, "creationBasis": "created"}
+MISSING = object()
+READBACK_CASES = {
+    "created": CREATED,
+    "observed-bound": ACCEPTANCE,
+    "missing-download": {"downloadAccess": MISSING},
+    "authenticated": {"downloadAccess": "authenticated"},
+    "missing-creation": {"draftCreationId": MISSING},
+    "malformed-creation": {"draftCreationId": "A" * 32},
+    "missing-basis": {"creationBasis": MISSING},
+    "unknown-basis": {"creationBasis": "inferred"},
+    "created-unbound": {"creationBasis": "created"},
+    "observed-id-only": {"acceptanceArtifactId": ACCEPTANCE["acceptanceArtifactId"]},
+    "observed-digest-only": {"acceptanceArtifactDigest": ACCEPTANCE["acceptanceArtifactDigest"]},
+    "observed-null-binding": {"acceptanceArtifactId": None, "acceptanceArtifactDigest": None},
+    "acceptance-boolean": {**CREATED, "acceptanceArtifactId": True},
+    "acceptance-zero": {**CREATED, "acceptanceArtifactId": 0},
+    "acceptance-bad-digest": {**CREATED, "acceptanceArtifactDigest": "sha256:" + "C" * 64},
+    "acceptance-candidate-id": {**CREATED, "acceptanceArtifactId": ARTIFACT["expected_artifact_id"]},
+    "acceptance-candidate-digest": {**CREATED, "acceptanceArtifactDigest": ARTIFACT["expected_artifact_digest"]},
+}
 
 
 class NativeGuard:
@@ -58,6 +80,9 @@ class NativeGuard:
     "fault",
     [
         "none",
+        *READBACK_CASES,
+        "acceptance-producer-id",
+        "acceptance-producer-digest",
         "missing-id",
         "duplicate-id",
         "zero-release",
@@ -114,10 +139,27 @@ def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault)
         "provenance": "verified",
         "pending": None,
         "stage": "verified",
+        "downloadAccess": "anonymous",
+        "draftCreationId": "1a" * 16,
+        "creationBasis": "observed",
+        "releaseUrl": f"https://github.com/{manifest['repository']}/releases/tag/{manifest['version']}",
         "assets": assets,
     }
     client = manifest["client"]["asset"]
-    if fault == "missing-id":
+    if fault in READBACK_CASES:
+        for field, value in READBACK_CASES[fault].items():
+            if value is MISSING:
+                del state[field]
+            else:
+                state[field] = value
+    elif fault in {"acceptance-producer-id", "acceptance-producer-digest"}:
+        producer = manifest["client"]["producer"]
+        state.update(CREATED)
+        if fault == "acceptance-producer-id":
+            state["acceptanceArtifactId"] = producer["artifactId"]
+        else:
+            state["acceptanceArtifactDigest"] = producer["artifactDigest"]
+    elif fault == "missing-id":
         del assets[client]["id"]
     elif fault == "duplicate-id":
         assets[client]["id"] = assets[contract.CHECKSUM_NAME]["id"]
@@ -182,8 +224,9 @@ def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault)
         (workspace / "diagnostics" / "old.progress.json").write_text(
             json.dumps({"schema": "docwen.housekeeping-progress.v1", "pending": {"path": str(target)}})
         )
+    success = {"none", "created", "observed-bound"}
     if not fault.startswith("handshake-") and fault not in {
-        "none",
+        *success,
         "active-apply",
         "lease-apply",
         "owner-change",
@@ -197,7 +240,7 @@ def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault)
     else:
         saved = workspace_cleanup.plan_published_candidate(target, receipt, **ARTIFACT)
         assert saved is not None and len(guards) == 1 and guards[0].stdin.closed
-        if fault == "none":
+        if fault in success:
             return
         if fault == "active-apply":
             held = False
