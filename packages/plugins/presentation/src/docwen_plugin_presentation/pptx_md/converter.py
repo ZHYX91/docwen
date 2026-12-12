@@ -25,6 +25,7 @@ import uuid
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from docwen_core.errors import CancellationRequested
 from docwen_core.markdown_utils import encode_markdown_table_cell
 from docwen_core.text.markdown_literal import escape_markdown_literal
 from docwen_core.text.ocr import report_ocr_outcome
@@ -117,6 +118,8 @@ class PptxToMarkdownConverter:
                 source_path_for_naming=naming_path,
                 request_policy=request_policy,
             )
+        except CancellationRequested:
+            raise
         except Exception as exc:
             context.logger.error(f"PPTX→MD conversion failed: {exc}")
             from docwen_core.models.result import ConversionErrorInfo

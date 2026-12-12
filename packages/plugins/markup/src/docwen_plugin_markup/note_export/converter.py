@@ -26,6 +26,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from docwen_core.errors import CancellationRequested
 from docwen_core.text.placeholders import restore_placeholders
 from docwen_plugin_markup.markdown_resources import MarkdownResourceWriter
 
@@ -140,6 +141,8 @@ class EnexToMarkdownConverter:
                 image_link_style=image_link_style,
                 yaml_key_labels=yaml_key_labels,
             )
+        except CancellationRequested:
+            raise
         except Exception as exc:
             context.logger.error(f"ENEX→MD conversion failed: {exc}")
             from docwen_core.models.result import ConversionErrorInfo

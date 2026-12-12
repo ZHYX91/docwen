@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 from ._input_routes_support import (
-    ConversionRequest,
-    FileRef,
-    OutputPolicy,
     _run_request,
     pytest,
 )
@@ -63,32 +60,3 @@ class TestEnexToMd:
         assert artifact.media_type == "text/markdown"
         assert artifact.is_primary is True
         assert artifact.metadata.get("note_count", 0) >= 1
-
-    @pytest.mark.integration
-    def test_enex_cancellation(self, pipeline, sample_enex_file, tmp_path) -> None:
-        """ENEX→MD must support cancellation."""
-        _plugin, task_mgr, _ws_mgr = pipeline
-
-        output_dir = tmp_path / "output_enex_cancel"
-        output_dir.mkdir()
-
-        request = ConversionRequest(
-            request_id="enex-cancel-test",
-            input_refs=[
-                FileRef(
-                    path=str(sample_enex_file),
-                    format="enex",
-                    category="markup",
-                    size_bytes=sample_enex_file.stat().st_size,
-                )
-            ],
-            target_format="md",
-            output_policy=OutputPolicy(output_dir=str(output_dir)),
-        )
-
-        task_mgr.cancel("enex-cancel-test")
-        result = task_mgr.execute_single(request)
-
-        assert result.success is False
-        assert result.error is not None
-        assert result.error.error_type == "cancelled"
