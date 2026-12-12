@@ -151,7 +151,37 @@ function metrics(value: unknown): StagedBundle["metrics"] {
     fields(value, ["duration_ms", "input_bytes", "output_bytes"], [], "metrics", invalid);
   // Service counters may include intermediates. Only captured files prove delivered bytes.
   if (!natural(duration_ms) || !natural(input_bytes) || !natural(output_bytes)) throw invalid("Invalid task metrics.");
-  return { duration_ms, input_bytes, output_bytes };
+  return Object.freeze({ duration_ms, input_bytes, output_bytes });
+}
+
+function deeplyFrozen(value: unknown): boolean {
+  return value === null || typeof value !== "object" ||
+    (Object.isFrozen(value) && Object.values(value).every(deeplyFrozen));
+}
+
+/** Reuse the decoder's frozen graph. Copy mutable metadata without freezing caller objects. */
+function snapshot<T>(value: T): T {
+  if (value === null || typeof value !== "object" || deeplyFrozen(value)) return value;
+  const copy = Array.isArray(value) ? value.map(snapshot) :
+    Object.fromEntries(Object.entries(value).map(([key, child]) => [key, snapshot(child)]));
+  return Object.freeze(copy) as T;
+}
+
+/** Freezing a Map leaves its internal entries writable. Only expose read operations. */
+function readonlyCaptures(captures: Map<string, Capture>): ReadonlyMap<string, Capture> {
+  const view: ReadonlyMap<string, Capture> = {
+    size: captures.size,
+    get: key => captures.get(key),
+    has: key => captures.has(key),
+    entries: () => captures.entries(),
+    keys: () => captures.keys(),
+    values: () => captures.values(),
+    [Symbol.iterator]: () => captures.entries(),
+    forEach(callback, thisArg) {
+      for (const [key, value] of captures) callback.call(thisArg, value, key, view);
+    },
+  };
+  return Object.freeze(view);
 }
 
 /** Validate even a late terminal without touching the stage or consulting cancellation state. */
@@ -168,7 +198,7 @@ export function validateCompleted(
   const ids = new Set(bundle.artifacts.map(item => item.artifact_id));
   const messages = diagnostics(completed.diagnostics, request.inputs, ids, sourceLength ?? (() => NaN));
   output(bundle, context, messages);
-  return { bundle, diagnostics: messages, metrics: counters };
+  return Object.freeze({ bundle: snapshot(bundle), diagnostics: snapshot(messages), metrics: counters });
 }
 
 /** Only the host can resolve locators, retain private copies and authorize final publication. */
@@ -190,18 +220,18 @@ export async function captureValidated(
   const root = stage.root;
   for (const item of validated.bundle.artifacts) {
     signal.throwIfAborted();
-    const copy = await stage.capture(item.locator, item.size_bytes, signal);
+    const captured = await stage.capture(item.locator, item.size_bytes, signal);
     signal.throwIfAborted();
-    if (stage.root !== root || !copy || typeof copy.identity !== "string" || !copy.identity ||
-      identities.has(copy.identity) || !copy.handle || typeof copy.handle !== "object" || handles.has(copy.handle) ||
-      copy.bytes !== item.size_bytes || copy.sha256 !== item.sha256) {
+    if (!captured) throw invalid("Missing captured artifact.");
+    const { identity, bytes, sha256, handle } = captured;
+    if (stage.root !== root || typeof identity !== "string" || !identity ||
+      identities.has(identity) || !handle || typeof handle !== "object" || handles.has(handle) ||
+      bytes !== item.size_bytes || sha256 !== item.sha256) {
       throw invalid("Captured artifact identity, size or digest mismatch.");
     }
-    identities.add(copy.identity);
-    handles.add(copy.handle);
-    captures.set(item.artifact_id, Object.freeze({
-      identity: copy.identity, bytes: copy.bytes, sha256: copy.sha256, handle: copy.handle,
-    }));
+    identities.add(identity);
+    handles.add(handle);
+    captures.set(item.artifact_id, Object.freeze({ identity, bytes, sha256, handle }));
   }
-  return { ...validated, captures };
+  return Object.freeze({ ...validated, captures: readonlyCaptures(captures) });
 }

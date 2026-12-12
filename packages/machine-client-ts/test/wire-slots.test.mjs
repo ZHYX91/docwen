@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { validateRequest, validateResult } from "../dist/wire.js";
+
+const fixture = name => JSON.parse(readFileSync(
+  new URL("../../../contracts/fixtures/valid/machine." + name + ".json", import.meta.url)));
+const [source] = fixture("source-proofread-capability.response").result.capabilities;
+const [pdf] = fixture("capability-list.response").result.capabilities;
+const [optimizer] = fixture("optimization-capability.response").result.capabilities;
+const [, { result: { capabilities: [resolved] } }, resolvedPlan] = fixture("resolved-numbering.trace");
+const [scan] = fixture("task-lifecycle.trace");
+
+function plan(cap, inputs, options = {}) {
+  validateRequest({ ...scan, params: { ...scan.params, capability_id: cap.capability_id, inputs, options } }, "2.0", cap);
+}
+const note = { ...scan.params.inputs[0], logical_path: "note.md", kind: "document", media_type: "text/markdown" };
+
+test("the resolved route cannot be replaced with a similarly named source route", () => {
+  plan(source, [note]);
+  validateRequest(resolvedPlan, "2.0", resolved);
+  const renamed = { ...source, capability_id: resolved.capability_id };
+  assert.throws(() => plan(renamed, [note]));
+  assert.throws(() => plan(resolved, [note]));
+  assert.throws(() => plan(resolved, resolvedPlan.params.inputs.slice(0, 1)));
+  const optional = structuredClone(resolved);
+  optional.input_shape.slots[1].min_items = 0;
+  assert.throws(() => plan(optional, resolvedPlan.params.inputs.slice(0, 1)));
+});
+
+test("a known operation cannot gain a role, media type, relaxed bound, or new input kind", () => {
+  for (const patch of [
+    { kind: "document" }, { role: "bibliography" }, { min_items: 0 }, { max_items: 2 },
+    { media_types: ["application/pdf", "text/plain"] }, { media_types: ["text/plain"] },
+  ]) {
+    const changed = structuredClone(pdf);
+    const slot = Object.assign(changed.input_shape.slots[0], patch);
+    const item = { ...scan.params.inputs[0], role: slot.role, kind: slot.kind, media_type: slot.media_types[0] };
+    assert.throws(() => plan(changed, [item]));
+  }
+  const invented = structuredClone(pdf);
+  invented.input_shape.slots.push(source.input_shape.slots[1]);
+  assert.throws(() => plan(invented, scan.params.inputs));
+  assert.throws(() => plan({ ...pdf, operation: "inspect" }, scan.params.inputs));
+});
+
+test("merge verifies its minimum and the complete advertised media set independent of order", () => {
+  const media_types = ["image/tiff", ...source.input_shape.slots[1].media_types];
+  const slot = { role: "source", kind: "resource", media_types, min_items: 2 };
+  const merge = { ...pdf, operation: "merge", capability_id: "merge.images.to_tiff", options_schema: {},
+    input_shape: { slots: [slot], undeclared_roles: "reject" } };
+  const images = media_types.map((media_type, i) =>
+    ({ ...scan.params.inputs[0], input_id: "image" + i, logical_path: "image" + i, media_type }));
+  plan(merge, images);
+  assert.throws(() => plan(merge, images.slice(0, 1)));
+  slot.min_items = 1;
+  assert.throws(() => plan(merge, images.slice(0, 1)));
+});
+
+test("unknown capabilities do not block known ones or confer new permissions", () => {
+  const extra = { ...pdf, capability_id: "convert.future.to_markdown" };
+  validateResult("capability/list", { capabilities: [extra, pdf] }, {}, "2.0");
+  validateRequest(scan, "2.0", pdf);
+  assert.throws(() => plan(extra, scan.params.inputs));
+  const input = { ...note, media_type: optimizer.input_shape.slots[0].media_types[0] };
+  plan(optimizer, [input]);
+  assert.throws(() => plan({ ...optimizer, optimization_id: "other" }, [input]));
+  assert.throws(() => plan({ ...optimizer, capability_id: "convert.docx.to_markdown" }, [input]));
+});
+
+test("discovery enforces resolved and source slot invariants before route selection", () => {
+  const discover = cap => validateResult("capability/list", { capabilities: [cap] }, {}, "2.0");
+  assert.throws(() => discover({ ...source, capability_id: resolved.capability_id }));
+  for (const key of ["remove_numbering", "add_numbering", "numbering_scheme", "heading_numbering_render_mode"]) {
+    const mixed = structuredClone(resolved);
+    mixed.options_schema.properties[key] = { type: "boolean" };
+    assert.throws(() => discover(mixed));
+  }
+  for (const mutate of [
+    slots => slots.shift(),
+    slots => { slots[0].min_items = 0; },
+    slots => { slots[1].kind = "document"; },
+  ]) {
+    const changed = structuredClone(source);
+    mutate(changed.input_shape.slots);
+    assert.throws(() => discover(changed));
+  }
+});
+
+test("new subschemas are local to the selected capability", () => {
+  for (const future of [
+    { oneOf: [{ type: "string" }, { type: "integer" }] },
+    { type: ["string", "null"] }, { anyOf: [{ const: 1 }, { const: "a" }] },
+    { type: "array", items: { $ref: "#/$defs/entry" }, default: [] },
+    { type: "object", properties: { union: { oneOf: [true, false] } }, additionalProperties: false },
+    { type: "string", format: "bcp47" },
+  ]) {
+    const other = structuredClone(source);
+    other.options_schema.properties.locale = future;
+    validateResult("capability/list", { capabilities: [other, pdf] }, {}, "2.0");
+    assert.throws(() => plan(other, [note]));
+    validateRequest(scan, "2.0", pdf);
+  }
+  for (const malformed of [{oneOf: []}, {oneOf: [null]}, {type: "unknown"}, {type: ["string", 2]}]) {
+    const other = structuredClone(source);
+    other.options_schema.properties.locale = malformed;
+    assert.throws(() => validateResult("capability/list", { capabilities: [other] }, {}, "2.0"));
+  }
+});

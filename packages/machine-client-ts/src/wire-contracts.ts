@@ -1,3 +1,4 @@
+import { MachineError } from "./session-errors.js";
 import type { Capability, JsonObject, JsonValue } from "./types.js";
 import { array, check, distinct, enumeration, object, text, uint } from "./wire-values.js";
 
@@ -139,5 +140,8 @@ export function validateProofreading(request: JsonObject, effective?: JsonObject
     for (const [key, value] of Object.entries(request)) check(effective[key] === value);
   }
   const settings = effective ?? request;
-  if (Object.keys(settings).length === 4) check(Object.values(settings).includes(true));
+  if (Object.keys(settings).length === 4 && !Object.values(settings).includes(true)) {
+    check(!effective);
+    throw new MachineError("rpc", "task/plan", "proofread_no_rules_enabled", false, "invalid_request");
+  }
 }

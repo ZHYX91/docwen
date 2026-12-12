@@ -26,6 +26,7 @@ export class Transport {
   private readonly issues: string[] = [];
   private writing: Promise<void> = Promise.resolve();
   private closing = false;
+  private writeFailure?: MachineError;
   private eof = false;
   private stderrEnded = false;
   private exited = false;
@@ -125,7 +126,11 @@ export class Transport {
       this.sent = true;
       return this.owner.write(frame);
     });
-    this.writing = written.catch(error => this.report(fault(error, "write", "transport")));
+    this.writing = written.catch(error => {
+      const failure = fault(error, "write", "transport");
+      if (failure.phase === "write") this.writeFailure = failure;
+      this.report(failure);
+    });
     return written;
   }
 
@@ -142,6 +147,7 @@ export class Transport {
     const drain = Promise.all([this.exit, this.streams]);
     const shutdown = async () => {
       await this.writing;
+      if (this.writeFailure) throw this.writeFailure;
       if (normal.signal.aborted) return;
       await this.owner.endInput();
       await drain;
@@ -151,7 +157,7 @@ export class Transport {
       await bounded(shutdown(), this.options.closeTimeoutMs, "close");
     } catch (error) {
       normal.abort();
-      this.report(fault(error, "close", "transport"));
+      if (error !== this.writeFailure) this.report(fault(error, "close", "transport"));
       const forced = new AbortController();
       this.terminated = true;
       const terminate = async () => {

@@ -20,33 +20,30 @@ const fields = new Map([
   ["string", "pattern minLength maxLength"],
 ]);
 
-// Discovery verifies structure, but a newer constraint on one route cannot
-// make the other routes unusable. Selection must understand every constraint.
-function schema(value: unknown, selected: boolean): JsonObject {
+// Discovery verifies schema structure without interpreting a newer vocabulary.
+// Type-less constraints, union types and boolean subschemas can be well-formed
+// even though this client cannot execute an operation using them.
+function discover(value: unknown): void {
+  if (typeof value === "boolean") return;
   const rule = object(value);
-  const specific = fields.get(text(rule.type));
-  check(specific !== undefined);
-  const allowed = new Set((common + " " + specific).split(" "));
-  if (selected) for (const key of Object.keys(rule)) check(allowed.has(key));
+  if (rule.type !== undefined) {
+    const types = Array.isArray(rule.type) ? strings(rule.type, 1) : [text(rule.type)];
+    for (const type of types) check(type === "null" || fields.has(type));
+  }
+  if (rule.properties !== undefined) {
+    for (const child of Object.values(object(rule.properties))) discover(child);
+  }
+  if (rule.items !== undefined) discover(rule.items);
+  if (rule.additionalProperties !== undefined) discover(rule.additionalProperties);
+  if (rule.required !== undefined) strings(rule.required);
+  for (const key of ["allOf", "oneOf", "anyOf"]) {
+    if (rule[key] !== undefined) for (const child of array(rule[key], 1)) discover(child);
+  }
+  if (rule.enum !== undefined) array(rule.enum, 1);
   if (rule.format !== undefined) text(rule.format);
-  if (rule.$schema !== undefined) {
-    const dialect = text(rule.$schema);
-    if (selected) check(dialect === "https://json-schema.org/draft/2020-12/schema");
-  }
-  if (rule.type === "object") {
-    const properties = object(rule.properties === undefined ? {} : rule.properties);
-    if (rule.required !== undefined) {
-      for (const key of strings(rule.required)) check(Object.hasOwn(properties, key));
-    }
-    if (rule.additionalProperties !== false) schema(rule.additionalProperties, selected);
-    for (const property of Object.values(properties)) schema(property, selected);
-  }
-  if (rule.type === "array") schema(rule.items, selected);
+  if (rule.$schema !== undefined) text(rule.$schema);
   if (rule.uniqueItems !== undefined) check(typeof rule.uniqueItems === "boolean");
-  if (rule.pattern !== undefined) {
-    const pattern = text(rule.pattern, 0);
-    if (selected) check(patterns.has(pattern));
-  }
+  if (rule.pattern !== undefined) text(rule.pattern, 0);
   for (const [low, high] of [["minLength","maxLength"], ["minItems","maxItems"], ["minimum","maximum"]] as const) {
     const min = rule[low], max = rule[high];
     for (const bound of [min, max]) if (bound !== undefined) {
@@ -55,6 +52,24 @@ function schema(value: unknown, selected: boolean): JsonObject {
     }
     if (min !== undefined && max !== undefined) check(Number(min) <= Number(max));
   }
+}
+
+// Selection must understand every constraint before sending a plan.
+function requireSupported(value: unknown): void {
+  const rule = object(value);
+  const specific = fields.get(text(rule.type));
+  check(specific !== undefined);
+  const allowed = new Set((common + " " + specific).split(" "));
+  for (const key of Object.keys(rule)) check(allowed.has(key));
+  if (rule.$schema !== undefined) check(rule.$schema === "https://json-schema.org/draft/2020-12/schema");
+  if (rule.pattern !== undefined) check(patterns.has(text(rule.pattern, 0)));
+  if (rule.type === "object") {
+    const properties = object(rule.properties ?? {});
+    for (const key of strings(rule.required ?? [])) check(Object.hasOwn(properties, key));
+    if (rule.additionalProperties !== false) requireSupported(rule.additionalProperties);
+    for (const property of Object.values(properties)) requireSupported(property);
+  }
+  if (rule.type === "array") requireSupported(rule.items);
   if (rule.const !== undefined) matches(rule.const, rule);
   if (rule.enum !== undefined) {
     const values = distinct(array(rule.enum, 1));
@@ -64,7 +79,6 @@ function schema(value: unknown, selected: boolean): JsonObject {
     }
   }
   if (rule.default !== undefined) matches(rule.default, rule);
-  return rule;
 }
 
 function matches(value: JsonValue, rule: JsonObject, testEnum = true): void {
@@ -119,9 +133,12 @@ export const bound = "convert.markdown_bound.to_docx";
 export function validateSchema(value: unknown, selected = false): void {
   // Some v2 traces use {} to advertise no named options. Do not infer caller permissions.
   if (!Object.keys(object(value)).length) return;
-  const rule = schema(value, selected);
+  const rule = object(value);
   check(rule.type === "object" && rule.additionalProperties === false);
-  object(rule.properties);
+  const properties = object(rule.properties);
+  discover(rule);
+  for (const key of strings(rule.required ?? [])) check(Object.hasOwn(properties, key));
+  if (selected) requireSupported(rule);
 }
 
 // Core supplies these even though callers may not request them.

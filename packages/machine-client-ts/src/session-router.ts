@@ -20,6 +20,12 @@ type Task = {
   sent?: boolean; id?: string; cancel?: Promise<JsonObject>; ended?: boolean;
 };
 
+const queryCodes = new Map<string, Set<string>>([
+  ["file/inspect", new Set(["file_not_found", "file_unreadable", "input_integrity_mismatch", "query_unavailable"])],
+  ["health/check", new Set(["capability_unavailable", "query_unavailable"])],
+  ["resource/list", new Set(["resource_invalid", "resource_unavailable", "capability_unavailable", "query_unavailable"])],
+]);
+
 export class Router {
   readonly transport: Transport;
   terminal: Terminal | undefined;
@@ -28,13 +34,17 @@ export class Router {
   private readonly tasks = new Set<string>();
   private readonly pending = new Map<string, Pending>();
   private cancelling = false;
+  private readonly interrupted = deferred<never>();
   progressPending = false;
 
   constructor(
     owner: Owner, private readonly options: SessionOptions,
     private readonly check: () => void, private readonly fail: (error: MachineError) => void,
   ) {
-    this.transport = new Transport(owner, options, fail, message => this.receive(message));
+    this.transport = new Transport(owner, options, error => {
+      this.interrupted.reject(error);
+      fail(error);
+    }, message => this.receive(message));
   }
 
   async call(method: string, params: JsonObject, capability?: Capability, prepare?: () => Promise<void>): Promise<JsonObject> {
@@ -81,8 +91,8 @@ export class Router {
         ? new MachineError("negotiation", method, "incompatible_protocol", false, undefined, undefined,
             undefined, false, Object.freeze({ sent_protocol: params.protocol!, received_protocol: data.received_protocol!,
               supported_protocol: data.supported_protocol!, server: data.server! }))
-        : data?.code === "resource_unavailable" && method === "resource/list"
-          ? new MachineError("rpc", method, "resource_unavailable")
+        : typeof data?.code === "string" && queryCodes.get(method)?.has(data.code)
+          ? new MachineError("rpc", method, data.code)
           : remoteFailure(method, data?.task_error as JsonObject | undefined);
       if (method === "task/execute") {
         this.terminal = undefined;
@@ -174,7 +184,11 @@ export class Router {
   private cancel(task: Task) {
     if (!task.id || task.ended || task.cancel) return;
     task.cancel = this.call("task/cancel", { task_id: task.id });
-    void task.cancel.catch(error => this.fail(fault(error, "task/cancel", "protocol")));
+    void task.cancel.catch(error => {
+      const failure = fault(error, "task/cancel", "protocol");
+      this.interrupted.reject(failure);
+      this.fail(failure);
+    });
   }
 
   interrupt() {
@@ -190,7 +204,7 @@ export class Router {
       await task.done.promise.catch(() => {});
       await task.cancel;
     };
-    await bounded(wait(), this.options.cancelGraceMs, "cancel");
+    await bounded(Promise.race([wait(), this.interrupted.promise]), this.options.cancelGraceMs, "cancel");
   }
 
   dispose() {

@@ -34,7 +34,7 @@ test("DOCX validation requires a complete nonempty selection and preserves expli
   const active = { ...off, enable_typos_rule: true };
   plan(validate, {}, active);
   plan(validate, { enable_symbol_pairing: false }, active);
-  assert.throws(() => plan(validate, off));
+  assert.throws(() => plan(validate, off), { code: "proofread_no_rules_enabled", remoteCategory: "invalid_request" });
   for (const bad of [{}, { enable_typos_rule: true }, off, { ...active, enable_sensitive_word: 0 }]) {
     assert.throws(() => plan(validate, {}, bad));
   }

@@ -1,3 +1,4 @@
+import { validateSlots } from "./wire-slots.js";
 import { diagnostics } from "./bundle.js";
 import type { Capability, InputHandle, JsonObject, View } from "./types.js";
 import { analyze, bound, validateSchema } from "./wire-options.js";
@@ -67,6 +68,17 @@ export function capability(value: unknown, view: View): Capability {
   }));
   if (item.limitations !== undefined) diagnostics(item.limitations, []);
   const result = item as Capability;
+  if (id === "convert.markdown.to_docx") {
+    validateSlots(result);
+    const properties = object(result.options_schema.properties ?? {});
+    for (const key of ["remove_numbering", "add_numbering", "numbering_scheme", "heading_numbering_render_mode"]) {
+      check(!Object.hasOwn(properties, key));
+    }
+  } else {
+    const slots = result.input_shape.slots;
+    check(slots.some(slot => slot.role === "source" && slot.min_items >= 1));
+    check(slots.every(slot => slot.role === "source" || slot.kind === "resource"));
+  }
   if (id !== bound && id !== analyze) {
     const keys = object(result.options_schema.properties ?? {});
     check(!Object.hasOwn(keys, "resource_bindings") && !Object.hasOwn(keys, "source_segments"));
@@ -81,15 +93,7 @@ export function capability(value: unknown, view: View): Capability {
     if (id === bound) allowed.add("proofread");
     check(Object.keys(object(schema.properties)).every(key => allowed.has(key)));
     check(view === "2.1" && item.operation === (id === analyze ? "inspect" : "convert"));
-    const slots = result.input_shape.slots;
-    const source = slots.find(slot => slot.role === "source");
-    check(source && source.kind === "document" && source.min_items === 1 && source.max_items === 1 &&
-      source.media_types.length === 1 && source.media_types[0] === "text/markdown");
-    const linked = slots.find(slot => slot.role === "linked_resource");
-    if (id === analyze) check(slots.length === 1);
-    else check(slots.length === 2 && linked && linked.kind === "resource" && linked.min_items === 0 &&
-      linked.max_items === 255 && linked.media_types.length === 5 &&
-      linked.media_types.every(type => ["image/png","image/jpeg","image/gif","image/bmp","image/webp"].includes(type)));
+    validateSlots(result);
     const output = result.output_shape;
     check(output.cardinality === "one" && output.artifact_kinds.length === 1 && output.artifact_kinds[0] === "document" &&
       !output.relation_types.length && !output.relation_payloads?.length && result.output_media_types.length === 1 &&
@@ -100,6 +104,7 @@ export function capability(value: unknown, view: View): Capability {
 }
 
 export function validateInputs(value: unknown, cap: Capability): readonly InputHandle[] {
+  validateSlots(cap);
   check(cap.availability !== "unavailable" && !cap.dependencies?.some(dep => dep.required && !dep.available));
   const inputs = array(value, 1).map(input);
   distinct(inputs.map(item => item.input_id));

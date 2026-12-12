@@ -68,7 +68,7 @@ test("late completions still require valid metadata, without stage access or can
   const { stage, signal, ...validation } = context;
   controller.abort();
   const result = validateCompleted(completed, validation);
-  assert.equal(result.bundle, completed.bundle);
+  assert.deepEqual(result.bundle, completed.bundle);
   assert.deepEqual(result.metrics, completed.metrics);
   assert.deepEqual(result.diagnostics, completed.diagnostics);
   assert.ok(!("captures" in result));
@@ -86,6 +86,66 @@ test("capture authenticates every private copy including empty OCR pages", async
   assert.equal(result.captures.size, bundle.artifacts.length);
   assert.equal(result.captures.get("fragment.page.2").bytes, 0);
   assert.deepEqual(result.diagnostics, completed.diagnostics);
+});
+
+test("published metadata and capture map are immutable while opaque handles stay host-owned", async () => {
+  const { completed, context, bundle } = scenario(true);
+  const originals = [];
+  const captureFile = context.stage.capture;
+  context.stage.capture = async (...args) => {
+    const copy = await captureFile(...args);
+    originals.push(copy);
+    return copy;
+  };
+  Object.freeze(bundle); // A shallow freeze alone must not hide mutable children.
+  const validated = validateCompleted(completed, context);
+  assert.ok(Object.isFrozen(validated));
+  const id = bundle.artifacts[0].artifact_id;
+  const locator = bundle.artifacts[0].locator;
+  bundle.artifacts[0].locator = "replacement";
+  completed.diagnostics[0].message = "replacement";
+  completed.metrics.output_bytes = 0;
+  const result = await captureValidated(validated, context.stage, context.signal);
+  assert.equal(result.bundle.artifacts[0].locator, locator);
+  assert.equal(result.diagnostics[0].message, "No page");
+  assert.ok(result.metrics.output_bytes > 0);
+  const { captures } = result;
+  const first = captures.get(id);
+  assert.ok(captures.has(id));
+  assert.equal(first.handle, originals[0].handle);
+  assert.equal(Object.isFrozen(first.handle), false);
+  first.handle[0] = 42;
+  assert.equal(originals[0].handle[0], 42);
+  originals[0].bytes = -1;
+  assert.equal(first.bytes, bundle.artifacts[0].size_bytes);
+  for (const mutate of [
+    () => result.captures = new Map(),
+    () => result.bundle.artifacts[0].locator = "other",
+    () => result.bundle.relations[0].page_fragment.page_index++,
+    () => result.bundle.entries.pop(),
+    () => result.diagnostics[0].message = "other",
+    () => result.metrics.input_bytes++,
+    () => first.sha256 = "",
+    () => first.handle = {},
+    () => captures.get = () => null,
+    () => captures.set(id, null),
+    () => captures.delete(id),
+    () => captures.clear(),
+    () => Map.prototype.clear.call(captures),
+  ]) assert.throws(mutate, TypeError);
+
+  const observed = [];
+  captures.forEach(function (value, key, map) {
+    assert.equal(this, observed);
+    assert.equal(map, captures);
+    this.push([key, value]);
+  }, observed);
+  assert.deepEqual(observed, [...captures]);
+  assert.deepEqual([...captures.keys()], bundle.artifacts.map(item => item.artifact_id));
+  assert.deepEqual([...captures.values()], observed.map(([, value]) => value));
+  const pair = captures.entries().next().value;
+  pair[1] = null;
+  assert.equal(captures.get(id), first);
 });
 
 test("malformed or unexpected results are rejected before opening any files", async () => {

@@ -57,10 +57,12 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
     if (!Number.isFinite(ms) || ms <= 0) throw new MachineError("timeout", phase, "deadline_exceeded");
     return Math.min(ms, timerLimit);
   };
+  let operationDeadline = Infinity;
   function check() {
     signal.throwIfAborted();
     if (revoked) throw new MachineError("host", "close", "session_closed");
     remaining();
+    if (options.now() >= operationDeadline) throw new MachineError("timeout", phase, phase + "_timeout");
   }
   async function track<R>(callback: () => Promise<R>) {
     check();
@@ -77,18 +79,19 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
       if (busy) throw new MachineError("busy", name, "session_busy");
       busy = true;
       phase = name;
+      if (router) router.terminal = undefined;
       try {
         const timeout = name === "task/execute" ? timerLimit : options.queryTimeoutMs;
-        const until = options.now() + timeout;
+        operationDeadline = options.now() + timeout;
         const ms = Math.min(remaining(), timeout);
         const value = await bounded(run(), ms, name, signal);
         check();
-        if (options.now() >= until) throw new MachineError("timeout", name, name + "_timeout");
         return value;
       } catch (error) {
         fail(fault(error, name));
         throw primary;
       } finally {
+        operationDeadline = Infinity;
         busy = false;
         phase = "work";
       }
@@ -110,17 +113,17 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
     await bounded(owner.ready, remaining(), phase, signal);
     check();
     phase = "initialize";
-    const helloDeadline = options.now() + options.queryTimeoutMs;
+    operationDeadline = options.now() + options.queryTimeoutMs;
     const helloMs = Math.min(remaining(), options.queryTimeoutMs);
     const hello = await bounded(rpc.call("initialize", {
       protocol: { name: "docwen.machine", major: 2, minor: options.view === "2.0" ? 0 : 1 },
       client, features: { progress: true, cancellation: true },
     }), helloMs, phase, signal);
     check();
-    if (options.now() >= helloDeadline) throw new MachineError("timeout", phase, "initialize_timeout");
+    operationDeadline = Infinity;
     const server = hello.server as Session["server"];
     if (options.acceptsVersion(server.version) !== true) throw new MachineError("negotiation", phase, "unsupported_version");
-    const capabilities = new WeakSet<Capability>();
+    let capabilities = new WeakSet<Capability>();
     const plans = new Map<Plan, Binding>();
     const planIds = new Set<string>();
     const roots = new Set<string>();
@@ -133,7 +136,7 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
           if (!reads.has(method)) throw new MachineError("protocol", "query", "unsupported_method");
           const result = await rpc.call(method, snapshot(params));
           if (method === "capability/list") {
-            for (const cap of (result as ResultOf<"capability/list">).capabilities) capabilities.add(cap);
+            capabilities = new WeakSet((result as ResultOf<"capability/list">).capabilities);
           }
           return result as ResultOf<M>;
         });

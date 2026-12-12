@@ -314,3 +314,77 @@ for (const [field, value, code] of [
     assert.equal(p.writes.length, 1);
   });
 }
+
+test("expired stage check prevents plan writes", async () => {
+  const p = peer();
+  let now = 0;
+  Object.assign(p.options, { now: () => now, deadline: 1000, queryTimeoutMs: 50 });
+  p.stage.checkEmpty = async () => { now = 60; };
+  await assert.rejects(execute(p), { category: "timeout", phase: "task/plan" });
+  assert.deepEqual(p.writes.map(m => m.method), ["initialize", "capability/list"]);
+});
+
+test("a rejected second execution never inherits a previous completion", async () => {
+  const p = peer();
+  let checks = 0;
+  p.options.recheck = async () => {
+    if (++checks === 2) throw Object.assign(Error(), { code: "EACCES" });
+  };
+  await assert.rejects(withMachine(p.options, async s => {
+    const first = await plan(s, p.stage);
+    await s.execute(first, "confirmed");
+    p.respond = ({ method, id }) => method === "task/plan" &&
+      p.send(reply(id, { ...planned.result, plan_id: "second" }));
+    const next = await plan(s, { ...p.stage, root: p.stage.root + "-second" });
+    await s.execute(next, "confirmed");
+  }), { phase: "task/execute", code: "permission_denied", terminal: undefined });
+  assert.equal(p.writes.filter(m => m.method === "task/execute").length, 1);
+});
+
+for (const code of ["file_not_found", "input_integrity_mismatch", "file_unreadable", "private-path"]) {
+  test("inspect exposes only stable reasons: " + code, async () => {
+    const p = peer();
+    p.respond = ({ method, id }) => method === "file/inspect" &&
+      p.send({ jsonrpc: "2.0", id, error: { code: -32603, message: "failed", data: { code } } });
+    await assert.rejects(withMachine(p.options, s => s.query("file/inspect", { input: request.params.inputs[0] })),
+      { category: "rpc", code: code === "private-path" ? "rpc_error" : code });
+  });
+}
+
+test("refreshing the catalog invalidates earlier descriptors", async () => {
+  const p = peer();
+  await assert.rejects(withMachine(p.options, async session => {
+    const { capabilities } = await session.query("capability/list", {});
+    await session.query("capability/list", {});
+    const { inputs, options } = request.params;
+    await session.plan({ capability: capabilities[0], inputs, options }, p.stage);
+  }), { code: "unknown_capability" });
+  assert.ok(!p.writes.some(m => m.method === "task/plan"));
+});
+
+for (const before of [true, false]) {
+  test("failed cancel write skips both grace periods, early abort " + before, { timeout: 1500 }, async () => {
+    const p = peer();
+    Object.assign(p.options, { cancelGraceMs: 3000, closeTimeoutMs: 3000 });
+    p.respond = ({ method, id }) => {
+      if (method === "task/execute") {
+        if (before) p.controller.abort();
+        p.send(reply(id, accepted.result), progress);
+        return true;
+      }
+      if (method === "task/cancel") throw Object.assign(Error(), { code: "EPIPE" });
+      return false;
+    };
+    const end = p.owner.endInput;
+    p.owner.endInput = () => new Promise(() => {});
+    p.owner.terminate = async () => { p.events.push("terminate"); await end(); };
+    await assert.rejects(execute(p, () => p.controller.abort()), error => {
+      assert.equal(error.category, "cancelled");
+      assert.equal(error.terminal, "unconfirmed");
+      assert.ok(error.close.terminated && error.close.stopped);
+      assert.ok(!error.close.issues.some(code => code.endsWith("_timeout")));
+      return true;
+    });
+    assert.equal(p.events.filter(v => v === "terminate").length, 1);
+  });
+}
