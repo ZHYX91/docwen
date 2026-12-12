@@ -29,6 +29,7 @@ from docx.oxml.ns import qn
 from docwen_core.conversion_loss import ConversionLoss, LossCollector, loss_text
 from docwen_core.errors import CancellationRequested
 from docwen_core.models.semantic_document import (
+    SemanticBlock,
     SemanticDocxSource,
     SemanticImage,
     SemanticList,
@@ -824,6 +825,7 @@ class DocxToMarkdownConverter:
 
         body_indexes = {child: i for i, child in enumerate(body_elements)}
         references: dict[int, str] = {}
+        detached_sidecars: dict[int, str] = {}
         native_images: dict[int, Any] = {}
         verified_images: set[tuple[bytes, str]] = set()
         from docx.opc.constants import RELATIONSHIP_TYPE as RT
@@ -882,8 +884,9 @@ class DocxToMarkdownConverter:
             try:
                 result = SemanticOCR("not_requested")
                 if recognize_text:
-                    result = self._ocr_per_image(
-                        refs,
+                    linked = _image_is_inside_hyperlink(info)
+                    result, sidecar = self._ocr_per_image(
+                        "" if keep_owner or linked else refs[0],
                         info,
                         _main_stem,
                         occurrence,
@@ -891,8 +894,14 @@ class DocxToMarkdownConverter:
                         context,
                         ocr_language=ocr_language,
                         current_locale=current_locale,
-                        retain_image_owner=keep_owner,
                     )
+                    if sidecar and not keep_owner:
+                        if not linked:
+                            refs[0] = sidecar
+                        elif not refs[0]:
+                            # The image has no visible link label. Project the fragment
+                            # as a child of this block, outside the original hyperlink.
+                            detached_sidecars[occurrence] = sidecar
                 ref = self._inline_image_reference(refs[0])
                 if click_target and ref:
                     from docwen_plugin_document.shared.markdown_runs import markdown_link_destination
@@ -928,6 +937,17 @@ class DocxToMarkdownConverter:
         content = DocxContent(input_path, flow, numbering_index, self, read_picture, context.cancellation.check)
         document = content.read(body_indexes)
 
+        def recognition_blocks(block: SemanticBlock) -> list[str]:
+            if ocr_placement == "main_md":
+                return primary_blocks(
+                    block, self._request_policy.ocr_blockquote_title, table_merge_strategy, context.progress
+                )
+            return [
+                detached_sidecars[image.occurrence]
+                for image, _ in images(block)
+                if image.occurrence in detached_sidecars
+            ]
+
         def render_note_image(element: Any, part: Any, after: list[str]) -> str:
             block = content.note_drawing(element, part)
             if not block.inlines:
@@ -938,12 +958,7 @@ class DocxToMarkdownConverter:
                         f"{part.partname}:{element.getroottree().getpath(element)}",
                     )
                 )
-            if ocr_placement == "main_md":
-                after.extend(
-                    primary_blocks(
-                        block, self._request_policy.ocr_blockquote_title, table_merge_strategy, context.progress
-                    )
-                )
+            after.extend(recognition_blocks(block))
             return "".join(references.get(image.occurrence, "") for image, _ in images(block))
 
         # Note extractor for inline references and definitions block
@@ -972,11 +987,7 @@ class DocxToMarkdownConverter:
             self._inline_image_refs = {
                 native_images[image.occurrence]: references.get(image.occurrence, "") for image, _ in images(block)
             }
-            recognition = (
-                primary_blocks(block, self._request_policy.ocr_blockquote_title, table_merge_strategy, context.progress)
-                if ocr_placement == "main_md"
-                else []
-            )
+            recognition = recognition_blocks(block)
             parent = content.index.parent_of(block)
             quote_level = 0
             list_owner = None
@@ -2569,7 +2580,7 @@ class DocxToMarkdownConverter:
 
     def _ocr_per_image(
         self,
-        img_refs: list[str],
+        image_markdown: str,
         info: ImageInfo,
         main_stem: str,
         img_seq: int,
@@ -2578,8 +2589,7 @@ class DocxToMarkdownConverter:
         *,
         ocr_language: str = "auto",
         current_locale: str = "zh_CN",
-        retain_image_owner: bool = False,
-    ) -> SemanticOCR:
+    ) -> tuple[SemanticOCR, str]:
         """Keep the recognition with its occurrence, independently of sidecar output."""
         from docwen_core.detection import detect_content_format
         from docwen_core.text.ocr import run_ocr_outcome
@@ -2629,16 +2639,14 @@ class DocxToMarkdownConverter:
         recognition = semantic_ocr(outcome, table_outcome)
         ocr_markdown = outcome.structured_markdown if ocr_placement == "image_md" else ""
         if recognition.status != "recognized":
-            return recognition
+            return recognition, ""
 
-        linked = _image_is_inside_hyperlink(info)
         if ocr_placement == "image_md":
-            keep_reference = retain_image_owner or linked
             sidecar_stem = f"{main_stem}__img_{img_seq:03d}_ocr"
             sidecar_text, repl_link = build_image_ocr_sidecar(
                 sidecar_stem=sidecar_stem,
                 source_format="docx",
-                image_markdown="" if keep_reference else img_refs[0],
+                image_markdown=image_markdown,
                 ocr_text=ocr_text,
                 md_link_style=md_style,
                 ocr_markdown=ocr_markdown or None,
@@ -2670,9 +2678,8 @@ class DocxToMarkdownConverter:
                 is_primary=False,
             )
             self._pending_artifacts.append(sidecar_artifact)
-            if not keep_reference:
-                img_refs[0] = repl_link + "\n"
-        return recognition
+            return recognition, repl_link
+        return recognition, ""
 
     def _get_outline_level(
         self,

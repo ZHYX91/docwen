@@ -462,12 +462,18 @@ def test_omitted_linked_picture_keeps_ocr_placement_and_visible_label(
     body = _primary_path(exported).read_text(encoding="utf-8").split("\n---\n", 1)[-1]
     main = placement == "main_md"
     assert (_TARGET in body) is mixed
-    assert ("3. Third." in body) is (mixed or main)
+    assert "3. Third." in body
+    assert sum(token.type == "list_item_open" for token in MarkdownIt().parse(body)) == 3
     assert all((line in body) is main for line in _OCR_LINES)
     fragments = [artifact for artifact in exported.artifacts if artifact.metadata.get("ocr") is True]
     assert len(fragments) == int(not main)
     if fragments:
-        companion = Path(fragments[0].staging_path).read_text(encoding="utf-8")
+        sidecar = Path(fragments[0].staging_path)
+        item = body.split("2. ", 1)[1].split("3. Third.", 1)[0]
+        assert sidecar.stem in item
+        if mixed:
+            assert item.index(_TARGET) < item.index(sidecar.stem)
+        companion = sidecar.read_text(encoding="utf-8")
         assert all(line in companion for line in _OCR_LINES)
 
 
