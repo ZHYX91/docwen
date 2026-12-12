@@ -40,6 +40,10 @@ def project_request_options(
     configured_ocr_language: str | None = None,
 ) -> dict[str, Any]:
     """Project one admitted CLI request consistently in execute and dry-run paths."""
+    # Locale belongs to each selected route. A mixed batch can include routes
+    # with and without localized output; never mutate the shared options.
+    if "locale" in route.options and (locale := getattr(args, "lang", None)):
+        options = {**options, "locale": str(locale)}
     return project_route_options(
         options,
         route_id=route.id,

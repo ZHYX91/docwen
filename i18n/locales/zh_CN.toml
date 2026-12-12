@@ -229,6 +229,7 @@ invoice_cn = "中文发票"
 
 # CLI消息
 [cli.messages]
+blank_path = "路径不能为空。"
 scan_failed = "目录扫描不完整，无法读取此路径。"
 not_file = "不是文件"
 single_dry_run = "--dry-run 当前仅支持单文件请求。"

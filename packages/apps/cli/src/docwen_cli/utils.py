@@ -13,6 +13,7 @@ from docwen_cli.file_admission_i18n import (
     render_file_inspection_warning,
 )
 from docwen_cli.i18n import cli_t
+from docwen_cli.path_policy import unwrap_path
 from docwen_core.detection import inspect_file
 from docwen_core.models.file_inspection import AdmissionDecision, FileInspection
 from docwen_core.paths import scan_input_directory
@@ -25,16 +26,6 @@ _GLOB_CHARS = frozenset({"*", "?", "["})
 
 def _has_glob(path: str) -> bool:
     return any(ch in path for ch in _GLOB_CHARS)
-
-
-def _clean_powershell_drag(path: str) -> str:
-    """Strip PowerShell drag-and-drop quoting: ``& 'path'`` or ``& \"path\"``."""
-    stripped = path.strip()
-    if stripped.startswith("& "):
-        stripped = stripped[2:].strip()
-    if (stripped.startswith("'") and stripped.endswith("'")) or (stripped.startswith('"') and stripped.endswith('"')):
-        stripped = stripped[1:-1]
-    return stripped
 
 
 def freeze_inputs(args: argparse.Namespace, raw_paths: list[str]) -> tuple[str, ...]:
@@ -56,8 +47,12 @@ def expand_paths(raw_paths: list[str], *, unreadable: set[str] | None = None) ->
     - Stable first-seen de-duplication across explicit, glob, and directory inputs
     """
     result: list[str] = []
-    for raw in raw_paths:
-        cleaned = _clean_powershell_drag(raw)
+    inputs = [(raw, unwrap_path(raw)) for raw in raw_paths]
+    if any(not unpacked.strip() for _, unpacked in inputs):
+        raise ValueError(cli_t("cli.messages.blank_path"))
+    for raw, unpacked in inputs:
+        # Drag-and-drop syntax must not redirect an existing literal name.
+        cleaned = raw if raw != unpacked and Path(raw).exists() else unpacked
         p = Path(cleaned)
 
         # A literal file/directory takes precedence over glob syntax.  Names

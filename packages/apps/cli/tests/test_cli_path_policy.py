@@ -109,3 +109,53 @@ def test_nested_path_error_keeps_leaf_command_in_json_envelope(
     assert payload["error"]["category"] == "invalid_input"
     assert payload["error"]["code"] == "invalid_path"
     assert payload["error"]["details"]["path"].startswith("\\\\?\\")
+
+
+@pytest.mark.parametrize("blank", ["", " ", "\t", "''", '"  "', "& ''", '& " "', "& "])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["convert", "PATH", "--to", "docx", "--output-dir", "converted"],
+        ["batch", "convert", ".", "PATH", "--to", "docx", "--output-dir", "converted"],
+        ["convert", "source.md", "--to", "docx", "--output", "PATH"],
+        ["convert", "source.md", "--to", "docx", "--output-dir", "PATH"],
+        ["merge", "pdf", ".", "PATH", "--output", "merged.pdf"],
+        ["validate", "source.md", "--report", "PATH"],
+        ["batch", "validate", ".", "--report-dir", "PATH"],
+        ["doctor", "--output-dir", "PATH"],
+        ["inspect", "PATH"],
+        ["gui", "open", "PATH"],
+    ],
+)
+def test_blank_public_paths_fail_before_expansion_or_probes(blank, command, monkeypatch, capsys):
+    from docwen_cli import utils
+    from docwen_cli.commands import execution_v3
+    from docwen_cli.main import main
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("blank path must be rejected before any scan, write probe or runtime creation")
+
+    monkeypatch.setattr(utils, "scan_input_directory", unexpected)
+    monkeypatch.setattr(execution_v3, "_directory_accepts_write_probe", unexpected)
+    argv = [blank if token == "PATH" else token for token in command]
+    assert main([*argv, "--json"], runtime_port_factory=unexpected) == 2
+    output = capsys.readouterr()
+    assert not output.err
+    error = json.loads(output.out)["error"]
+    assert error["code"] == "invalid_path"
+    assert error["details"]["path"] == blank
+    assert not error.get("hint")
+
+
+def test_current_directory_requires_explicit_dot_and_preserves_literal_names(tmp_path, monkeypatch):
+    from docwen_cli.utils import expand_paths
+
+    monkeypatch.chdir(tmp_path)
+    files = ["test.md", "& test.md", " test.md"]
+    for name in files:
+        (tmp_path / name).write_text("literal", encoding="utf-8")
+    assert set(expand_paths(["."])) == {str(tmp_path / name) for name in files}
+    for name in files:
+        assert expand_paths([name]) == [str(tmp_path / name)]
+    with pytest.raises(ValueError):
+        expand_paths(["& ''"])

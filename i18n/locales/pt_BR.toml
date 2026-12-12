@@ -228,6 +228,7 @@ invoice_cn = "Fatura chinesa"
 
 # CLI消息
 [cli.messages]
+blank_path = "O caminho não pode ficar em branco."
 scan_failed = "Verificação da pasta incompleta. Não foi possível ler este caminho."
 not_file = "Não é um arquivo"
 single_dry_run = "--dry-run exige um único arquivo de entrada."

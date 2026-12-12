@@ -152,6 +152,7 @@ invoice_cn = "Chinesische Rechnung"
 
 # CLI消息
 [cli.messages]
+blank_path = "Der Pfad darf nicht leer sein."
 scan_failed = "Verzeichnissuche unvollständig. Dieser Pfad ist nicht lesbar."
 not_file = "Keine Datei"
 single_dry_run = "--dry-run erfordert eine Eingabedatei."

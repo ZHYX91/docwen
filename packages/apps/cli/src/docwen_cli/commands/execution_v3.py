@@ -17,6 +17,7 @@ from docwen_cli.exit_codes import ExitCode
 from docwen_cli.i18n import cli_t
 from docwen_cli.presenters.json_presenter import JsonPresenter
 from docwen_cli.utils import expand_paths, freeze_inputs
+from docwen_core.formats.categories import CATEGORY_IMAGE, get_category
 from docwen_core.models.document_node import canonical_source_tag, sanitize_node_label
 from docwen_runtime.path_io import filesystem_path
 
@@ -363,7 +364,11 @@ def _preflight_batch_collisions(
         return None
     target_format = normalize_target_format(str(getattr(args, "to", "")))
     markdown_target = target_format == "md"
-    extension = target_format
+    # Sheet names, page numbers and frame counts are known only after
+    # conversion. The finalizer checks actual artifact names under the
+    # batch output guard instead of reserving a guessed stem here.
+    if not validate and (target_format in {"csv", "tsv"} or get_category(target_format) == CATEGORY_IMAGE):
+        return None
     destinations: dict[str, tuple[Path, list[str]]] = {}
     input_keys = set()
     unreadable = getattr(args, "_docwen_unreadable_inputs", ())
@@ -372,6 +377,9 @@ def _preflight_batch_collisions(
             continue
         source = Path(raw_input).expanduser().resolve(strict=False)
         input_keys.add(os.path.normcase(str(source)))
+        # A missing input remains protected and is reported by admission.
+        if not source.is_file():
+            continue
         if validate:
             if source.suffix.lower() in {".md", ".markdown"}:
                 destination = output_dir / f"{source.stem}_proofread_report.json"
@@ -384,7 +392,7 @@ def _preflight_batch_collisions(
             node_key = sanitize_node_label(f"{source.stem}_<timestamp>_from{source_tag}")
             destination = output_dir / node_key
         else:
-            destination = output_dir / f"{source.stem}.{extension}"
+            destination = output_dir / f"{source.stem}.{target_format}"
         key = os.path.normcase(str(destination.resolve(strict=False)))
         if key not in destinations:
             destinations[key] = (destination, [])

@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from docwen_application.runtime_capability_catalog import RuntimeRoute
 from docwen_cli import i18n
-from docwen_cli.commands.execution_options import build_execution_options
+from docwen_cli.commands.execution_request import project_request_options
 from docwen_cli.main import main
 from docwen_cli.parser import get_available_locale_codes
 from docwen_core.text import LOCALE_TO_OCR_LANGUAGE, resolve_ocr_language
@@ -103,8 +104,13 @@ def test_cached_parent_help_follows_repeated_entry_point_language_changes(capsys
 @pytest.mark.parametrize("locale", get_available_locale_codes())
 def test_language_option_reaches_supported_tasks_and_only_influences_auto_ocr(locale):
     args = Namespace(command="convert", lang=locale)
-    aware = build_execution_options(args, route_options={"locale", "ocr_language"})
-    unaware = build_execution_options(args, route_options={"ocr_language"})
+
+    def project(*keys: str):
+        route = RuntimeRoute("test", "conversion", "docx", "document", "md", "", True, "available", keys)
+        return project_request_options(args, {}, route, source_format="docx")
+
+    aware = project("locale", "ocr_language")
+    unaware = project("ocr_language")
     assert aware["locale"] == locale
     assert "locale" not in unaware
     assert "ocr_language" not in aware

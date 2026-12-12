@@ -229,6 +229,7 @@ invoice_cn = "Factura china"
 
 # CLI消息
 [cli.messages]
+blank_path = "La ruta no puede estar vacía."
 scan_failed = "Exploración incompleta. No se puede leer esta ruta."
 not_file = "No es un archivo"
 single_dry_run = "--dry-run requiere un único archivo de entrada."

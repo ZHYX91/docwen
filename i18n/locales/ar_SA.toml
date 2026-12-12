@@ -229,6 +229,7 @@ invoice_cn = "فاتورة صينية"
 
 # CLI消息
 [cli.messages]
+blank_path = "لا يمكن ترك المسار فارغًا."
 scan_failed = "لم يكتمل فحص المجلد. تعذّرت قراءة هذا المسار."
 not_file = "ليس ملفًا"
 single_dry_run = "يتطلب --dry-run ملف إدخال واحدًا."

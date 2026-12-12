@@ -152,6 +152,7 @@ invoice_cn = "中国の請求書"
 
 # CLI消息
 [cli.messages]
+blank_path = "パスを空にすることはできません。"
 scan_failed = "フォルダーの走査が完了しませんでした。このパスを読み取れません。"
 not_file = "ファイルではありません"
 single_dry_run = "--dry-run には入力ファイルを 1 件指定してください。"

@@ -632,6 +632,10 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh_CN": "不是文件",
         "en_US": "Not a file",
     },
+    "cli.messages.blank_path": {
+        "zh_CN": "路径不能为空。",
+        "en_US": "Path cannot be blank.",
+    },
     "common.error": {
         "zh_CN": "错误",
         "en_US": "Error",

@@ -415,7 +415,7 @@ def main(
                 path_issue.message,
                 error_code="invalid_path",
                 details={"path": path_issue.path},
-                hint="Shorten the path before retrying.",
+                hint=path_issue.hint,
             )
         else:
             print(f"{cli_t('cli.messages.error_prefix')}: {path_issue.message}", file=sys.stderr)

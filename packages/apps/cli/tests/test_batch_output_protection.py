@@ -17,9 +17,21 @@ from docwen_cli.main import _build_parser, main
 from docwen_core.models.artifact import ArtifactManifest
 from docwen_core.models.file_ref import FileRef
 from docwen_core.models.request import ConversionRequest, OutputPolicy
+from docwen_runtime.config import ConfigLoader
 from docwen_runtime.output.finalizer import OutputFinalizer
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def batch_runtime(tmp_path, monkeypatch):
+    # A runtime console handler would outlive pytest's per-test stderr stream.
+    monkeypatch.setenv("DOCWEN_RUNTIME_ROOT", str(tmp_path / "runtime"))
+    loader = ConfigLoader(
+        user_dir=tmp_path / "config",
+        runtime_overrides={"logger": {"console_enable": False, "enable": False}},
+    )
+    return create_runtime_port(config_loader=loader)
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
@@ -40,7 +52,7 @@ def test_batch_validate_rejects_conflicts_before_runtime(tmp_path, capsys, dupli
 
 
 @pytest.mark.parametrize("jobs", [1, 2])
-def test_real_sheet_names_collide_only_after_conversion(tmp_path, capsys, jobs):
+def test_real_sheet_names_collide_only_after_conversion(tmp_path, capsys, jobs, batch_runtime):
     sources = []
     for name, sheet in (("x", "y_z"), ("x_y", "z")):
         source = tmp_path / f"{name}.xlsx"
@@ -69,7 +81,7 @@ def test_real_sheet_names_collide_only_after_conversion(tmp_path, capsys, jobs):
             str(jobs),
             "--json",
         ],
-        runtime_port=create_runtime_port(),
+        runtime_port=batch_runtime,
     )
     data = json.loads(capsys.readouterr().out)
     assert code == 9, data
@@ -148,7 +160,7 @@ def test_unconfirmed_worker_cannot_overwrite_unscheduled_batch_input(tmp_path, m
     assert alias.samefile(sibling) and sibling.read_bytes() == b"original"
 
 
-def test_batch_validate_only_replaces_unrelated_reports(tmp_path, capsys):
+def test_batch_validate_only_replaces_unrelated_reports(tmp_path, capsys, batch_runtime):
     source, sibling = tmp_path / "first.md", tmp_path / "second.md"
     source.write_bytes(b"# First")
     sibling.write_bytes(b"# Second")
@@ -168,7 +180,7 @@ def test_batch_validate_only_replaces_unrelated_reports(tmp_path, capsys):
             "--continue-on-error",
             "--json",
         ],
-        runtime_port=create_runtime_port(),
+        runtime_port=batch_runtime,
     )
     payload = json.loads(capsys.readouterr().out)
     assert code == 9, payload
@@ -177,3 +189,84 @@ def test_batch_validate_only_replaces_unrelated_reports(tmp_path, capsys):
     assert protected.samefile(sibling) and sibling.read_bytes() == b"# Second"
     assert succeeded["success"] and Path(succeeded["output"]) == allowed
     assert "issues" in json.loads(allowed.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+@pytest.mark.parametrize("extension", ["csv", "tsv"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_sheet_exports_check_actual_names_instead_of_workbook_stems(
+    tmp_path, capsys, jobs, extension, missing, batch_runtime
+):
+    output = tmp_path / "out"
+    output.mkdir()
+    unrelated = output / f"sample.{extension}"
+    unrelated.write_bytes(b"preserve")
+    inputs = []
+    for name in ("first", "second"):
+        folder = tmp_path / name
+        folder.mkdir()
+        source = folder / "sample.xlsx"
+        book = Workbook()
+        sheet = book.active
+        assert sheet is not None
+        sheet.title = name
+        sheet["A1"] = name
+        book.save(source)
+        book.close()
+        inputs.append(str(source))
+    if missing:
+        inputs.insert(0, str(tmp_path / f"sample.{extension}"))
+    code = main(
+        [
+            "batch",
+            "convert",
+            *inputs,
+            "--to",
+            extension,
+            "--output-dir",
+            str(output),
+            "--jobs",
+            str(jobs),
+            "--continue-on-error",
+            "--json",
+        ],
+        runtime_port=batch_runtime,
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert code == (9 if missing else 0), payload
+    assert unrelated.read_bytes() == b"preserve"
+    results = payload["data"]["results"]
+    assert [item["input"] for item in results] == inputs
+    if missing:
+        assert results[0]["error"]["code"] == "invalid_input"
+    for name, result in zip(("first", "second"), results[-2:], strict=True):
+        target = output / f"sample_{name}.{extension}"
+        assert result["success"] and Path(result["output"]) == target
+        assert target.read_text(encoding="utf-8-sig").strip() == name
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_same_sheet_name_cannot_replace_a_prior_batch_result(tmp_path, capsys, batch_runtime, overwrite):
+    inputs = []
+    for name in ("a", "b"):
+        folder = tmp_path / name
+        folder.mkdir()
+        book = Workbook()
+        sheet = book.active
+        assert sheet is not None
+        sheet.title = "data"
+        sheet["A1"] = name
+        source = folder / "sales.xlsx"
+        book.save(source)
+        book.close()
+        inputs.append(str(source))
+    output = tmp_path / "results"
+    argv = ["batch", "convert", *inputs, "--to", "csv", "--output-dir", str(output), "--continue-on-error", "--json"]
+    if overwrite:
+        argv.append("--overwrite")
+    code = main(argv, runtime_port=batch_runtime)
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 9, payload
+    first, second = payload["data"]["results"]
+    assert first["success"] and not second["success"]
+    assert (output / "sales_data.csv").read_text(encoding="utf-8-sig").strip() == "a"

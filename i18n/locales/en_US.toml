@@ -229,6 +229,7 @@ invoice_cn = "Chinese Invoice"
 
 # CLI消息
 [cli.messages]
+blank_path = "Path cannot be blank."
 scan_failed = "Directory scan incomplete. Cannot read this path."
 not_file = "Not a file"
 single_dry_run = "--dry-run requires one input file."
