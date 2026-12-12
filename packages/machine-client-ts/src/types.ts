@@ -277,7 +277,9 @@ export interface SessionOptions {
   readonly stderrBytes: number;
   readonly limits: BundleLimits;
   now(): number;
-  start(signal: AbortSignal): Promise<Owner>;
+  /** Transfer ownership synchronously. Put asynchronous startup in Owner.ready.
+   * A launcher that throws retains responsibility for every partially started resource. */
+  start(signal: AbortSignal): Owner;
   acceptsVersion(version: string): boolean;
   recheck(request: PlanInput, signal: AbortSignal): Promise<void>;
   /** Unicode code points in the exact UTF-8 snapshot verified against the input digest. */

@@ -262,7 +262,7 @@ for (const [id, media, role = "primary", cardinality = "one"] of [
     const { context, completed, bundle, calls } = scenario();
     const capability = context.request.capability;
     context.plan.capability_id = capability.capability_id = id;
-    if (id === "opaque.optimizer") capability.optimization_id = "gongwen";
+    if (id === "opaque.optimizer") Object.assign(capability, { operation: "transform", optimization_id: "gongwen" });
     capability.output_media_types = [media];
     const kind = role === "primary" || role === "section" ? "document" : "resource";
     const markdown = cardinality === "many" && role === "primary";
@@ -402,6 +402,66 @@ test("ENEX keeps original non-image attachments independently of image mode", as
     context.plan.effective_options.preserve_resources = true;
     assert.equal((await capture(completed, context)).captures.size, 2);
   }
+});
+
+function gongwenScenario({ attachment = true, image = true, keep = true, mode = "file" } = {}) {
+  const state = markdownScenario("docx", { recognize: false, keep, mode, image, text: attachment });
+  const { context, bundle, resource } = state;
+  const capability = context.request.capability;
+  Object.assign(capability, { operation: "transform", optimization_id: "gongwen" });
+  context.plan.capability_id = capability.capability_id = "opaque.optimizer";
+  delete context.plan.effective_options.ocr_placement;
+  context.plan.output_shape.relation_types.push("attachment_of");
+  const document = bundle.artifacts.find(item => item.kind === "fragment");
+  if (document) {
+    document.kind = "document";
+    Object.assign(bundle.relations.find(item => item.type === "fragment_of"),
+      { type: "attachment_of", role: "attachment" });
+    if (resource) resource.target_artifact_id = document.artifact_id;
+    bundle.relations.reverse();
+  }
+  return { ...state, document };
+}
+
+test("Gongwen accepts Markdown attachments without images and images owned by either document", async () => {
+  for (const settings of [{ image: false, keep: false }, { attachment: false }, { mode: "embed" }]) {
+    const { context, completed, bundle, file } = gongwenScenario(settings);
+    if (settings.mode === "embed") file.media_type = "application/octet-stream";
+    assert.equal((await capture(completed, context)).captures.size, bundle.artifacts.length);
+  }
+});
+
+test("Gongwen rejects unauthorized extracted images, sidecar OCR and invalid attachment media before capture", async () => {
+  for (const settings of [{ keep: false, attachment: false }, { keep: false }, { mode: "omit" }, { mode: "base64" }]) {
+    const { context, completed, calls } = gongwenScenario(settings);
+    await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+    assert.deepEqual(calls, []);
+  }
+  const { context, completed, calls, document, resource, file, bundle } = gongwenScenario();
+  for (const [item, key, value] of [
+    [document, "media_type", "text/plain"], [resource, "role", "original"], [file, "media_type", "application/pdf"],
+  ]) {
+    const previous = item[key];
+    item[key] = value;
+    await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+    item[key] = previous;
+  }
+  document.kind = "fragment";
+  Object.assign(bundle.relations.find(item => item.type === "attachment_of"), { type: "fragment_of", role: "ocr_text" });
+  resource.target_artifact_id = bundle.entries[0].artifact_id;
+  for (const recognize of [false, true]) {
+    context.plan.effective_options.recognize_text = recognize;
+    await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("Gongwen attachments must belong directly to the primary document", async () => {
+  const { context, completed, calls, bundle, file, resource } = gongwenScenario();
+  Object.assign(file, { kind: "document", media_type: "text/markdown" });
+  Object.assign(resource, { type: "attachment_of", role: "attachment" });
+  await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+  assert.deepEqual(calls, []);
 });
 
 test("verified source lengths are required before accepting diagnostic evidence", async () => {

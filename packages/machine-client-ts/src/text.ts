@@ -1,3 +1,4 @@
+import { TextError } from "./data-errors.js";
 import { isBytes } from "./bytes.js";
 import { diagnostics } from "./bundle-diagnostics.js";
 import { IDENTIFIER } from "./bundle-metadata.js";
@@ -30,13 +31,7 @@ export type Utf16Diagnostic = Pick<Diagnostic, "code" | "severity" | "message"> 
   }[];
 };
 
-export class TextError extends Error {
-  constructor(readonly code: "source_identity" | "source_limit" | "source_encoding"
-    | "source_range" | "source_segments" | "invalid_diagnostic") {
-    super(code);
-    this.name = "TextError";
-  }
-}
+export { TextError } from "./data-errors.js";
 
 const snapshots = new WeakSet<VerifiedText>();
 const encoder = new TextEncoder();

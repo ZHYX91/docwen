@@ -113,6 +113,24 @@ function markupAndSheetSidecars(
   }
 }
 
+function gongwenSidecars(
+  bundle: Bundle, plan: Plan, primary: string, byId: ReadonlyMap<string, Artifact>,
+): void {
+  const { preserve_resources, image_mode } = plan.effective_options;
+  const keepImages = preserve_resources === true && (image_mode === "file" || image_mode === "embed");
+  // Recognition stays inline. Every document other than the primary must be
+  // a direct attachment, and either document kind can own extracted images.
+  for (const relation of bundle.relations) {
+    const media = byId.get(relation.source_artifact_id)!.media_type;
+    if (relation.type === "attachment_of" && relation.role === "attachment" &&
+      relation.target_artifact_id === primary && media === "text/markdown") continue;
+    if (relation.type === "resource_of" && relation.role === "image" && keepImages &&
+      byId.get(relation.target_artifact_id)!.kind === "document" &&
+      (media.startsWith("image/") || media === "application/octet-stream")) continue;
+    throw invalid("Unexpected Gongwen attachment or image.");
+  }
+}
+
 function output(bundle: Bundle, { request, plan }: Pick<Context, "request" | "plan">, messages: readonly Diagnostic[]): void {
   const shape = plan.output_shape;
   const id = plan.capability_id;
@@ -125,13 +143,29 @@ function output(bundle: Bundle, { request, plan }: Pick<Context, "request" | "pl
     throw invalid("Bundle does not match the accepted plan.");
   }
   const byId = new Map(bundle.artifacts.map(item => [item.artifact_id, item]));
-  const ordered = orderedOutputs.get(id);
   const selected = bundle.entries.find(entry => entry.preferred);
+  const primaryMarkdown = (): string => {
+    if (shape.cardinality !== "many" || !selected || selected.role !== "primary" || selected.ordinal !== 0 ||
+      bundle.entries.length !== 1 || byId.get(selected.artifact_id)!.kind !== "document" ||
+      byId.get(selected.artifact_id)!.media_type !== "text/markdown") {
+      throw invalid("Expected a single preferred primary Markdown document.");
+    }
+    return selected.artifact_id;
+  };
+  const optimizer = request.capability.optimization_id;
+  const ordered = optimizer === undefined ? orderedOutputs.get(id) : undefined;
   for (const entry of bundle.entries) {
     if ((ordered || !selected || entry.preferred) &&
       !request.capability.output_media_types.includes(byId.get(entry.artifact_id)!.media_type)) {
       throw invalid("Bundle entry has unexpected output media.");
     }
+  }
+  if (optimizer !== undefined) {
+    const primary = primaryMarkdown();
+    if (request.capability.operation === "transform" && optimizer === "gongwen") {
+      gongwenSidecars(bundle, plan, primary, byId);
+    }
+    return;
   }
   if (ordered) {
     // Generic Bundle peers may omit preference. These Core operations publish
@@ -160,14 +194,9 @@ function output(bundle: Bundle, { request, plan }: Pick<Context, "request" | "pl
   const isWord = wordToMarkdown.test(id);
   const isImage = id === "convert.png.to_ocr_markdown";
   const isMarkupOrSheet = /^convert\.(html|enex|xlsx)\.to_markdown$/u.test(id);
-  if (isPhysical || isWord || isImage || isMarkupOrSheet || request.capability.optimization_id !== undefined) {
-    if (shape.cardinality !== "many" || !selected || selected.role !== "primary" || selected.ordinal !== 0 ||
-      bundle.entries.length !== 1 || byId.get(selected.artifact_id)!.kind !== "document" ||
-      byId.get(selected.artifact_id)!.media_type !== "text/markdown") {
-      throw invalid("Expected a single preferred primary Markdown document.");
-    }
-    if (isPhysical || isWord || isImage) markdownSidecars(bundle, plan, selected.artifact_id);
-    if (isMarkupOrSheet) markupAndSheetSidecars(bundle, plan, selected.artifact_id, byId);
+  if (isMarkupOrSheet) markupAndSheetSidecars(bundle, plan, primaryMarkdown(), byId);
+  if (isPhysical || isWord || isImage) {
+    markdownSidecars(bundle, plan, primaryMarkdown());
     if (isPhysical) physicalPages(bundle, plan, messages);
   }
 }

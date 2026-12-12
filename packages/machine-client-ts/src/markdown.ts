@@ -1,3 +1,4 @@
+import { MarkdownError } from "./data-errors.js";
 import { isBytes } from "./bytes.js";
 import { encodeJsonObject, parseJsonObject } from "./json.js";
 import { isMarkdownNavigation } from "./markdown-navigation.js";
@@ -61,16 +62,9 @@ export type MarkdownBindings = {
   readonly items: readonly MarkdownBinding[];
 };
 
-type ErrorCode = "markdown_analysis_limit" | "markdown_bindings_limit" | "invalid_markdown_analysis"
-  | "markdown_source_mismatch" | "markdown_policy_mismatch" | "invalid_markdown_bindings";
-export class MarkdownError extends Error {
-  constructor(readonly code: ErrorCode) {
-    super(code);
-    this.name = "MarkdownError";
-  }
-}
+export { MarkdownError } from "./data-errors.js";
 
-function requireThat(condition: unknown, code: ErrorCode = "invalid_markdown_analysis"): asserts condition {
+function requireThat(condition: unknown, code: MarkdownError["code"] = "invalid_markdown_analysis"): asserts condition {
   if (!condition) throw new MarkdownError(code);
 }
 

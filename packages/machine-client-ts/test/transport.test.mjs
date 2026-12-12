@@ -27,7 +27,7 @@ function setup() {
     deadline: performance.now() + 1000, now: () => performance.now(), queryTimeoutMs: 200,
     closeTimeoutMs: 60, terminateTimeoutMs: 80, cancelGraceMs: 30, stderrBytes: 65536,
     limits: { artifacts: 2, entries: 2, relations: 2, totalBytes: 16, artifactBytes: 16 },
-    async start() { calls.push("start"); return owner; }, acceptsVersion: () => true, async recheck() {},
+    start() { calls.push("start"); return owner; }, acceptsVersion: () => true, async recheck() {},
   };
   return { owner, options, calls, stdout, stderr, controller, exit };
 }
@@ -136,7 +136,7 @@ test("no response and failed startup remain distinct", async () => {
   p.options.queryTimeoutMs = 25;
   p.owner.write = async () => {};
   await assert.rejects(withMachine(p.options, never), { category: "timeout", phase: "initialize" });
-  p.options.start = async () => { throw Object.assign(Error("permission"), { code: "EACCES" }); };
+  p.options.start = () => { throw Object.assign(Error("permission"), { code: "EACCES" }); };
   await assert.rejects(withMachine(p.options, never), { category: "permission" });
 });
 
@@ -161,7 +161,7 @@ for (const mode of ["ok", "truncated", "nonzero", "hang"]) {
     const closed = new Promise(resolve => child.once("close", () => resolve(true)));
     t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await closed; });
     child.stdin.on("error", () => {});
-    p.options.start = async () => ({
+    p.options.start = () => ({
       stdout: child.stdout, stderr: child.stderr, exit,
       ready: new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); }),
       write: frame => new Promise((resolve, reject) => child.stdin.write(frame, error => error ? reject(error) : resolve())),

@@ -162,7 +162,7 @@ export function validateOptions(capability: Capability, request: JsonObject, eff
     const value = object(property).default;
     return value === undefined ? [] : [[key, value] as const];
   }));
-  validateDefaults(id, defaults);
+  validateDefaults(capability, defaults);
   const expected = { ...defaults, ...request };
   matches(expected, rule);
   validateContractOptions(capability, expected);

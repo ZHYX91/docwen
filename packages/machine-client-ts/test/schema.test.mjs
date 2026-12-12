@@ -99,3 +99,9 @@ test("all manifest framing vectors use the public incremental decoder", async ()
     else await assert.rejects(read(), { code: error_code });
   }
 });
+
+test("proofreading counts must satisfy the schema for additional properties", () => {
+  const report = readContract("fixtures/valid/proofread-report.empty.json");
+  report.summary.typo = "wrong";
+  assert.equal(matches(schemas.proofread_report, report), false);
+});

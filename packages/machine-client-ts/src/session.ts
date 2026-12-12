@@ -105,8 +105,8 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
   async function run() {
     const client = snapshot(options.client);
     check();
-    const startMs = remaining();
-    const owner = await bounded(options.start(signal), startMs, "startup", signal);
+    // No cancellation race may separate process creation from installing its drain and close path.
+    const owner = options.start(signal);
     const rpc = router = new Router(owner, options, check, fail);
     phase = "ready";
     void owner.ready.catch(() => {});

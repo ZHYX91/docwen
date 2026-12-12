@@ -1,3 +1,4 @@
+import { validateSlots } from "./wire-slots.js";
 import { MachineError } from "./session-errors.js";
 import type { Capability, JsonObject, JsonValue } from "./types.js";
 import { array, check, distinct, enumeration, object, text, uint } from "./wire-values.js";
@@ -98,13 +99,19 @@ const rules = new Map<string, Fields>([
 for (const format of ["pdf", "ofd", "xps"]) rules.set("convert." + format + ".to_markdown", layout);
 for (const format of ["docx", "doc", "wps", "rtf", "odt"]) {
   rules.set("convert." + format + ".to_markdown", documents);
-  rules.set("optimize.gongwen." + format + ".to_markdown", gongwen);
+}
+
+function fieldsFor(capability: Capability): Fields | undefined {
+  if (capability.optimization_id === undefined) return rules.get(capability.capability_id);
+  validateSlots(capability);
+  return gongwen;
 }
 
 // A default supplied by the peer must not turn an inherited setting into
 // an explicit request. Older catalogs may omit optional declarations.
-export function validateDefaults(id: string, defaults: JsonObject): void {
-  const fields = rules.get(id);
+export function validateDefaults(capability: Capability, defaults: JsonObject): void {
+  const id = capability.capability_id;
+  const fields = fieldsFor(capability);
   const scheme = id === "transform.markdown.heading_numbering" || fields === gongwen;
   const values: JsonObject = {
     heading_merge_mode: "punct_required", ocr_language: "auto", image_mode: "file",
@@ -126,7 +133,7 @@ export function validateDefaults(id: string, defaults: JsonObject): void {
 }
 
 export function validateContractOptions(capability: Capability, values: JsonObject): void {
-  const fields = rules.get(capability.capability_id);
+  const fields = fieldsFor(capability);
   validate(fields ?? {}, values);
   if (fields === documents) check(values.image_mode !== "base64" || values.ocr_placement !== "image_md");
   if (capability.capability_id === "split.pdf.partition") check(Object.hasOwn(values, "pages"));

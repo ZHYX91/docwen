@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { encodeFrame } from "../dist/frames.js";
+import { MarkdownError, TextError, ProofreadError } from "../dist/index.js";
 import { MachineError, withMachine } from "../dist/session.js";
 
 function fixture(name) {
@@ -61,7 +62,7 @@ function peer() {
     now: () => performance.now(), deadline: performance.now() + 3000, queryTimeoutMs: 1000,
     cancelGraceMs: 100, closeTimeoutMs: 150, terminateTimeoutMs: 150, stderrBytes: 65536,
     limits: { artifacts: 1024, entries: 1024, relations: 4096, artifactBytes: 100000, totalBytes: 100000 },
-    async start() { events.push("start"); return owner; },
+    start() { events.push("start"); return owner; },
     acceptsVersion: version => version === hello.server.version,
     async recheck(input) { assert.ok(Object.isFrozen(input.inputs[0])); events.push("recheck"); },
   };
@@ -457,3 +458,29 @@ test("verified failed-task diagnostics survive shutdown", async () => {
     return true;
   });
 });
+
+test("same-turn abort still closes the acquired owner", async () => {
+  const p = peer();
+  const running = execute(p);
+  p.controller.abort();
+  await assert.rejects(running, error => {
+    assert.equal(error.category, "cancelled");
+    assert.equal(error.close.stopped, true);
+    return true;
+  });
+  assert.deepEqual(p.events, ["start", "end", "confirm"]);
+  assert.deepEqual(p.writes, []);
+});
+
+for (const [error, category] of [
+  [new MarkdownError("markdown_policy_mismatch"), "integrity"],
+  [new TextError("source_encoding"), "integrity"],
+  [new ProofreadError("proofread_report_limit"), "limit"],
+  [Object.assign(Error("host path"), { code: "source_encoding" }), "host"],
+]) {
+  test("work error retains only verified library codes: " + error.name, async () => {
+    const p = peer();
+    await assert.rejects(withMachine(p.options, async () => { throw error; }),
+      { category, phase: "work", code: category === "host" ? "host_error" : error.code });
+  });
+}

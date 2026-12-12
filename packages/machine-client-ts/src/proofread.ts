@@ -1,3 +1,4 @@
+import { ProofreadError } from "./data-errors.js";
 import { isBytes } from "./bytes.js";
 // Adapted from DocWen Assistant and DocWen for OpenClaw, MIT, Copyright (c) 2026 ZhengYX.
 import { fields, IDENTIFIER, isJsonObject } from "./bundle-metadata.js";
@@ -55,12 +56,7 @@ export type ProofreadReport = {
   readonly summary: Readonly<Partial<Record<Rule["rule_key"], number>>>;
 };
 
-export class ProofreadError extends Error {
-  constructor(readonly code: "invalid_proofread_report" | "proofread_source_mismatch" | "proofread_report_limit") {
-    super(code);
-    this.name = "ProofreadError";
-  }
-}
+export { ProofreadError } from "./data-errors.js";
 
 const snapshots = new WeakSet<ProofreadSource>();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });

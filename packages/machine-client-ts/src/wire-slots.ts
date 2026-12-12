@@ -5,7 +5,6 @@ type Slot = Capability["input_shape"]["slots"][number];
 type Route = {
   operation: Capability["operation"];
   slots: readonly Slot[];
-  optimization?: string;
 };
 
 const markdown = "text/markdown";
@@ -58,21 +57,37 @@ const routes = new Map<string, Route>([
   ["merge.images.to_tiff", merge(...images, "image/tiff")],
 ]);
 
-for (const [format, media] of Object.entries({
+const documentMedia = {
   docx, doc: "application/msword", wps: "application/vnd.ms-works",
   odt: "application/vnd.oasis.opendocument.text", rtf: "application/rtf",
-})) {
+};
+for (const [format, media] of Object.entries(documentMedia)) {
   routes.set("convert." + format + ".to_markdown", single(media, "document"));
-  routes.set("optimize.gongwen." + format + ".to_markdown", {
-    ...single(media, "document", "transform"), optimization: "gongwen",
-  });
+}
+
+function sameSet(actual: readonly string[], expected: readonly string[]): boolean {
+  return actual.length === expected.length && expected.every(item => actual.includes(item));
+}
+
+// Optimization IDs identify the policy. A capability ID is only a wire handle.
+// Do not let an optimizer borrow a reserved ordinary operation's authority.
+function optimizer(cap: Capability): Route {
+  check(cap.optimization_id === "gongwen" && cap.operation === "transform" && !routes.has(cap.capability_id));
+  const type = cap.input_shape.slots[0]?.media_types[0];
+  check(type && Object.values(documentMedia).includes(type));
+  const shape = cap.output_shape;
+  check(sameSet(cap.output_media_types, [markdown]) && shape.cardinality === "many" && shape.atomic_bundle === true &&
+    sameSet(shape.artifact_kinds, ["document", "fragment", "resource"]) &&
+    sameSet(shape.relation_types, ["fragment_of", "resource_of", "attachment_of"]) &&
+    !shape.relation_payloads?.length);
+  return single(type, "document", "transform");
 }
 
 // Check a selected route independently of the peer's declared permissions.
 // Discovery may include newer routes. They cannot authorize input handles.
 export function validateSlots(cap: Capability): void {
-  const route = routes.get(cap.capability_id);
-  check(route && route.operation === cap.operation && route.optimization === cap.optimization_id);
+  const route = cap.optimization_id === undefined ? routes.get(cap.capability_id) : optimizer(cap);
+  check(route && route.operation === cap.operation && cap.input_shape.undeclared_roles === "reject");
   const slots = cap.input_shape.slots;
   check(slots.length === route.slots.length);
   for (const expected of route.slots) {

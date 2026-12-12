@@ -15,7 +15,9 @@ is independent of the DocWen product version and Machine protocol negotiation.
 
 Use `withMachine` for a complete conversation. Provide a process owner, one absolute
 deadline on the same clock as `now`, bounded cleanup times, and the host's version
-and input policies. Use view `2.0` for baseline calls. Select `2.1` for resource analysis
+and input policies. Return the process owner synchronously from `start`. Report asynchronous
+startup via `owner.ready`. If creation throws, the launcher must reclaim any partial process.
+Use view `2.0` for baseline calls. Select `2.1` for resource analysis
 and bound export. Always check the returned catalog for both operations.
 
 ```ts

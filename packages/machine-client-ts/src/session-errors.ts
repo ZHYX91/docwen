@@ -1,3 +1,4 @@
+import { MarkdownError, ProofreadError, TextError } from "./data-errors.js";
 import { FrameError } from "./json.js";
 import type { Diagnostic, JsonObject, Span } from "./types.js";
 
@@ -41,6 +42,9 @@ export class MachineError extends Error {
 
 export function fault(error: unknown, phase: string, category: Category = "host"): MachineError {
   if (error instanceof MachineError) return error;
+  if (error instanceof MarkdownError || error instanceof TextError || error instanceof ProofreadError) {
+    return new MachineError(error.code.endsWith("_limit") ? "limit" : "integrity", phase, error.code);
+  }
   if (error instanceof FrameError) {
     return new MachineError(/too_large|depth_limit|number_out_of_range/.test(error.code) ? "limit" : "protocol",
       phase, error.code);

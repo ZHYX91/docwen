@@ -118,3 +118,54 @@ test("hosts can hide unsupported descriptors before offering a task", () => {
   future.options_schema.properties.newOption = { oneOf: [{ type: "string" }, { type: "integer" }] };
   assert.ok(!supportsCapability(future));
 });
+
+test("Gongwen is identified by the optimizer resource and document shape, even with an opaque handle", () => {
+  for (const media_type of [optimizer.input_shape.slots[0].media_types[0], "application/msword",
+    "application/vnd.ms-works", "application/rtf", "application/vnd.oasis.opendocument.text"]) {
+    const cap = structuredClone(optimizer);
+    cap.capability_id = "opaque.optimizer";
+    cap.input_shape.slots[0].media_types = [media_type];
+    validateResult("capability/list", { capabilities: [cap] }, {}, "2.0");
+    assert.ok(supportsCapability(cap));
+    const inputs = [{ ...note, media_type }];
+    const options = { recognize_text: true };
+    plan(cap, inputs, options);
+    const params = { ...scan.params, capability_id: cap.capability_id, inputs, options };
+    const result = {
+      capability_id: cap.capability_id, plan_id: "opaque.plan", requires_confirmation: false,
+      warnings: [], limitations: [], output_shape: cap.output_shape,
+      effective_options: { ...options, preserve_resources: true },
+    };
+    validateResult("task/plan", result, params, "2.0", cap);
+    assert.throws(() => validateResult("task/plan", { ...result, capability_id: optimizer.capability_id }, params, "2.0", cap));
+    cap.options_schema.properties.image_link_style = { type: "string", default: "markdown_embed" };
+    cap.options_schema.properties.ocr_placement = { type: "string" };
+    plan(cap, inputs);
+    assert.throws(() => plan(cap, inputs, { ocr_placement: "image_md" }));
+    cap.options_schema.properties.image_link_style.default = "wiki_embed";
+    assert.throws(() => plan(cap, inputs));
+  }
+});
+
+test("opaque handles cannot authorize unknown optimizers, media, or outputs", () => {
+  for (const mutate of [
+    cap => { delete cap.optimization_id; },
+    cap => { cap.optimization_id = "unregistered"; },
+    cap => { cap.operation = "convert"; },
+    cap => { cap.input_shape.slots[0].media_types = ["application/pdf"]; },
+    cap => { cap.input_shape.slots[0].kind = "resource"; },
+    cap => { cap.input_shape.slots[0].min_items = 0; },
+    cap => { cap.input_shape.slots[0].max_items = 2; },
+    cap => { cap.output_media_types = ["text/html"]; },
+    cap => { cap.output_media_types.push("text/html"); },
+    cap => { cap.output_shape.relation_types.push("derived_from"); },
+    cap => { cap.output_shape.cardinality = "one"; },
+  ]) {
+    const cap = structuredClone(optimizer);
+    cap.capability_id = "opaque.optimizer";
+    mutate(cap);
+    assert.equal(supportsCapability(cap), false);
+    const slot = cap.input_shape.slots[0];
+    assert.throws(() => plan(cap, [{ ...note, kind: slot.kind, media_type: slot.media_types[0] }]));
+  }
+});

@@ -69,7 +69,9 @@ export function matches(root, value, rule = root) {
   if (type === "object") {
     if (rule.required?.some(key => !Object.hasOwn(value, key))) return false;
     return Object.entries(value).every(([key, item]) => Object.hasOwn(rule.properties ?? {}, key)
-      ? matches(root, item, rule.properties[key]) : rule.additionalProperties !== false);
+      ? matches(root, item, rule.properties[key])
+      : typeof rule.additionalProperties === "object" ? matches(root, item, rule.additionalProperties)
+      : rule.additionalProperties !== false);
   }
   if (type === "array") {
     if (value.length < rule.minItems || value.length > rule.maxItems) return false;
