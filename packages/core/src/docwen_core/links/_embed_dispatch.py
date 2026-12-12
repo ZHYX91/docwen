@@ -199,14 +199,18 @@ def process_single_embed(
 
     if declared_image is not None:
         # A declared-input request must never reach path search or embed recursion.
-        image_path = declared_image(original_link, link_target)
-        if get_file_type(image_path) != "image":
-            raise ValueError("declared embed is not an image")
+        image_path = ""
+        if image_mode is EmbeddedImageMode.EMBED:
+            image_path = declared_image(original_link, link_target)
+            if get_file_type(image_path) != "image":
+                raise ValueError("declared embed is not an image")
+        if display_text is None and image_mode in {EmbeddedImageMode.EMBED, EmbeddedImageMode.EXTRACT_TEXT}:
+            display_text = "" if link_target[:5].lower() == "data:" else Path(unquote(link_target)).name
         return process_embedded_image(
             image_path,
             original_link,
             mode=image_mode,
-            display_text=display_text if display_text is not None else Path(unquote(link_target)).name,
+            display_text=display_text,
             width=width,
             height=height,
             image_scope=image_scope,

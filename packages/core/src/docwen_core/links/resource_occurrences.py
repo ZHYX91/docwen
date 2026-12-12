@@ -1,0 +1,234 @@
+"""Project the selected Markdown source owners into Machine resource requests."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from urllib.parse import unquote
+
+from docwen_core.export_semantics import LinkRuntimeConfig
+from docwen_core.links._data_uri import _decode_docx_raster_data_uri
+from docwen_core.links._markdown_inline import (
+    MarkdownInlineLink,
+    _is_backslash_escaped,
+    _link_label_close,
+    parse_markdown_destination,
+)
+from docwen_core.links._markdown_references import MarkdownReferenceDefinition, _reference_image_target
+from docwen_core.links._patterns import IMAGE_EXTENSIONS, RESOURCELESS_IMAGE_CARRIER
+from docwen_core.links._source_ownership import _collect_source_owners
+from docwen_core.links._wiki import match_wiki_embed, match_wiki_link
+from docwen_core.markdown_analysis import (
+    MAX_REQUESTS,
+    MAX_TARGET_LENGTH,
+    MarkdownAnalysisError,
+    RequestKind,
+    RequestSyntax,
+    ResourceOccurrence,
+)
+from docwen_core.markdown_extensions import MarkdownExtensions
+from docwen_core.models.result import DiagnosticRange
+from docwen_core.yaml_tools import yaml_front_matter_end
+
+
+def reference_label_source(token: str) -> str:
+    """Return the original alt label of an already verified reference image."""
+    close = _link_label_close(token, 1) if token.startswith("![") else None
+    if close is None or (
+        close + 1 != len(token) and (token[close + 1] != "[" or _link_label_close(token, close + 1) != len(token) - 1)
+    ):
+        raise MarkdownAnalysisError("reference_label_invalid")
+    return token[2:close]
+
+
+def _require_local(target: str) -> None:
+    if len(target) > MAX_TARGET_LENGTH:
+        raise MarkdownAnalysisError("occurrence_target_invalid")
+    decoded = unquote(target).strip()
+    if not decoded or decoded.startswith(("/", "\\")) or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", decoded):
+        raise MarkdownAnalysisError("nonlocal_resource_target")
+
+
+def _image_target(
+    text: str,
+    start: int,
+    image: MarkdownInlineLink,
+    definition: MarkdownReferenceDefinition | None,
+    offset: int,
+    validated_data: set[str],
+) -> tuple[DiagnosticRange, str] | None:
+    if definition is not None:
+        angle = definition.target.startswith("<")
+        target_start = definition.target_start + int(angle)
+        raw = definition.target[1:-1] if angle else definition.target
+        target = image.target[1:-1]
+    else:
+        destination = parse_markdown_destination(image.target, allow_image_size=True)
+        if destination is None:
+            raise MarkdownAnalysisError("image_destination_invalid")
+        raw = destination.destination
+        trimmed = image.target.lstrip(" \t\r\n")
+        target_start = start + 4 + len(image.label) + len(image.target) - len(trimmed) + int(trimmed.startswith("<"))
+        target = _reference_image_target(raw)[1:-1]
+    if not raw and text[start : image.end] == RESOURCELESS_IMAGE_CARRIER:
+        return None
+    if text[target_start : target_start + len(raw)] != raw:
+        raise MarkdownAnalysisError("image_destination_range_invalid")
+    if target.startswith("data:"):
+        if target not in validated_data:
+            if _decode_docx_raster_data_uri(target) is None:
+                raise MarkdownAnalysisError("inline_image_invalid")
+            validated_data.add(target)
+        return None
+    _require_local(target)
+    return DiagnosticRange(offset + target_start, offset + target_start + len(raw)), target
+
+
+def _wiki(
+    text: str,
+    start: int,
+    end: int,
+    segment_id: str,
+    offset: int,
+    *,
+    images: bool,
+    navigation: bool,
+) -> ResourceOccurrence | None:
+    embed = text[start] == "!"
+    if (embed and not images) or (not embed and not navigation):
+        return None
+    if not embed and start and text[start - 1] == "@" and not _is_backslash_escaped(text, start - 1):
+        # Semantic references stay literal when the dialect disables them.
+        return None
+    match = match_wiki_embed(text, start) if embed else match_wiki_link(text, start)
+    if match is None or match.end() != end:
+        raise MarkdownAnalysisError("wiki_range_invalid")
+    raw = match.group(1)
+    target = raw.strip()
+    if not target or target.startswith("#"):
+        return None
+    _require_local(target)
+    kind: RequestKind = "wiki_navigation"
+    if embed:
+        path = target.partition("#")[0].partition("?")[0]
+        kind = "image" if path.lower().endswith(tuple(IMAGE_EXTENSIONS)) else "wiki_embed"
+    target_start = offset + match.start(1) + len(raw) - len(raw.lstrip())
+    return ResourceOccurrence(
+        segment_id,
+        kind,
+        "wiki",
+        DiagnosticRange(offset + start, offset + end),
+        DiagnosticRange(target_start, target_start + len(target)),
+        target,
+    )
+
+
+def resource_occurrences(
+    text: str,
+    *,
+    segment_id: str,
+    offset: int,
+    extensions: MarkdownExtensions,
+    link_config: LinkRuntimeConfig,
+    field: bool = False,
+    cancellation_check: Callable[[], None] | None = None,
+) -> tuple[ResourceOccurrence, ...]:
+    """Read one complete segment or one selected YAML scalar at its global code-point base."""
+    if cancellation_check is not None:
+        cancellation_check()
+    wiki_images = not field and link_config.embed_wiki_image_mode == "embed"
+    markdown_images = not field and link_config.embed_markdown_image_mode == "embed"
+    navigation = link_config.non_embed_wiki_mode in {"hyperlink", "resolve"}
+    if not (wiki_images or markdown_images or navigation):
+        return ()
+    definitions: dict[str, MarkdownReferenceDefinition] = {}
+    constructs: dict[int, MarkdownInlineLink] = {}
+    body_start = 0 if field else yaml_front_matter_end(text)
+
+    def scan(source: str):
+        return _collect_source_owners(
+            source,
+            body_start=body_start,
+            structural_tables=extensions.structural_tables,
+            extended_headings=extensions.extended_headings,
+            references=definitions,
+            constructs=constructs,
+            cancellation_check=cancellation_check,
+        )
+
+    owners = scan(text)
+    # An earlier inline comment may hide a block definition. Recollect first
+    # definitions without it while preserving every original code-point offset.
+    if definitions and any(owner.kind == "comment" for owner in owners):
+        masked: list[str] = []
+        cursor = 0
+        for owner in owners:
+            if owner.kind == "comment":
+                masked.append(text[cursor : owner.start])
+                masked.append(re.sub(r"[^\r\n]", ".", text[owner.start : owner.end]))
+                cursor = owner.end
+        masked.append(text[cursor:])
+        definitions.clear()
+        constructs.clear()
+        owners = scan("".join(masked))
+
+    result: list[ResourceOccurrence] = []
+    validated_data: set[str] = set()
+    reference_targets: dict[str, tuple[DiagnosticRange, str] | None] = {}
+    image_end = link_end = 0
+    for owner in owners:
+        if cancellation_check is not None:
+            cancellation_check()
+        start = owner.start
+        if start < image_end:
+            continue
+        if owner.kind == "link_metadata" and start in constructs:
+            construct = constructs[start]
+            if not construct.is_image:
+                link_end = max(link_end, construct.end)
+                continue
+            image_end = construct.end
+            if not markdown_images:
+                continue
+            syntax: RequestSyntax = "inline"
+            definition_range = None
+            label = construct.reference_label
+            if label is None:
+                destination = _image_target(text, start, construct, None, offset, validated_data)
+            else:
+                definition = definitions[label]
+                tail = start + 3 + len(construct.label)
+                syntax = "shortcut" if tail == image_end else "collapsed" if text.startswith("[]", tail) else "full"
+                definition_range = DiagnosticRange(offset + definition.start, offset + definition.end)
+                if label not in reference_targets:
+                    reference_targets[label] = _image_target(text, start, construct, definition, offset, validated_data)
+                destination = reference_targets[label]
+            if destination is None:
+                continue
+            target_range, target = destination
+            item = ResourceOccurrence(
+                segment_id,
+                "image",
+                syntax,
+                DiagnosticRange(offset + start, offset + image_end),
+                target_range,
+                target,
+                definition_range,
+            )
+        elif owner.kind == "wikilink":
+            item = _wiki(
+                text,
+                start,
+                owner.end,
+                segment_id,
+                offset,
+                images=wiki_images,
+                navigation=navigation and start >= link_end,
+            )
+        else:
+            continue
+        if item is not None:
+            if len(result) >= MAX_REQUESTS:
+                raise MarkdownAnalysisError("request_limit_exceeded")
+            result.append(item)
+    return tuple(result)

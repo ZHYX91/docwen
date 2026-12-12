@@ -9,6 +9,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import cached_property
 from urllib.parse import quote
 
 from docwen_core.links._markdown_inline import (
@@ -38,11 +39,18 @@ _DESTINATION_ESCAPE = re.compile(
 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class MarkdownReferenceDefinition:
     label: str
     target: str
     end: int
+    target_start: int
+    start: int = 0
+
+    @cached_property
+    def image_target(self) -> str:
+        """Encode once per selected definition, including shared inline data."""
+        return _reference_image_target(self.target)
 
 
 @dataclass(slots=True)
@@ -209,7 +217,7 @@ def parse_reference_definition(text: str) -> tuple[MarkdownReferenceDefinition |
             position += 2 if text[position] == "\\" and position + 1 < len(text) else 1
     target = text[target_start:position]
     fallback_end = _LINE_END.match(text, position)
-    fallback = MarkdownReferenceDefinition(label, target, fallback_end.end()) if fallback_end else None
+    fallback = MarkdownReferenceDefinition(label, target, fallback_end.end(), target_start) if fallback_end else None
     title_start = position
     while title_start < len(text) and text[title_start] in _SPACE:
         title_start += 1
@@ -231,7 +239,7 @@ def parse_reference_definition(text: str) -> tuple[MarkdownReferenceDefinition |
             end = _LINE_END.match(text, cursor + 1)
             if end is None:
                 return fallback, None
-            return MarkdownReferenceDefinition(label, target, end.end()), None
+            return MarkdownReferenceDefinition(label, target, end.end(), target_start), None
         cursor += 1
     return fallback, closer
 
@@ -334,13 +342,15 @@ def parse_markdown_image(
                 end = tail_close + 1
     if not projection.contains(start, end):
         return None
-    definition = definitions.get(_normalize_reference_label(reference))
+    reference_label = _normalize_reference_label(reference)
+    definition = definitions.get(reference_label)
     if definition is None:
         return None
     return MarkdownInlineLink(
         end=end,
         label=text[start + 2 : close],
-        target=_reference_image_target(definition.target),
+        target=definition.image_target,
+        reference_label=reference_label,
         is_image=True,
         display_label=projection.label(start + 2, close),
     )

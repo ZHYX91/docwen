@@ -7,6 +7,7 @@ import re
 import secrets
 from collections.abc import Callable, Iterator, Sequence
 from copy import copy
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote, unquote, urlsplit
@@ -146,7 +147,12 @@ def _matching_math_block_end(
 
 
 def _matching_reference_definition(
-    lines: Sequence[str], start: int, first: str, context: MarkdownBlockContext, containers: tuple[object, ...]
+    lines: Sequence[str],
+    start: int,
+    first: str,
+    context: MarkdownBlockContext,
+    containers: tuple[object, ...],
+    line_offset: int,
 ) -> tuple[MarkdownReferenceDefinition, int] | None:
     """Read only the continuation needed by a definition in this container."""
     if re.match(r" {0,3}\[", first) is None:
@@ -173,7 +179,18 @@ def _matching_reference_definition(
     if definition is None:
         return None
     candidate = "".join(parts)
-    return definition, start + len(markdown_source_lines(candidate[: definition.end])) - 1
+    # Map the logical definition back through the quote/list prefixes removed
+    # above. The first physical line includes any indentation and container.
+    end_index = start + len(markdown_source_lines(candidate[: definition.end])) - 1
+    target_start = line_offset + definition.target_start
+    remaining = definition.target_start
+    for index, part in enumerate(parts, start):
+        target_start += len(lines[index]) - len(part)
+        if remaining < len(part):
+            break
+        remaining -= len(part)
+    end = line_offset + sum(map(len, lines[start : end_index + 1]))
+    return replace(definition, start=line_offset, end=end, target_start=target_start), end_index
 
 
 def _split_fenced_code_blocks(
@@ -263,7 +280,7 @@ def _split_fenced_code_blocks(
                 context.end_paragraph()
             if not footnote_line and not source_line.paragraph_continuation and source_line.block_kind == "paragraph":
                 reference = _matching_reference_definition(
-                    lines, line_index, block_line, context, source_line.containers
+                    lines, line_index, block_line, context, source_line.containers, line_offset
                 )
                 if reference is not None:
                     definition, reference_end_index = reference
@@ -388,6 +405,8 @@ def _inline_source_owners(
     protect_link_label_atoms: bool = False,
     include_link_metadata: bool = False,
     include_link_syntax: bool = False,
+    constructs: dict[int, MarkdownInlineLink] | None = None,
+    offset: int = 0,
 ) -> list[MarkdownInlineSourceOwner]:
     """Collect exact source ranges with the same grammar used by link policy."""
     owners: list[MarkdownInlineSourceOwner] = []
@@ -403,6 +422,8 @@ def _inline_source_owners(
         if construct is None:
             construct = parse_inline_link(segment, index, image=False)
         if construct is not None:
+            if constructs is not None:
+                constructs[offset + index] = replace(construct, end=offset + construct.end)
             if include_link_syntax:
                 owners.append(
                     MarkdownInlineSourceOwner(index, index + (2 if construct.is_image else 1), "link_metadata")
@@ -415,6 +436,8 @@ def _inline_source_owners(
                     protect_link_label_atoms=True,
                     include_link_metadata=include_link_metadata,
                     include_link_syntax=include_link_syntax,
+                    constructs=constructs,
+                    offset=offset + label_start,
                 ):
                     owners.append(
                         MarkdownInlineSourceOwner(label_start + owner.start, label_start + owner.end, owner.kind)
@@ -470,7 +493,11 @@ def _inline_source_owners(
 
 
 def markdown_inline_source_owners(
-    segment: str, *, include_link_syntax: bool = False
+    segment: str,
+    *,
+    include_link_syntax: bool = False,
+    constructs: dict[int, MarkdownInlineLink] | None = None,
+    offset: int = 0,
 ) -> list[MarkdownInlineSourceOwner]:
     """Return renderer literals and parsed link metadata at exact source offsets.
 
@@ -480,7 +507,12 @@ def markdown_inline_source_owners(
     invalidate later-looking owners, requiring a scan of the remaining suffix.
     """
     return _inline_source_owners(
-        segment, protect_link_label_atoms=True, include_link_metadata=True, include_link_syntax=include_link_syntax
+        segment,
+        protect_link_label_atoms=True,
+        include_link_metadata=True,
+        include_link_syntax=include_link_syntax,
+        constructs=constructs,
+        offset=offset,
     )
 
 

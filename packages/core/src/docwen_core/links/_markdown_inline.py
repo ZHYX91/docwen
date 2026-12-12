@@ -70,6 +70,7 @@ class MarkdownInlineLink:
     target: str
     is_image: bool
     display_label: str | None = None
+    reference_label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

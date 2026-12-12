@@ -65,13 +65,21 @@ def format_yaml_scalar(value: str | bool) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class _FrontMatter:
+class FrontMatter:
     payload: str
     end: int
     mapping: MappingNode | None
+    payload_start: int
+
+    def properties(self) -> dict[str, Any]:
+        if self.mapping is None:
+            return {}
+        from docwen_core._yaml_properties import property_values
+
+        return property_values(self.mapping)
 
 
-def _read_front_matter(content: str) -> _FrontMatter | None:
+def read_front_matter(content: str) -> FrontMatter | None:
     """Retain the parsed mapping used to recognize this exact source prefix."""
     opening = _YAML_OPEN.match(content)
     if opening is None:
@@ -87,18 +95,18 @@ def _read_front_matter(content: str) -> _FrontMatter | None:
         mapping = compose_properties(payload)
         if mapping is None:
             return None
-    return _FrontMatter(payload, closing.end(), mapping)
+    return FrontMatter(payload, closing.end(), mapping, opening.end())
 
 
 def yaml_front_matter_end(content: str) -> int:
     """Return the exact prefix length, or zero for ordinary Markdown."""
-    front = _read_front_matter(content)
+    front = read_front_matter(content)
     return front.end if front else 0
 
 
 def split_yaml_payload(content: str) -> tuple[str | None, str]:
     """Return the exact payload and body, preserving BOM and EOL offsets."""
-    front = _read_front_matter(content)
+    front = read_front_matter(content)
     if front is None:
         return None, content
     return front.payload, content[front.end :]
@@ -106,15 +114,10 @@ def split_yaml_payload(content: str) -> tuple[str | None, str]:
 
 def extract_yaml_properties(content: str) -> tuple[dict[str, Any], str]:
     """Read template fields while preserving the exact authored body."""
-    front = _read_front_matter(content)
+    front = read_front_matter(content)
     if front is None:
         return {}, content
-    body = content[front.end :]
-    if front.mapping is None:
-        return {}, body
-    from docwen_core._yaml_properties import property_values
-
-    return property_values(front.mapping), body
+    return front.properties(), content[front.end :]
 
 
 def extract_yaml(content: str) -> tuple[str, str]:
