@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -69,7 +70,8 @@ def test_interrupted_transfer_resumes_range_and_hashes_complete_bytes(transfer, 
     assert "signed-secret" not in capsys.readouterr().err
 
 
-def test_exhausted_transfer_can_resume_in_a_later_invocation(transfer, monkeypatch):
+@pytest.mark.parametrize("preserved_link", [False, True])
+def test_exhausted_transfer_can_resume_in_a_later_invocation(transfer, monkeypatch, preserved_link):
     api, artifact, path, content, calls, _, opener = transfer
 
     def truncated(url, offset, **kwargs):
@@ -81,8 +83,78 @@ def test_exhausted_transfer_can_resume_in_a_later_invocation(transfer, monkeypat
         download.download_artifact_in_process(api, artifact, path)
     assert path.read_bytes() == content[:5]
     monkeypatch.setattr(download, "open_response", opener)
+    if preserved_link:
+        saved = path.with_name("preserved.zip")
+        os.link(path, saved)
+        sidecar = path.with_suffix(".json").read_bytes()
+        calls.clear()
+        with pytest.raises(PublicationError, match="partial download file identity"):
+            download.download_artifact_in_process(api, artifact, path)
+        assert not calls
+        assert path.samefile(saved) and path.read_bytes() == saved.read_bytes() == content[:5]
+        assert path.with_suffix(".json").read_bytes() == sidecar
+        return
     download.download_artifact_in_process(api, artifact, path)
     assert calls[-1][0] == 5 and path.read_bytes() == content
+
+
+def test_retry_never_adopts_an_offset_changed_during_backoff(transfer, monkeypatch):
+    api, artifact, path, content, calls, _, opener = transfer
+
+    def interrupted(url, offset, **kwargs):
+        connection, _, sock = opener(url, offset, **kwargs)
+        return connection, Response(content[:5], offset, len(content)), sock
+
+    def changed_during_backoff(delay):
+        assert path.read_bytes() == content[:5]
+        path.write_bytes(content[:6])
+
+    monkeypatch.setattr(download, "open_response", interrupted)
+    monkeypatch.setattr(download.time, "sleep", changed_during_backoff)
+    with pytest.raises(PublicationError, match="partial download file identity"):
+        download.download_artifact_in_process(api, artifact, path)
+    assert len(calls) == 1 and path.read_bytes() == content[:6]
+
+
+@pytest.mark.parametrize("fault", ["linked", "replaced", "grown", "shortened", "linked-during-read"])
+def test_resume_rechecks_writable_handle_and_offset_before_appending(transfer, monkeypatch, fault):
+    api, artifact, path, content, _, _, opener = transfer
+    download.download_artifact_in_process(api, artifact, path)
+    prefix = content[:5]
+    path.write_bytes(prefix)
+    saved = path.with_name("preserved.zip")
+    open_existing = download._open_existing
+
+    def changed_before_open(name, flags):
+        if fault == "linked":
+            os.link(path, saved)
+        elif fault == "replaced":
+            path.rename(saved)
+            path.write_bytes(prefix)
+        elif fault == "grown":
+            path.write_bytes(prefix + b"!")
+        elif fault == "shortened":
+            path.write_bytes(prefix[:-1])
+        return open_existing(name, flags)
+
+    def storage(url, offset, **kwargs):
+        connection, response, sock = opener(url, offset, **kwargs)
+
+        def read1(size):
+            assert fault == "linked-during-read", "changed handle must be rejected before downloading"
+            os.link(path, saved)
+            return response.read(size)
+
+        response.read1 = read1
+        return connection, response, sock
+
+    monkeypatch.setattr(download, "_open_existing", changed_before_open)
+    monkeypatch.setattr(download, "open_response", storage)
+    with pytest.raises(PublicationError, match="partial download file identity"):
+        download.download_artifact_in_process(api, artifact, path)
+    assert path.read_bytes() == {"grown": prefix + b"!", "shortened": prefix[:-1]}.get(fault, prefix)
+    if fault in {"linked", "replaced", "linked-during-read"}:
+        assert saved.read_bytes() == prefix
 
 
 @pytest.mark.parametrize("fault", ["identity", "range", "ignored-range", "digest", "oversized"])
@@ -297,7 +369,7 @@ def test_worker_preserves_original_leaf_path_before_validation(tmp_path, monkeyp
     download.download_artifact(SimpleNamespace(repository="owner/repo", _token="not-real"), {}, leaf)
 
 
-@pytest.mark.parametrize("stage", ["partial", "promoted"])
+@pytest.mark.parametrize("stage", ["partial", "promoted", "linked"])
 def test_atomic_record_recovers_interruption(tmp_path, stage):
     final = tmp_path / "receipt.json"
     content = b'{"identity":"fixed"}\n'
@@ -305,6 +377,8 @@ def test_atomic_record_recovers_interruption(tmp_path, stage):
     pending.write_bytes(content[:7] if stage == "partial" else content)
     if stage == "promoted":
         final.write_bytes(content)
+    elif stage == "linked":
+        os.link(pending, final)
     download.atomic_record(final, content)
     assert final.read_bytes() == content and not pending.exists()
 
