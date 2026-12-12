@@ -45,6 +45,9 @@ function derive(doc, rule) {
   if (["string", "boolean", "null"].includes(rule.type)) return rule.type;
   if (rule.type === "array") return "ReadonlyArray<" + child(rule.items) + ">";
   assert.equal(rule.type, "object");
+  if (rule === schemas.proofread_report.properties.summary) {
+    return "Readonly<Partial<Record<proofread_report_issue['rule_key'], " + child(rule.additionalProperties) + ">>>";
+  }
   if (!rule.properties) return rule.additionalProperties === false ? "Readonly<Record<string, never>>" : "Dictionary";
 
   function object(properties, required = rule.required, forbidden = []) {
@@ -52,6 +55,15 @@ function derive(doc, rule) {
       "readonly " + JSON.stringify(name) + (forbidden.includes(name) ? "?: never"
         : (required.includes(name) ? ": " : "?: ") + child(value)));
     return "{ " + fields.join("; ") + " }";
+  }
+  if (rule === schemas.proofread_report.$defs.issue) {
+    // Core's one-to-one source/rule pairs further constrain the two wire enums.
+    const { source, rule_key } = rule.properties;
+    const fixable = rule.allOf[0].then.properties.source.enum;
+    assert.equal(source.enum.length, rule_key.enum.length);
+    return source.enum.map((value, index) => object({
+      ...rule.properties, source: { const: value }, rule_key: { const: rule_key.enum[index] },
+    }, rule.required, fixable.includes(value) ? [] : ["fix"])).join(" | ");
   }
   if (rule === schemas.markdown_resource_bindings.properties.items.items) {
     const choices = rule.oneOf.flatMap(choice => choice.required);
@@ -136,6 +148,9 @@ for (const [name, reference] of Object.entries({
   Capability: "machine_capability", InputHandle: "machine_inputHandle", OutputShape: "machine_outputShape",
   Artifact: "artifact_bundle_artifact", Entry: "artifact_bundle_entry", Relation: "artifact_bundle_relation",
   Bundle: "artifact_bundle_Root",
+  ProofreadPosition: "proofread_report_position", ProofreadFix: "proofread_report_fix",
+  ProofreadIssue: "proofread_report_issue", ProofreadReport: "proofread_report_Root",
+  ProofreadChecks: "proofread_report_Root['checks_enabled']",
   SourceSegment: "markdown_resource_requests_segment",
   MarkdownResourceRequest: "markdown_resource_requests_request",
   MarkdownBinding: "markdown_resource_bindings_Root['items'][number]",

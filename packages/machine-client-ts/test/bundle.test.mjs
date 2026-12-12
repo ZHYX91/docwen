@@ -336,6 +336,74 @@ test("DOCX recognition and image OCR cannot invent unauthorized sidecars", async
   assert.equal((await capture(completed, context)).captures.size, 3);
 });
 
+function markdownScenario(source, { keep = true, recognize = true, mode = "file", placement = "image_md",
+  image = true, text = true } = {}) {
+  const state = scenario();
+  const { context, bundle } = state;
+  context.plan.capability_id = context.request.capability.capability_id = `convert.${source}.to_markdown`;
+  context.plan.output_shape.relation_types = ["resource_of", "fragment_of"];
+  context.plan.effective_options = {
+    ...(source === "xlsx" ? { to_md_keep_images: keep, to_md_enable_ocr: recognize } :
+      { preserve_resources: keep, recognize_text: recognize }),
+    image_mode: mode, ocr_placement: placement,
+  };
+  bundle.artifacts = bundle.artifacts.filter(item => item.kind === "document" ||
+    (item.kind === "resource" ? image : text));
+  bundle.relations = bundle.relations.filter(item => (image && item.type === "resource_of") ||
+    (text && item.type === "fragment_of"));
+  const resource = bundle.relations.find(item => item.type === "resource_of");
+  if (resource) Object.assign(resource, { role: "image", ordinal: 0 });
+  return { ...state, resource, file: bundle.artifacts.find(item => item.kind === "resource") };
+}
+
+for (const source of ["html", "enex", "xlsx"]) {
+  test(`${source} image and OCR settings independently constrain sidecars before capture`, async () => {
+    for (const settings of [{ keep: false }, { recognize: false }, { placement: "main_md" },
+      { mode: "omit" }, { mode: "base64", image: false }, { mode: "base64", text: false }]) {
+      const { context, completed, calls } = markdownScenario(source, settings);
+      await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+      assert.deepEqual(calls, []);
+    }
+    for (const settings of [{}, { mode: "embed" }, { keep: false, image: false },
+      { mode: "omit", image: false }, { placement: "main_md", text: false }, { recognize: false, text: false }]) {
+      const { context, completed, bundle } = markdownScenario(source, settings);
+      assert.equal((await capture(completed, context)).captures.size, bundle.artifacts.length);
+    }
+  });
+
+  test(`${source} validates sidecar owners, roles and media`, async () => {
+    const { context, completed, bundle, resource, file, calls } = markdownScenario(source);
+    const fragment = bundle.artifacts.find(item => item.kind === "fragment");
+    const text = bundle.relations.find(item => item.type === "fragment_of");
+    for (const [item, key, value] of [
+      [resource, "target_artifact_id", fragment.artifact_id], [resource, "role", "preview"],
+      [resource, "role", "original"], [text, "role", "section"],
+      [fragment, "media_type", "text/plain"], [file, "media_type", "application/pdf"],
+    ]) {
+      const previous = item[key];
+      item[key] = value;
+      await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+      item[key] = previous;
+    }
+    resource.role = "original";
+    file.media_type = "application/pdf";
+    if (source !== "enex") await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+    assert.deepEqual(calls, []);
+  });
+}
+
+test("ENEX keeps original non-image attachments independently of image mode", async () => {
+  for (const mode of ["file", "omit", "base64"]) {
+    const { context, completed, resource, file, calls } = markdownScenario("enex", { mode, text: false, keep: false });
+    resource.role = "original";
+    file.media_type = "application/pdf";
+    await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+    assert.deepEqual(calls, []);
+    context.plan.effective_options.preserve_resources = true;
+    assert.equal((await capture(completed, context)).captures.size, 2);
+  }
+});
+
 test("verified source lengths are required before accepting diagnostic evidence", async () => {
   const { context, completed, calls } = scenario();
   const input = { input_id: "article", sha256: "b".repeat(64), size_bytes: 5 };

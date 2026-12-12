@@ -1,5 +1,5 @@
 import { FrameError } from "./json.js";
-import type { JsonObject } from "./types.js";
+import type { Diagnostic, JsonObject, Span } from "./types.js";
 
 export type Category = "startup" | "permission" | "negotiation" | "protocol" | "rpc" | "task" |
   "cancelled" | "timeout" | "limit" | "integrity" | "ownership" | "transport" | "host" | "busy";
@@ -15,6 +15,11 @@ export type CloseReport = {
   readonly issues: readonly string[];
 };
 
+export type SegmentEvidence = {
+  readonly source: NonNullable<Diagnostic["source"]>;
+  readonly locations: readonly { readonly segment_id: string; readonly range: Span }[];
+};
+
 export class MachineError extends Error {
   readonly name = "MachineError";
   constructor(
@@ -27,6 +32,8 @@ export class MachineError extends Error {
     readonly close?: CloseReport,
     readonly cancellationRequested = false,
     readonly negotiation?: JsonObject,
+    readonly segmentEvidence?: SegmentEvidence,
+    readonly diagnostics: readonly Diagnostic[] = Object.freeze([]),
   ) {
     super(code);
   }
@@ -46,8 +53,11 @@ export function fault(error: unknown, phase: string, category: Category = "host"
   return new MachineError(category, phase, category + "_error");
 }
 
-export function remoteFailure(phase: string, detail?: JsonObject): MachineError {
+export function remoteFailure(
+  phase: string, detail?: JsonObject, segmentEvidence?: SegmentEvidence, diagnostics?: readonly Diagnostic[],
+): MachineError {
   const category = phase === "task/failed" ? "task" : "rpc";
   return new MachineError(category, phase, typeof detail?.code === "string" ? detail.code : category + "_error",
-    detail?.retryable === true, typeof detail?.category === "string" ? detail.category : undefined);
+    detail?.retryable === true, typeof detail?.category === "string" ? detail.category : undefined,
+    undefined, undefined, false, undefined, segmentEvidence, diagnostics);
 }

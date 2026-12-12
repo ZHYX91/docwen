@@ -26,35 +26,11 @@ const bindings = {
     { id: "r3", status: "literal" }, { id: "r4", href: "obsidian://open?vault=a&file=b" }],
 };
 
-// Minimal synthetic 2.1 descriptors until the paired Core capability fixtures ship.
 function descriptor(convert) {
-  const path = "../../../contracts/fixtures/valid/machine.source-proofread-capability.response.json";
-  const [cap] = JSON.parse(readFileSync(new URL(path, import.meta.url))).result.capabilities;
-  const props = cap.options_schema.properties;
-  delete props.markdown_resource_bindings;
-  delete props.proofread;
-  const dictionary = additionalProperties => ({ type: "object", additionalProperties });
-  const string = {type: "string"};
-  const record = properties => ({ type: "object", additionalProperties: false, properties });
-  props.markdown_extensions = record({ input: dictionary({type: "boolean"}) });
-  props.source_segments = { type: "array", items: record({ id: string, range: dictionary({type: "integer"}), sha256: string }) };
-  cap.options_schema.required = Object.keys(shared);
-  if (convert) {
-    cap.capability_id = "convert.markdown_bound.to_docx";
-    cap.input_shape.slots[1].max_items = 255;
-    props.resource_bindings = record({
-      schema: string, source: record({input_id: string, sha256: string, encoding: string, coordinate_system: string,
-        offset_base: {type: "integer"}, range_end: string}),
-      analysis_sha256: string, items: {type: "array", items: dictionary(string)},
-    });
-    cap.options_schema.required.push("resource_bindings");
-  } else {
-    cap.capability_id = "analyze.markdown_source.resources";
-    cap.operation = "inspect";
-    cap.input_shape.slots.pop();
-    cap.output_media_types = ["application/vnd.docwen.markdown-resource-requests+json"];
-  }
-  return cap;
+  const path = "../../../contracts/fixtures/valid/machine.markdown-bound.response.json";
+  const { capabilities } = JSON.parse(readFileSync(new URL(path, import.meta.url))).result;
+  const id = convert ? "convert.markdown_bound.to_docx" : "analyze.markdown_source.resources";
+  return capabilities.find(cap => cap.capability_id === id);
 }
 function plan(cap, options, inputs = [source]) {
   return { jsonrpc: "2.0", id: 1, method: "task/plan", params: {

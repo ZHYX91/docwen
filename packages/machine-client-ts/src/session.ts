@@ -227,7 +227,7 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
   }
   if (primary) {
     throw new MachineError(primary.category, primary.phase, primary.code, primary.retryable, primary.remoteCategory,
-      router?.terminal, close, options.signal.aborted, primary.negotiation);
+      router?.terminal, close, options.signal.aborted, primary.negotiation, primary.segmentEvidence, primary.diagnostics);
   }
   const finished = options.now();
   if (!Number.isFinite(finished) || finished >= options.deadline) {

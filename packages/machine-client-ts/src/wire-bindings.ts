@@ -1,3 +1,4 @@
+import type { SegmentEvidence } from "./session-errors.js";
 import { isMarkdownNavigation } from "./markdown-navigation.js";
 import { encodeJsonObject } from "./json.js";
 import type { InputHandle, JsonObject } from "./types.js";
@@ -52,4 +53,42 @@ export function validateBindings(id: string, options: JsonObject, inputs: readon
     }
   }
   check(referenced.size === linked.size);
+}
+
+// Only project source locations authenticated against this exact plan. Never expose raw remote details.
+export function segmentEvidence(
+  error: JsonObject | undefined, params: JsonObject, sourceLength?: (input: InputHandle) => number,
+): SegmentEvidence | undefined {
+  if (!error?.details || !sourceLength || error.category !== "invalid_request" ||
+      (params.capability_id !== analyze && params.capability_id !== bound)) return;
+  const count = error.code === "segment_unclosed_fence" ? 1 :
+    error.code === "segment_duplicate_tag" || error.code === "segment_duplicate_source_id" ? 2 : 0;
+  if (!count) return;
+  const details = object(error.details);
+  if (Object.keys(details).length === 0) return;
+  object(details, "source locations");
+  const source = (params.inputs as readonly InputHandle[]).find(input => input.role === "source");
+  check(source);
+  const identity = Object.freeze({
+    input_id: source.input_id, sha256: source.sha256, encoding: "utf-8", coordinate_system: "unicode_code_point",
+    offset_base: 0, range_end: "exclusive",
+  } as const);
+  check(equal(details.source, identity));
+  const length = uint(sourceLength(source));
+  const segments = array(object(params.options).source_segments, 1).map(value => object(value));
+  check(length <= source.size_bytes && object(segments.at(-1)!.range).end === length);
+  const locations = array(details.locations);
+  check(locations.length === count);
+  return Object.freeze({ source: identity, locations: Object.freeze(locations.map(value => {
+    const item = object(value, "segment_id range");
+    const segment_id = identifier(item.segment_id);
+    const segment = segments.find(candidate => candidate.id === segment_id);
+    check(segment);
+    const outside = object(segment.range);
+    const range = object(item.range, "start end");
+    const start = uint(range.start, uint(outside.start));
+    const end = uint(range.end, start + 1);
+    check(end <= uint(outside.end));
+    return Object.freeze({ segment_id, range: Object.freeze({ start, end }) });
+  })) });
 }

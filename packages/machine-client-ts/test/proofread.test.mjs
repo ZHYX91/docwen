@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -204,4 +205,11 @@ test("enforce the inclusive 16 MiB report byte limit", async () => {
   assert.equal(PROOFREAD_REPORT_LIMIT_BYTES, 16 * 1024 * 1024);
   assert.deepEqual(parseProofreadReport(bytes.subarray(0, -1), source), value);
   assert.throws(() => parseProofreadReport(bytes, source), rejected("proofread_report_limit"));
+});
+
+test("published empty report and retired version key follow the same runtime contract", async () => {
+  const read = path => readFileSync(new URL("../../../contracts/fixtures/" + path, import.meta.url));
+  const source = await snapshot("");
+  assert.deepEqual(parseProofreadReport(read("valid/proofread-report.empty.json"), source).issues, []);
+  assert.throws(() => parseProofreadReport(read("invalid/proofread-report.old-version-field.json"), source), rejected());
 });

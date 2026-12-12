@@ -402,3 +402,58 @@ test("capture stops between files when the monotonic clock expires", async () =>
   await assert.rejects(execute(p), { category: "timeout", code: "deadline_exceeded", terminal: "completed" });
   assert.equal(p.events.filter(event => event === "capture").length, 1);
 });
+
+for (const mode of ["valid", "wrong-segment", "wrong-source", "leak"]) {
+  test("segment errors stay tied to the declared note: " + mode, async () => {
+    const p = peer();
+    p.options.view = "2.1";
+    p.options.sourceLength = () => 6;
+    const input = { ...request.params.inputs[0], input_id: "note", logical_path: "note.md",
+      kind: "document", role: "source", media_type: "text/markdown", size_bytes: 6 };
+    const source = { input_id: "note", sha256: input.sha256, encoding: "utf-8",
+      coordinate_system: "unicode_code_point", offset_base: 0, range_end: "exclusive" };
+    const details = { source, locations: [{ segment_id: "s1", range: { start: 1, end: 4 } }] };
+    if (mode === "wrong-segment") details.locations[0].segment_id = "s2";
+    if (mode === "wrong-source") source.input_id = "other";
+    if (mode === "leak") details.privatePath = "private";
+    p.respond = ({ method, id, params }) => {
+      if (method === "initialize") return p.send(reply(id, { ...hello, protocol: params.protocol }));
+      if (method === "capability/list") return p.send(reply(id, fixture("markdown-bound.response").result));
+      if (method === "task/plan") return p.send({ jsonrpc: "2.0", id,
+        error: { code: -32602, message: "invalid", data: { task_error: { category: "invalid_request",
+          code: "segment_unclosed_fence", message: "private", retryable: false, details } } } });
+    };
+    await assert.rejects(withMachine(p.options, async session => {
+      const { capabilities } = await session.query("capability/list", {});
+      return session.plan({ capability: capabilities[0], inputs: [input], options: {
+        markdown_extensions: { input: { structural_tables: false } },
+        template_name: "template.docx." + "b".repeat(64),
+        source_segments: [{ id: "s1", range: { start: 0, end: 6 }, sha256: input.sha256 }],
+      } }, p.stage);
+    }), error => {
+      assert.ok(!JSON.stringify(error).includes("private"));
+      assert.equal(p.writes.at(-1).method, "task/plan");
+      assert.deepEqual(error.segmentEvidence, mode === "valid" ? details : undefined);
+      if (mode === "valid") assert.ok(Object.isFrozen(error.segmentEvidence.locations[0].range));
+      return true;
+    });
+  });
+}
+
+test("verified failed-task diagnostics survive shutdown", async () => {
+  const p = peer();
+  p.options.sourceLength = () => 4;
+  const { input_id, sha256 } = request.params.inputs[0];
+  const note = { severity: "error", code: "sample", message: "Check source",
+    evidence_schema: "docwen.machine.diagnostic_evidence.v1", source: {
+      input_id, sha256, encoding: "utf-8", coordinate_system: "unicode_code_point", offset_base: 0, range_end: "exclusive",
+    }, range: { start: 0, end: 2 } };
+  p.respond = ({ method, id }) => method === "task/execute" &&
+    p.send(reply(id, accepted.result), { ...failed, params: { ...failed.params, diagnostics: [note] } });
+  await assert.rejects(execute(p), error => {
+    assert.equal(error.terminal, "failed");
+    assert.deepEqual(JSON.parse(JSON.stringify(error.diagnostics)), [note]);
+    assert.ok(Object.isFrozen(error.diagnostics[0].range));
+    return true;
+  });
+});

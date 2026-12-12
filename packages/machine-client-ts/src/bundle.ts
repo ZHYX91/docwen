@@ -2,7 +2,7 @@ import { diagnostics } from "./bundle-diagnostics.js";
 import { invalid, validateGraph } from "./bundle-graph.js";
 import { fields, natural } from "./bundle-metadata.js";
 import type {
-  Bundle, BundleLimits, Capture, Diagnostic, JsonObject, Plan, PlanInput, ServerIdentity,
+  Artifact, Bundle, BundleLimits, Capture, Diagnostic, JsonObject, Plan, PlanInput, ServerIdentity,
   SessionOptions, Stage, StagedBundle,
 } from "./types.js";
 
@@ -88,6 +88,31 @@ function markdownSidecars(bundle: Bundle, plan: Plan, primary: string): void {
   }
 }
 
+function markupAndSheetSidecars(
+  bundle: Bundle, plan: Plan, primary: string, byId: ReadonlyMap<string, Artifact>,
+): void {
+  const options = plan.effective_options;
+  const sheet = plan.capability_id === "convert.xlsx.to_markdown";
+  const keep = (sheet ? options.to_md_keep_images : options.preserve_resources) === true;
+  const recognize = (sheet ? options.to_md_enable_ocr : options.recognize_text) === true;
+  const mode = options.image_mode;
+  // Base64 forces inline OCR. Omitted or discarded images can still yield OCR fragments.
+  const fragments = recognize && options.ocr_placement === "image_md" && mode !== "base64";
+  for (const relation of bundle.relations) {
+    const media = byId.get(relation.source_artifact_id)!.media_type;
+    if (relation.target_artifact_id === primary) {
+      if (relation.type === "fragment_of" && relation.role === "ocr_text" &&
+        fragments && media === "text/markdown") continue;
+      if (relation.type === "resource_of" && keep) {
+        if (/^image\//iu.test(media)) {
+          if (relation.role === "image" && (mode === "file" || mode === "embed")) continue;
+        } else if (relation.role === "original" && plan.capability_id === "convert.enex.to_markdown") continue;
+      }
+    }
+    throw invalid("Unexpected Markdown sidecar.");
+  }
+}
+
 function output(bundle: Bundle, { request, plan }: Pick<Context, "request" | "plan">, messages: readonly Diagnostic[]): void {
   const shape = plan.output_shape;
   const id = plan.capability_id;
@@ -134,14 +159,15 @@ function output(bundle: Bundle, { request, plan }: Pick<Context, "request" | "pl
   const isPhysical = /^convert\.(pdf|ofd|xps|tiff)\.to_markdown$/u.test(id);
   const isWord = wordToMarkdown.test(id);
   const isImage = id === "convert.png.to_ocr_markdown";
-  if (isPhysical || isWord || isImage || request.capability.optimization_id !== undefined ||
-    /^convert\.(html|enex|xlsx)\.to_markdown$/u.test(id)) {
+  const isMarkupOrSheet = /^convert\.(html|enex|xlsx)\.to_markdown$/u.test(id);
+  if (isPhysical || isWord || isImage || isMarkupOrSheet || request.capability.optimization_id !== undefined) {
     if (shape.cardinality !== "many" || !selected || selected.role !== "primary" || selected.ordinal !== 0 ||
       bundle.entries.length !== 1 || byId.get(selected.artifact_id)!.kind !== "document" ||
       byId.get(selected.artifact_id)!.media_type !== "text/markdown") {
       throw invalid("Expected a single preferred primary Markdown document.");
     }
     if (isPhysical || isWord || isImage) markdownSidecars(bundle, plan, selected.artifact_id);
+    if (isMarkupOrSheet) markupAndSheetSidecars(bundle, plan, selected.artifact_id, byId);
     if (isPhysical) physicalPages(bundle, plan, messages);
   }
 }

@@ -1,3 +1,4 @@
+import { decodeFrames } from "../dist/frames.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { validateMessage, validateRequest, validateResult } from "../dist/wire.js";
@@ -9,7 +10,7 @@ test("Core schema fixtures separate structural and semantic failures", () => {
   const seen = new Set();
   for (const { path, schema, document_type, expect } of manifest.fixtures) {
     if (!Object.hasOwn(schemas, schema) || document_type === "framing") continue;
-    assert(["message", "trace", "bundle", "markdown_resource_requests", "markdown_resource_bindings"].includes(document_type), path);
+    assert(["message", "trace", "bundle", "proofread_report", "markdown_resource_requests", "markdown_resource_bindings"].includes(document_type), path);
     assert(["valid", "invalid_schema", "invalid_semantic"].includes(expect), path);
     const data = readContract(path);
     const values = document_type === "trace" ? data : [data];
@@ -17,7 +18,7 @@ test("Core schema fixtures separate structural and semantic failures", () => {
     assert.equal(values.every(value => matches(schemas[schema], value)), expect !== "invalid_schema", path);
     seen.add(document_type + "/" + expect);
   }
-  for (const kind of ["message", "trace", "bundle", "markdown_resource_requests", "markdown_resource_bindings"]) {
+  for (const kind of ["message", "trace", "bundle", "proofread_report", "markdown_resource_requests", "markdown_resource_bindings"]) {
     for (const expect of ["valid", "invalid_schema"]) assert(seen.has(kind + "/" + expect));
   }
 });
@@ -81,4 +82,20 @@ test("the resource guard also binds non-template items to the requested kind", (
   const result = { kind: "formats", resources: [{ id: "s", name: "S", description: "" }] };
   assert(matches(machine, { jsonrpc: "2.0", id: 1, result }));
   assert.throws(() => validateResult("resource/list", result, { kind: "formats" }, "2.0"));
+});
+
+test("all manifest framing vectors use the public incremental decoder", async () => {
+  const vectors = manifest.fixtures.filter(item => item.document_type === "framing");
+  assert.ok(vectors.length >= 5);
+  for (const { path, expect, error_code } of vectors) {
+    const { chunks, expected_messages } = readContract(path);
+    const read = async () => {
+      const source = (async function* () {
+        for (const chunk of chunks) yield Buffer.from(chunk);
+      })();
+      return Array.fromAsync(decodeFrames(source));
+    };
+    if (expect === "valid") assert.deepEqual(JSON.parse(JSON.stringify(await read())), expected_messages);
+    else await assert.rejects(read(), { code: error_code });
+  }
 });

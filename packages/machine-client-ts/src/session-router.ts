@@ -1,3 +1,4 @@
+import { segmentEvidence } from "./wire-bindings.js";
 import { diagnostics, validateCompleted } from "./bundle.js";
 import { encodeFrame } from "./frames.js";
 import { fault, MachineError, remoteFailure, type Terminal } from "./session-errors.js";
@@ -93,7 +94,9 @@ export class Router {
               supported_protocol: data.supported_protocol!, server: data.server! }))
         : typeof data?.code === "string" && queryCodes.get(method)?.has(data.code)
           ? new MachineError("rpc", method, data.code)
-          : remoteFailure(method, data?.task_error as JsonObject | undefined);
+          : remoteFailure(method, data?.task_error as JsonObject | undefined,
+              method === "task/plan" ? segmentEvidence(data?.task_error as JsonObject | undefined, params,
+                this.options.sourceLength) : undefined);
       if (method === "task/execute") {
         this.terminal = undefined;
         this.task!.ended = true;
@@ -162,9 +165,6 @@ export class Router {
       }
       return;
     }
-    if (method !== "task/completed") {
-      diagnostics(params.diagnostics, task.request.inputs, undefined, this.options.sourceLength ?? (() => NaN));
-    }
     if (method === "task/completed") {
       const result = validateCompleted(params, { taskId: task.id, server: task.server, request: task.request,
         plan: task.plan, limits: this.options.limits, sourceLength: this.options.sourceLength });
@@ -172,10 +172,12 @@ export class Router {
       this.terminal = "completed";
       task.done.resolve(result);
     } else {
+      const notes = diagnostics(params.diagnostics, task.request.inputs, undefined, this.options.sourceLength ?? (() => NaN));
+      const error = method === "task/failed" ? remoteFailure(method, params.error as JsonObject, undefined, notes)
+        : new MachineError("cancelled", method, "task_cancelled", false, undefined, undefined, undefined,
+            false, undefined, undefined, notes);
       task.ended = true;
       this.terminal = method === "task/failed" ? "failed" : "cancelled";
-      const error = method === "task/failed" ? remoteFailure(method, params.error as JsonObject)
-        : new MachineError("cancelled", method, "task_cancelled");
       task.done.reject(error);
       this.fail(error);
     }

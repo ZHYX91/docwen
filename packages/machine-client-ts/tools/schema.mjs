@@ -12,6 +12,7 @@ export function readContract(path) {
 // (bounds, patterns, uniqueness, oneOf exclusivity, and conditional refinements).
 // Review both projections and the runtime guards before updating these digests.
 const reviewed = {
+  proofread_report: "00aa06ef85108d4abfb8fd81a188352714dfa2dcbe4c535f325d28b8124e3951",
   machine: "5f1bcbb962ffd753aab5463fc43b0621b32c452a65a83beb06aa1486556f65bf",
   artifact_bundle: "bd6950f9841f82e129dd0366a8e78e6146759da0ac3fa14b8855568f4c197e57",
   machine_diagnostic_evidence: "c56af570c97476fac4971447ac8248e383df9552f6149572c2b655380b544141",
