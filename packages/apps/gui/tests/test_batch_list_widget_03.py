@@ -187,6 +187,39 @@ class TestSortWidget:
     def test_sort_button_exists(self, populated_widget: BatchList) -> None:
         assert populated_widget.sort_button is not None
 
+    def test_custom_order_disables_direction_and_restores_manual_sequence(self, widget: BatchList, monkeypatch) -> None:
+        from PySide6.QtWidgets import QMenu
+
+        vm = widget.view_model
+        a, b, c = _add_synthetic(vm, ["/test/a.pdf", "/test/b.pdf", "/test/c.pdf"])[0]
+        vm.activate_tab("layout")
+        manual = [b, a, c]
+        vm.reorder_manual("layout", manual)
+        vm.set_sort_state("name", False)
+        assert vm.get_files() == [c, b, a]
+
+        def choose(menu, _position):
+            directions = [action for action in menu.actions() if isinstance(action.data(), bool)]
+            assert len(directions) == 2
+            if vm.sort_key == "name":
+                assert all(action.isEnabled() for action in directions)
+                assert [action.data() for action in directions if action.isChecked()] == [False]
+                return next(action for action in menu.actions() if action.data() == "custom")
+            assert all(not action.isEnabled() and not action.isChecked() for action in directions)
+            return None
+
+        class InspectMenu(QMenu):
+            def exec(self, position):
+                return choose(self, position)
+
+        monkeypatch.setitem(widget._show_sort_menu.__func__.__globals__, "QMenu", InspectMenu)
+        widget._show_sort_menu()
+        assert vm.get_sort_state() == ("custom", True)
+        widget._show_sort_menu()
+        model = widget._tabs["layout"].model()
+        assert [model.index(i, 0).data(Qt.ItemDataRole.UserRole) for i in range(model.rowCount())] == manual
+        assert vm.get_files() == vm.get_aggregate_file_list("merge_pdfs") == manual
+
     def test_set_sort_via_viewmodel(self, populated_widget: BatchList) -> None:
         vm = populated_widget.view_model
         vm.set_sort_state("name", False)

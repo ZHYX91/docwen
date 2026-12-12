@@ -688,7 +688,8 @@ class BatchListViewModel(QObject):
         """Set sort key and direction."""
         if sort_key not in SORT_KEYS:
             sort_key = "custom"
-        ascending = bool(ascending)
+        # Manual order is always the user's recorded sequence, never its reverse.
+        ascending = sort_key == "custom" or bool(ascending)
         if sort_key != "custom" and self._sort_key == "custom":
             for cat in CATEGORY_ORDER:
                 self._custom_order_by_category[cat] = self._get_ordered_keys_for_category(cat)

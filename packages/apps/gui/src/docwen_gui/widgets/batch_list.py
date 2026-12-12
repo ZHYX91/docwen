@@ -1501,17 +1501,19 @@ class BatchList(QWidget):
 
         dir_group = QActionGroup(menu)
         dir_group.setExclusive(True)
+        directional = self._vm.sort_key != "custom"
+        dir_group.setEnabled(directional)
         asc_action = menu.addAction(_t("components.file_drop.batch_list.sort_ascending", "Ascending"))
         set_action_icon(asc_action, "move_up.svg")
         asc_action.setCheckable(True)
-        asc_action.setChecked(self._vm.sort_ascending)
+        asc_action.setChecked(directional and self._vm.sort_ascending)
         asc_action.setData(True)
         dir_group.addAction(asc_action)
 
         desc_action = menu.addAction(_t("components.file_drop.batch_list.sort_descending", "Descending"))
         set_action_icon(desc_action, "move_down.svg")
         desc_action.setCheckable(True)
-        desc_action.setChecked(not self._vm.sort_ascending)
+        desc_action.setChecked(directional and not self._vm.sort_ascending)
         desc_action.setData(False)
         dir_group.addAction(desc_action)
 
