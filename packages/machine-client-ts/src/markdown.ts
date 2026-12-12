@@ -98,7 +98,11 @@ function validateRequests(requests: readonly unknown[], parts: readonly SourceSe
     requireThat(kind === "image" || (syntax === "wiki" && (kind === "wiki_navigation" || kind === "wiki_embed")));
     requireThat(typeof target === "string" && target.length > 0 && target.length <= 8192 &&
       [...target].length <= 4096 && !/[\u0000-\u001f\u007f]/u.test(target));
-    const decoded = decodeURIComponent(target);
+    // Wiki titles are literal. Probe encoded ASCII only for unsafe prefixes
+    // and control bytes, never rewrite the name or treat a bare % as a URI error.
+    const decoded = syntax === "wiki"
+      ? target.replace(/%([0-7][a-f0-9])/giu, (_, octet: string) => String.fromCharCode(parseInt(octet, 16)))
+      : decodeURIComponent(target);
     const local = decoded.trim();
     requireThat(local && !/^(?:[\\/]|[a-z][a-z0-9+.-]*:)/iu.test(local) && !/[\u0000-\u001f\u007f]/u.test(decoded));
     if (syntax === "inline" || syntax === "wiki") {

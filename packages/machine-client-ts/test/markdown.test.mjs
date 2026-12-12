@@ -189,3 +189,19 @@ test("a definition cannot cover another request even if every digest matches", a
   report.requests[0].definition_range = span(8, 35);
   await assert.rejects(parse(), MarkdownError);
 });
+
+test("literal percentages in Wiki names survive analysis unchanged", async () => {
+  for (const target of ["Progress 100%", "翻译稿 60%", "100%.png", "A%20B.png", "%2Fabsolute", "https%3Ahost"]) {
+    const image = target.endsWith(".png");
+    const prefix = image ? "![[" : "[[";
+    const mark = prefix + target + "]]";
+    const { report, parse } = await example([mark]);
+    report.requests = [{
+      id: "r1", segment_id: "s1", kind: image ? "image" : "wiki_navigation", syntax: "wiki",
+      token_sha256: sha256(mark), range: span(0, mark.length),
+      target_range: span(prefix.length, mark.length - 2), target,
+    }];
+    if (target === "%2Fabsolute" || target === "https%3Ahost") await assert.rejects(parse(), MarkdownError);
+    else assert.equal((await parse()).requests[0].target, target);
+  }
+});

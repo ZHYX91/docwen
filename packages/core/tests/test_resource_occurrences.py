@@ -217,3 +217,10 @@ def test_declared_non_embed_never_resolves(mode: str, target: str, label: str | 
         )
         == {"keep": original, "remove": "", "extract_text": display}[mode]
     )
+
+
+def test_wiki_percentages_are_literal_names() -> None:
+    names = ["Progress 100%", "翻译稿 60%", "100%.png", "A%20B.png"]
+    items = parse("[[Progress 100%]] [[翻译稿 60%]] ![[100%.png]] ![[A%20B.png]]")
+    assert [item.target for item in items] == names
+    assert [item.kind for item in items] == ["wiki_navigation", "wiki_navigation", "image", "image"]
