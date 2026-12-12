@@ -1517,7 +1517,7 @@ def _verify_public_readback(state: dict[str, Any], producer: dict[str, Any]) -> 
 
 
 def _published_candidate_boundary(
-    target: Path, *, workspace: Path, receipt: Path, artifact_id: int, artifact_digest: str
+    target: Path, *, workspace: Path, receipt: Path, artifact_id: object, artifact_digest: object
 ) -> tuple[Path, str, dict[str, int]]:
     boundary = workspace / "artifacts"
     if target.parent != boundary or receipt.parent != workspace / "acceptance":

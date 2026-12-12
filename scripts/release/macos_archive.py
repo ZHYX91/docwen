@@ -53,7 +53,7 @@ def inventory(root: Path) -> dict[str, dict[str, Any]]:
 
 def archive_payload(root: Path, destination: Path, *, top: str, epoch: int) -> dict[str, Any]:
     require(not destination.exists(), "archive destination already exists")
-    require(top and PurePosixPath(top).name == top and top not in {".", ".."}, "invalid archive root")
+    require(bool(top) and PurePosixPath(top).name == top and top not in {".", ".."}, "invalid archive root")
     before = inventory(root)
     with (
         destination.open("xb") as raw,
@@ -104,10 +104,11 @@ def verify_archive(archive_path: Path, *, top: str, expected: dict[str, dict[str
                 stream = archive.extractfile(member)
                 require(stream is not None, "missing archive stream")
                 assert stream is not None
+                digest = hashlib.sha256()
                 with stream:
-                    require(
-                        hashlib.file_digest(stream, "sha256").hexdigest() == record["sha256"], "archive hash mismatch"
-                    )
+                    while block := stream.read(1024 * 1024):
+                        digest.update(block)
+                require(digest.hexdigest() == record["sha256"], "archive hash mismatch")
     require(seen == {top} | {top + "/" + name for name in expected}, "incomplete archive")
 
 
