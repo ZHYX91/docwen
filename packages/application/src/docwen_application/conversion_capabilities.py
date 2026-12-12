@@ -92,9 +92,18 @@ def _strict_options(properties: dict[str, Any], *, required: tuple[str, ...] = (
     }
 
 
-_PHYSICAL_PAGE_OCR_COMMON_PROPERTIES: dict[str, Any] = {
+# Shared by capability projection and request construction, in opposite directions.
+MARKDOWN_RESOURCE_OPTIONS = (
+    ("recognize_text", "to_md_enable_ocr"),
+    ("preserve_resources", "to_md_keep_images"),
+)
+_RESOURCE_DEFAULTS = {
     "recognize_text": {"type": "boolean", "default": False},
     "preserve_resources": {"type": "boolean", "default": True},
+}
+
+_PHYSICAL_PAGE_OCR_COMMON_PROPERTIES: dict[str, Any] = {
+    **_RESOURCE_DEFAULTS,
     "recognize_tables": {"type": "boolean"},
     "ocr_language": {
         "type": "string",
@@ -322,8 +331,7 @@ _DOCX_TO_MARKDOWN_OPTIONS = _strict_options(
             for key, value in _XLSX_TO_MARKDOWN_OPTIONS["properties"].items()
             if key not in {"to_md_enable_ocr", "to_md_keep_images"}
         },
-        "recognize_text": {"type": "boolean", "default": False},
-        "preserve_resources": {"type": "boolean", "default": True},
+        **_RESOURCE_DEFAULTS,
         "ocr_placement": {
             "type": "string",
             "enum": ["image_md", "main_md"],

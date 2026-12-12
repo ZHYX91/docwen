@@ -7,6 +7,7 @@ from copy import deepcopy
 from typing import Any
 
 from docwen_application.conversion_capabilities import (
+    MARKDOWN_RESOURCE_OPTIONS,
     CapabilityBinding,
 )
 from docwen_application.conversion_contracts import (
@@ -62,7 +63,7 @@ def build_conversion_request(
         runtime_options[POSTPROCESS_PROOFREAD_OPTION] = runtime_options.pop("proofread")
     public_properties = binding.options_schema.get("properties", {})
     if isinstance(public_properties, dict):
-        for public, internal in (("recognize_text", "to_md_enable_ocr"), ("preserve_resources", "to_md_keep_images")):
+        for public, internal in MARKDOWN_RESOURCE_OPTIONS:
             if public in public_properties and public in runtime_options:
                 runtime_options[internal] = runtime_options.pop(public)
 

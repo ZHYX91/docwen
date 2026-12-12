@@ -8,7 +8,12 @@ from dataclasses import replace
 from typing import Any
 
 from docwen_application.controller import CapabilityUnavailableError
-from docwen_application.conversion_capabilities import CAPABILITY_BINDINGS, CAPABILITY_BY_ID, CapabilityBinding
+from docwen_application.conversion_capabilities import (
+    CAPABILITY_BINDINGS,
+    CAPABILITY_BY_ID,
+    MARKDOWN_RESOURCE_OPTIONS,
+    CapabilityBinding,
+)
 from docwen_application.conversion_contracts import DOCX_TO_MARKDOWN_CAPABILITY_ID
 from docwen_application.conversion_routes import resolve_conversion_route_plan
 from docwen_application.optimization_catalog import OptimizationCatalog
@@ -65,10 +70,7 @@ def composed_capability_bindings(
                 )
             options_schema = deepcopy(schema)
             properties = options_schema["properties"]
-            for internal, public in (
-                ("to_md_enable_ocr", "recognize_text"),
-                ("to_md_keep_images", "preserve_resources"),
-            ):
+            for public, internal in MARKDOWN_RESOURCE_OPTIONS:
                 if internal in properties:
                     if public in properties:
                         raise CapabilityUnavailableError(
