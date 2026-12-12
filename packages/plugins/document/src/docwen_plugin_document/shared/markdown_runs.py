@@ -391,6 +391,21 @@ def append_formatted_run_text(
     _append_wrapped(parts, raw_text, wrappers)
 
 
+def markdown_link_destination(url: str) -> str:
+    # OOXML targets are literal strings, not Markdown source escape pairs
+    # or entities. Preserve each backslash and entity-shaped URI character.
+    literal_target = (
+        url.replace("&", "&amp;")
+        .replace("\\", "%5C")
+        .replace("<", "%3C")
+        .replace(">", "%3E")
+        .replace("\r", "%0D")
+        .replace("\n", "%0A")
+        .replace("\t", "%09")
+    )
+    return f"<{literal_target}>" if any(char.isspace() or char in "()<>\\" for char in url) else literal_target
+
+
 def resolve_hyperlink_target(
     para: Any,
     hyperlink_element: Any,
@@ -670,20 +685,7 @@ def _render_paragraph_run_segments(
             if field is not None
             else resolve_hyperlink_target(para, child, hyperlink_targets=hyperlink_targets, navigation=navigation) or ""
         )
-        # OOXML targets are literal strings, not Markdown source escape pairs
-        # or entities. Preserve each backslash and entity-shaped URI character.
-        literal_target = (
-            url.replace("&", "&amp;")
-            .replace("\\", "%5C")
-            .replace("<", "%3C")
-            .replace(">", "%3E")
-            .replace("\r", "%0D")
-            .replace("\n", "%0A")
-            .replace("\t", "%09")
-        )
-        destination = (
-            f"<{literal_target}>" if any(char.isspace() or char in "()<>\\" for char in url) else literal_target
-        )
+        destination = markdown_link_destination(url)
         if observe_inline and url:
             observe_inline("link", child if child is not None else field[1][0] if field else element, url)
         outer_segments = segments

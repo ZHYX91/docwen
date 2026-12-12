@@ -327,3 +327,122 @@ def test_title_skip_is_bound_to_paragraph_not_outer_sdt_index(tmp_path):
     body = output.rsplit("---", 1)[-1]
     assert "cover" in output and "cover" not in body
     assert body.split() == ["first", "second", "tail"]
+
+
+@pytest.mark.parametrize("style", ["Normal", "Title", "Subtitle"])
+@pytest.mark.parametrize("keep", [False, True])
+def test_drawing_click_and_metadata_media(tmp_path, monkeypatch, trees, style, keep):
+    picture = tmp_path / "icon.png"
+    Image.new("RGB", (2, 3)).save(picture)
+    doc = Document()
+    paragraph = doc.add_paragraph("cover", style)
+    paragraph.add_run().add_picture(str(picture))
+    [props] = paragraph._p.xpath(".//wp:docPr")
+    click = OxmlElement("a:hlinkClick")
+    target = "https://example.org/read(a)?x=1&y=2"
+    rid = doc.part.relate_to(target, RT.HYPERLINK, is_external=True)
+    click.set(qn("r:id"), rid)
+    props.append(click)
+    doc.add_paragraph("tail")
+    monkeypatch.setattr(
+        ocr, "run_ocr_outcome", lambda *a, **kw: ocr.OcrOutcome(ocr.OcrStatus.SUCCESS, text="recognized")
+    )
+    output = _convert_document_fixture_to_markdown(
+        tmp_path,
+        doc,
+        request_id="click",
+        options={"to_md_keep_images": keep, "to_md_enable_ocr": True, "ocr_placement": "main_md"},
+    )
+    [link] = [item for item in index_semantic_document(trees[0]).nodes if isinstance(item, SemanticLink)]
+    assert link.target == target and isinstance(link.inlines[0], SemanticImage)
+    assert isinstance(link.source, SemanticDocxSource) and link.source.relationship_id == rid
+    assert output.count("recognized") == 1 and output.index("recognized") < output.index("tail")
+    assert output.count("](<https://example.org/read(a)?x=1&amp;y=2>)") == int(keep)
+    if style != "Normal":
+        assert "cover" not in output.rsplit("---", 1)[-1]
+
+
+@pytest.mark.parametrize("kind", ["footnote", "endnote"])
+@pytest.mark.parametrize("zip_only", [False, True])
+def test_note_image_reads_own_relationship_and_places_ocr_inside_definition(tmp_path, monkeypatch, kind, zip_only):
+    from zipfile import ZipFile
+
+    from docx.opc.constants import CONTENT_TYPE as CT
+    from docx.opc.packuri import PackURI
+    from docx.opc.part import Part
+    from lxml import etree
+
+    from ._request_scoped_docx_policy_support import DocumentPlugin, _context, _markdown_from_result
+
+    picture = tmp_path / "note.png"
+    Image.new("RGB", (2, 3)).save(picture)
+    doc = Document()
+    marker = OxmlElement(f"w:{kind}Reference")
+    marker.set(qn("w:id"), "5")
+    doc.add_paragraph("Body").add_run()._r.append(marker)
+    notes = OxmlElement(f"w:{kind}s")
+    note = etree.SubElement(notes, qn(f"w:{kind}"))
+    note.set(qn("w:id"), "5")
+    para = doc.add_paragraph("before")
+    para.add_run().add_picture(str(picture))
+    para.add_run("after")
+    [blip] = para._p.xpath(".//a:blip")
+    image = doc.part.related_parts[blip.get(qn("r:embed"))]
+    blip.set(qn("r:embed"), "rIdNote")
+    note.append(para._p)
+    part = Part(
+        PackURI("/word/owned-notes.xml"),
+        CT.WML_FOOTNOTES if kind == "footnote" else CT.WML_ENDNOTES,
+        etree.tostring(notes),
+        doc.part.package,
+    )
+    part.load_rel(RT.IMAGE, image, "rIdNote")
+    if not zip_only:
+        doc.part.relate_to(part, RT.FOOTNOTES if kind == "footnote" else RT.ENDNOTES)
+    source = tmp_path / "note.docx"
+    doc.save(str(source))
+    if zip_only:
+        with ZipFile(source, "a") as package:
+            package.writestr(f"word/{kind}s.xml", part.blob)
+    monkeypatch.setattr(ocr, "run_ocr_outcome", lambda *a, **kw: ocr.OcrOutcome(ocr.OcrStatus.SUCCESS, text="inside"))
+    result = DocumentPlugin().convert(
+        _context(
+            tmp_path,
+            source,
+            request_id=kind,
+            config={},
+            options={"to_md_keep_images": True, "to_md_enable_ocr": True, "ocr_placement": "main_md"},
+        )
+    )
+    output = _markdown_from_result(result)
+    if zip_only:
+        [loss] = [d for d in result.diagnostics if d.code == "DOCX-NOTE-IMAGE-UNSUPPORTED"]
+        assert f"word/{kind}s.xml" in loss.location and "beforeafter" in output
+        assert not any(a.kind == "image" for a in result.artifacts)
+        return
+    [resource] = [a for a in result.artifacts if a.kind == "image"]
+    assert (
+        output.index(": before")
+        < output.index(resource.suggested_name)
+        < output.index("after")
+        < output.index("    > inside")
+    )
+    assert output.count("inside") == 1
+
+
+def test_table_cell_keeps_readable_list_and_quote_markers_and_reports_layout(tmp_path):
+    from ._request_scoped_docx_policy_support import DocumentPlugin, _context, _markdown_from_result
+
+    doc = Document()
+    cell = doc.add_table(rows=1, cols=1).cell(0, 0)
+    cell.add_paragraph("first", "List Number")
+    cell.add_paragraph("second", "List Number")
+    cell.add_paragraph("quote", "Quote")
+    cell.add_table(rows=1, cols=1).cell(0, 0).text = "nested"
+    source = tmp_path / "table.docx"
+    doc.save(str(source))
+    result = DocumentPlugin().convert(_context(tmp_path, source, request_id="table", config={}, options={}))
+    output = _markdown_from_result(result)
+    assert "1. first<br>2. second<br>> quote<br>" in output and "nested" in output
+    [loss] = [d for d in result.diagnostics if d.code == "DOCX-CELL-BLOCK-LAYOUT"]
+    assert "document.xml" in loss.location and "w:tc" in loss.location

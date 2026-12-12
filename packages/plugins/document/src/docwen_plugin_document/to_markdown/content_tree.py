@@ -81,6 +81,16 @@ def _shape_payload(element: Any, paragraph: Any = None) -> Iterator[Any]:
             yield from _shape_payload(child, paragraph)
 
 
+def picture_click(node: Any) -> Any | None:
+    """Return the click action on this drawing, scoped to its paragraph."""
+    for container in node.iterancestors():
+        if container.tag == qn("w:p"):
+            break
+        if container.tag in (qn("wp:inline"), qn("wp:anchor")):
+            return container.find(f"{qn('wp:docPr')}/{qn('a:hlinkClick')}")
+    return None
+
+
 def visible_pictures(element: Any) -> Iterator[Any]:
     if element.tag == qn("w:sdt"):
         yield element
@@ -160,6 +170,22 @@ def leaves(blocks: tuple[SemanticBlock, ...]) -> Iterator[SemanticParagraph | Se
             yield block
 
 
+def cell_leaves(
+    blocks: tuple[SemanticBlock, ...], bullet: str, prefix: str = ""
+) -> Iterator[tuple[SemanticParagraph | SemanticRaw | SemanticTable, str]]:
+    """Keep block markers visible when a pipe table requires a single physical line."""
+    for block in blocks:
+        if isinstance(block, SemanticQuote):
+            yield from cell_leaves(block.blocks, bullet, prefix + "> ")
+        elif isinstance(block, SemanticList):
+            for ordinal, item in enumerate(block.items, block.start):
+                marker = f"{ordinal}. " if block.ordered else bullet + " "
+                for index, (leaf, indent) in enumerate(cell_leaves(item.blocks, bullet)):
+                    yield leaf, prefix + (marker if not index else "&nbsp;" * len(marker)) + indent
+        else:
+            yield block, prefix
+
+
 def images(block: SemanticBlock, path: tuple[str, ...] = ()) -> Iterator[tuple[SemanticImage, tuple[str, ...]]]:
     def inline_images(inlines: tuple[SemanticInline, ...]) -> Iterator[SemanticImage]:
         for inline in inlines:
@@ -204,7 +230,7 @@ class DocxContent:
         flow: DocxFlow,
         numbering: Any,
         converter: Any,
-        picture: Callable[[Any, Any, int, SemanticDocxSource], SemanticImage],
+        picture: Callable[[Any, Any, int, SemanticDocxSource, Any, str], SemanticImage],
         check: Callable[[], None],
     ):
         with Path(path).open("rb") as stream:
@@ -328,6 +354,44 @@ class DocxContent:
             flush()
         return tuple(blocks)
 
+    def drawing_inlines(self, parent: Any, element: Any, part: Any, linked: bool = False) -> tuple[SemanticInline, ...]:
+        inlines: list[SemanticInline] = []
+        for item in visible_pictures(element):
+            self.check()
+            click = picture_click(item)
+            target = ""
+            origin = None
+            if click is not None:
+                key = click.get(qn("r:id"))
+                relation = part.rels.get(key)
+                if not linked and relation is not None and relation.is_external and relation.reltype == RT.HYPERLINK:
+                    target = relation.target_ref
+                    origin = self.source(click, key)
+                if not target:
+                    self.flow.diagnostics.append(
+                        (
+                            "DOCX-IMAGE-LINK-UNSUPPORTED",
+                            "The drawing click action could not be projected as a separate hyperlink.",
+                            f"{part.partname}:{click.getroottree().getpath(click)}",
+                        )
+                    )
+            rel = item.get(qn("r:embed")) or item.get(qn("r:link")) or item.get(qn("r:id"))
+            self.occurrence += 1
+            image = self.picture(parent, item, self.occurrence, self.source(item, rel), part, target)
+            if target:
+                inlines.append(SemanticLink("external" if ":" in target else "host", target, (image,), origin))
+            else:
+                inlines.append(image)
+        return tuple(inlines)
+
+    def note_drawing(self, element: Any, part: Any) -> SemanticParagraph:
+        root = element.getroottree().getroot()
+        self.flow.parts[root] = str(part.partname)
+        self._paths[root] = ()
+        parent = next(element.iterancestors(qn("w:p")))
+        linked = next(element.iterancestors(qn("w:hyperlink")), None) is not None
+        return SemanticParagraph(self.drawing_inlines(parent, element, part, linked))
+
     def _paragraph(self, node: Any, para: Any) -> SemanticParagraph:
         source = self.source(node)
         inlines: list[SemanticInline] = []
@@ -380,11 +444,8 @@ class DocxContent:
                     inlines.append(SemanticBookmark(name, "start" if kind == "bookmarkStart" else "end", origin))
 
         def drawing(element: Any) -> str:
-            selected = list(visible_pictures(element))
-            for item in selected:
-                rel = item.get(qn("r:embed")) or item.get(qn("r:link")) or item.get(qn("r:id"))
-                self.occurrence += 1
-                inlines.append(self.picture(node, item, self.occurrence, self.source(item, rel)))
+            selected = self.drawing_inlines(node, element, para.part, bool(links))
+            inlines.extend(selected)
             # The shared run visitor uses nonempty selections to skip a fallback
             # branch. This value never enters a rendered document.
             return "\ufffc" if selected else ""

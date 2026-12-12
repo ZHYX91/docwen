@@ -45,8 +45,10 @@ from docwen_plugin_document.to_markdown.content_tree import (
     DocxContent,
     DocxFlow,
     block_children,
+    cell_leaves,
     images,
     leaves,
+    picture_click,
     visible_pictures,
 )
 from docwen_plugin_document.to_markdown.image_ocr import ImageOcrState, primary_blocks, semantic_ocr, table_grid
@@ -104,7 +106,9 @@ def _report_ocr_best_effort(progress: Any, status: object, *, location: str) -> 
 
 def _image_is_inside_hyperlink(info: ImageInfo) -> bool:
     source = info.source_element
-    return source is not None and next(source.iterancestors(qn("w:hyperlink")), None) is not None
+    return source is not None and (
+        picture_click(source) is not None or next(source.iterancestors(qn("w:hyperlink")), None) is not None
+    )
 
 
 class MarkdownFragment(str):
@@ -259,7 +263,7 @@ class DocxToMarkdownConverter:
         self._resolved_v4_recovery: ResolvedNumberingV4Recovery | None = None
         self._ordinary_container_list_bindings: frozenset[tuple[str, str]] = frozenset()
         self._resolved_v4_diagnostics: list[tuple[str, str, str]] = []
-        self._textbox_diagnostics: list[tuple[str, str, str]] = []
+        self._projection_diagnostics: list[tuple[str, str, str]] = []
         self._table_role_diagnostics: list[str] = []
         self._formula_diagnostics: list[ConversionLoss] = []
         self._loss_messages: dict[str, str] = {}
@@ -315,7 +319,7 @@ class DocxToMarkdownConverter:
             ``ConversionResult`` with staging artifacts.
         """
         self._resolved_v4_diagnostics.clear()
-        self._textbox_diagnostics.clear()
+        self._projection_diagnostics.clear()
         self._table_role_diagnostics.clear()
         self._formula_diagnostics.clear()
         self._loss_messages = getattr(context, "loss_messages", {})
@@ -552,7 +556,7 @@ class DocxToMarkdownConverter:
                 code=code,
                 location=location,
             )
-            for code, message, location in self._resolved_v4_diagnostics + self._textbox_diagnostics
+            for code, message, location in self._resolved_v4_diagnostics + self._projection_diagnostics
         )
         if image_owner_resource_omitted_count:
             all_diagnostics.append(
@@ -662,24 +666,6 @@ class DocxToMarkdownConverter:
             "image_owner_resource_omitted_count": 0,
         }
 
-        # Note extractor for inline references and definitions block
-        from docwen_plugin_document.shared.note_extraction import NoteExtractor
-
-        self._note_extractor = NoteExtractor(
-            doc,
-            input_path,
-            typed_endnotes=self._extensions.typed_endnotes,
-            preserve_formatting=self._preserve_formatting,
-            syntax_config=self._syntax_for_rendering(),
-            style_detector_config=self._request_policy.style_detector,
-            math_renderer=self._render_formula,
-            missing_placeholder=loss_text(
-                self._loss_messages, "note_placeholder", "[Note could not be read; check the source document]"
-            ),
-        )
-        if self._note_extractor.endnotes and not self._extensions.typed_endnotes:
-            self._record_extension_loss("typed_endnotes", "Endnotes were exported as ordinary Markdown footnotes.")
-
         # List detection and numbering infrastructure
         from docwen_core.docx_parsing.list_processing import ListCounterManager
         from docwen_core.docx_parsing.numbering_index import NumberingIndex
@@ -719,7 +705,7 @@ class DocxToMarkdownConverter:
         # so we can use python-docx's high-level API for text extraction
         from docx.oxml.ns import qn
 
-        flow = DocxFlow(doc, self._textbox_diagnostics)
+        flow = DocxFlow(doc, self._projection_diagnostics)
         para_by_element = flow.paragraphs
         skipped_paragraphs = {para._p for i, para in enumerate(doc.paragraphs) if i in skip}
         body_elements = list(flow.body(self._semantic_v3_recovery.logical_body_elements(doc)))
@@ -826,7 +812,9 @@ class DocxToMarkdownConverter:
 
         from docwen_core.embedded_image import EmbeddedImageError, verify_embedded_image
 
-        def read_picture(parent: Any, node: Any, occurrence: int, source: SemanticDocxSource) -> SemanticImage:
+        def read_picture(
+            parent: Any, node: Any, occurrence: int, source: SemanticDocxSource, part: Any, click_target: str
+        ) -> SemanticImage:
             native_images[occurrence] = node
             keep_owner = self._semantic_v3_recovery.caption_for_object(parent) is not None or any(
                 group.anchor.block_kind == "image"
@@ -836,8 +824,7 @@ class DocxToMarkdownConverter:
                 references[occurrence] = RESOURCELESS_IMAGE_CARRIER
                 stats["image_owner_resource_omitted_count"] += 1
                 return SemanticImage(occurrence, source=source)
-            owner = para_by_element[id(parent)]
-            relation = owner.part.rels.get(source.relationship_id or "")
+            relation = part.rels.get(source.relationship_id or "")
             embedded = relation is not None and not relation.is_external and relation.reltype == RT.IMAGE
             if not process_images and not keep_owner:
                 if not embedded:
@@ -861,7 +848,7 @@ class DocxToMarkdownConverter:
                 verified_images.add(identity)
             refs, infos = self._process_images_for_output(
                 node,
-                owner,
+                part,
                 context,
                 prefer_source_names=keep_owner or body_indexes.get(parent) in semantic_caption_by_object_index,
                 preserve_resources=preserve_resources,
@@ -888,7 +875,12 @@ class DocxToMarkdownConverter:
                         current_locale=current_locale,
                         retain_image_owner=keep_owner,
                     )
-                references[occurrence] = self._inline_image_reference(refs[0])
+                ref = self._inline_image_reference(refs[0])
+                if click_target and ref:
+                    from docwen_plugin_document.shared.markdown_runs import markdown_link_destination
+
+                    ref = f"[{ref}]({markdown_link_destination(click_target)})"
+                references[occurrence] = ref
                 extent = next(
                     (
                         el.find(qn("wp:extent"))
@@ -917,6 +909,45 @@ class DocxToMarkdownConverter:
 
         content = DocxContent(input_path, flow, numbering_index, self, read_picture, context.cancellation.check)
         document = content.read(body_indexes)
+
+        def render_note_image(element: Any, part: Any, after: list[str]) -> str:
+            block = content.note_drawing(element, part)
+            if not block.inlines:
+                self._projection_diagnostics.append(
+                    (
+                        "DOCX-NOTE-IMAGE-UNSUPPORTED",
+                        "Note drawing has no supported image.",
+                        f"{part.partname}:{element.getroottree().getpath(element)}",
+                    )
+                )
+            if ocr_placement == "main_md":
+                after.extend(
+                    primary_blocks(
+                        block, self._request_policy.ocr_blockquote_title, table_merge_strategy, context.progress
+                    )
+                )
+            return "".join(references.get(image.occurrence, "") for image, _ in images(block))
+
+        # Note extractor for inline references and definitions block
+        from docwen_plugin_document.shared.note_extraction import NoteExtractor
+
+        self._note_extractor = NoteExtractor(
+            doc,
+            input_path,
+            typed_endnotes=self._extensions.typed_endnotes,
+            preserve_formatting=self._preserve_formatting,
+            syntax_config=self._syntax_for_rendering(),
+            style_detector_config=self._request_policy.style_detector,
+            math_renderer=self._render_formula,
+            image_renderer=render_note_image,
+            diagnostics=self._projection_diagnostics,
+            missing_placeholder=loss_text(
+                self._loss_messages, "note_placeholder", "[Note could not be read; check the source document]"
+            ),
+        )
+        if self._note_extractor.endnotes and not self._extensions.typed_endnotes:
+            self._record_extension_loss("typed_endnotes", "Endnotes were exported as ordinary Markdown footnotes.")
+
         for block in leaves(document.blocks):
             child = content.native(block)
             idx = body_indexes[child]
@@ -970,8 +1001,24 @@ class DocxToMarkdownConverter:
             if tag == "p":
                 if idx in semantic_caption_indices:
                     continue
-                # Skip paragraphs that were consumed as Title/Subtitle metadata
+                # YAML consumed only paragraph text. Keep native pictures,
+                # their links and their OCR at the original body position.
                 if child in skipped_paragraphs:
+                    if self._inline_image_refs:
+                        from docwen_plugin_document.shared.markdown_runs import render_paragraph_runs
+
+                        media_text = render_paragraph_runs(
+                            para_by_element[id(child)],
+                            preserve_formatting=False,
+                            syntax_config=self._syntax_for_rendering(),
+                            image_renderer=self._render_inline_images,
+                            text_transform=lambda _: "",
+                            math_renderer=lambda _: "",
+                            navigation=self._heading_navigation,
+                        ).strip()
+                        if media_text:
+                            lines.extend((media_text, ""))
+                        _append_ocr_blocks(lines, recognition, prefix="")
                     continue
                 para = para_by_element.get(id(child))
                 anchor_groups = self._semantic_v3_recovery.ordinary_anchor_groups(child)
@@ -2393,7 +2440,7 @@ class DocxToMarkdownConverter:
     def _process_images_for_output(
         self,
         element: Any,
-        doc: Any,
+        part: Any,
         context: Any,
         *,
         prefer_source_names: bool = False,
@@ -2416,7 +2463,7 @@ class DocxToMarkdownConverter:
         output_dir = str(context.workspace.staging_dir)
         infos = extract_images_from_element(
             element,
-            doc.part.related_parts,
+            part.related_parts,
             output_dir,
             name_prefix="docx-image",
             prefer_source_names=prefer_source_names,
@@ -2729,6 +2776,7 @@ class DocxToMarkdownConverter:
             para_by_element: Lookup from element id to python-docx Paragraph.
             _depth: Recursion depth for nested tables.
         """
+        from docwen_core.docx_parsing.list_processing import format_list_marker
         from docwen_plugin_document.shared.markdown_runs import render_paragraph_runs
 
         cell_text_parts: list[str] = []
@@ -2736,12 +2784,31 @@ class DocxToMarkdownConverter:
         # Preserve direct child order so an image remains associated with the
         # exact paragraph/cell that owned it instead of drifting to the last
         # Markdown row of the whole table.
+        if (
+            content
+            and anchor
+            and any(isinstance(block, (SemanticList, SemanticQuote, SemanticTable)) for block in anchor.blocks)
+        ):
+            tree = cell.getroottree()
+            location = f"{content.flow.parts[tree.getroot()]}:{tree.getpath(cell)}"
+            self._projection_diagnostics.append(
+                (
+                    "DOCX-CELL-BLOCK-LAYOUT",
+                    "Cell lists, quotations or nested tables were rendered as lines in a Markdown table cell.",
+                    location,
+                )
+            )
         ordered = (
-            ((content.native(block), block) for block in leaves(anchor.blocks))
+            (
+                (content.native(block), block, prefix)
+                for block, prefix in cell_leaves(
+                    anchor.blocks, format_list_marker("bullet", 0, self._unordered_list_marker_type)
+                )
+            )
             if content and anchor
-            else ((element, None) for element in block_children(cell))
+            else ((element, None, "") for element in block_children(cell))
         )
-        for child, child_block in ordered:
+        for child, child_block, prefix in ordered:
             tag = child.tag.split("}")[-1] if "}" in child.tag else child.tag
             if tag == "tbl" and _depth < 16:
                 nested_lines, _ = self._process_table(
@@ -2756,7 +2823,7 @@ class DocxToMarkdownConverter:
                 if nested_lines:
                     for nl in nested_lines:
                         if nl.strip():
-                            cell_text_parts.append("  " + nl)
+                            cell_text_parts.append(prefix + "  " + nl)
                 continue
             if tag != "p":
                 continue
@@ -2775,7 +2842,7 @@ class DocxToMarkdownConverter:
                     image_renderer=image_renderer,
                 )
                 if formula_text.strip():
-                    cell_text_parts.append(formula_text.strip())
+                    cell_text_parts.append(prefix + formula_text.strip())
             elif para is not None:
                 semantic_text = self._semantic_v3_recovery.render_paragraph_text(
                     para_elem,
@@ -2809,7 +2876,7 @@ class DocxToMarkdownConverter:
                         image_renderer=image_renderer or self._render_inline_images,
                     )
                 if formatted.strip():
-                    cell_text_parts.append(formatted.strip())
+                    cell_text_parts.append(prefix + formatted.strip())
             else:
                 semantic_text = self._semantic_v3_recovery.render_paragraph_text(
                     para_elem,
@@ -2832,7 +2899,7 @@ class DocxToMarkdownConverter:
                     image_renderer=image_renderer,
                 )
                 if text.strip():
-                    cell_text_parts.append(text.strip())
+                    cell_text_parts.append(prefix + text.strip())
         # Markdown tables cannot contain literal newlines. Preserve distinct
         # Word paragraphs (and any multi-line nested content) as HTML breaks,
         # matching the readable old-system table-cell contract.
