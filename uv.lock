@@ -291,6 +291,7 @@ dependencies = [
 [package.optional-dependencies]
 dev = [
     { name = "cython" },
+    { name = "filelock" },
     { name = "lxml-stubs" },
     { name = "pre-commit" },
     { name = "pyinstaller" },
@@ -321,6 +322,7 @@ requires-dist = [
     { name = "easyofd", specifier = ">=20260427" },
     { name = "ebooklib", specifier = ">=0.18" },
     { name = "emoji", specifier = ">=2.0.0" },
+    { name = "filelock", marker = "extra == 'dev'", specifier = ">=4.3.0" },
     { name = "grimp", marker = "extra == 'lint'", specifier = "==3.14" },
     { name = "img2pdf", specifier = ">=0.6.1" },
     { name = "import-linter", marker = "extra == 'lint'", specifier = "==2.11" },

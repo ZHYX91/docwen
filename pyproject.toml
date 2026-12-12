@@ -137,6 +137,7 @@ dev = [
     "pyinstaller==6.16.0",
     "pre-commit>=4.0.0",
     "virtualenv>=21.14.13,<22.0.0",
+    "filelock>=4.3.0",
     "setuptools>=84.1.0",
     "ruff>=0.15.1",
     "pyright>=1.1.408",
