@@ -179,10 +179,28 @@ function labelEnd(token: string, start: number): number {
   throw new MarkdownError("invalid_markdown_analysis");
 }
 
-function referenceKey(label: string): string {
-  // Match Core's case and whitespace folding on the logical label.
-  return label.replace(/(\r\n?|\n)[ \t>]+/gu, "$1").replace(/[\p{White_Space}\u001c-\u001f]+/gu, " ")
-    .replace(/^ | $/gu, "").toLowerCase().toUpperCase();
+// Only consume quote markers opened by the physical first line. Extra > are label text.
+const containers = /^[ \t>]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t][ \t>]*)*/u;
+
+function referenceKey(label: string, prefix: string): string {
+  const depth = prefix.split(">").length - 1;
+  const logical = depth ? label.replace(/(\r\n?|\n)([ \t>]*)/gu, (_, newline: string, indent: string) => {
+    let end = 0;
+    for (let n = 0; n < depth; n++) {
+      const next = indent.indexOf(">", end);
+      if (next < 0) break;
+      end = next + 1;
+    }
+    return newline + indent.slice(end);
+  }) : label;
+  return logical.replace(/[\p{White_Space}\u001c-\u001f]+/gu, " ").replace(/^ | $/gu, "").toLowerCase().toUpperCase();
+}
+
+function markPrefix(text: string, start: number, label: string): string {
+  if (!/[\r\n]/u.test(label)) return "";
+  let line = start;
+  while (line > 0 && text[line - 1] !== "\n" && text[line - 1] !== "\r") line--;
+  return containers.exec(text.slice(line, start))![0];
 }
 
 function checkDestination(text: string, destination: Span, outer: Span, close?: number): string {
@@ -197,9 +215,11 @@ function checkDestination(text: string, destination: Span, outer: Span, close?: 
   if (inline) {
     requireThat(prefix[close + 1] === "(" && /^[ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.test(prefix.slice(close + 2)));
   } else {
-    const match = /^[ \t>]*\[((?:[^\[\]\\]|\\.)*)\]:[ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.exec(prefix);
+    // Definition ranges include the physical first line's quote and list markers.
+    const opening = containers.exec(prefix)![0];
+    const match = /^\[((?:[^\[\]\\]|\\.)*)\]:[ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.exec(prefix.slice(opening.length));
     requireThat(match);
-    label = referenceKey(match[1]!);
+    label = referenceKey(match[1]!, opening);
     requireThat(label.length > 0);
   }
   const raw = text.slice(destination.start, destination.end);
@@ -249,7 +269,7 @@ function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, 
         requireThat(suffix.startsWith("[") && suffix.length > 2 && labelEnd(suffix, 0) === suffix.length - 1);
       }
       const label = item.syntax === "full" ? suffix.slice(1, -1) : token.slice(2, close);
-      requireThat(referenceKey(label) === labels.get(destination.start));
+      requireThat(referenceKey(label, markPrefix(text, mark.start, label)) === labels.get(destination.start));
     }
     // Uses of the same definition already have identical ranges and targets.
     if (item.definition_range) {

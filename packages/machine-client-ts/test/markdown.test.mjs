@@ -345,3 +345,32 @@ test("a shared definition compares escaped brackets and quoted continuation line
   }));
   assert.equal((await parse()).requests.length, 2);
 });
+
+for (const container of ["- ", "1. ", "> - ", "- > ", "  12) + > ", "not a list ", "1234567890. "]) {
+  test("reference definition container " + JSON.stringify(container), async () => {
+    const mark = "![x][p]";
+    const text = mark + "\n\n" + container + "[p]: img.png";
+    const { report, parse } = await example([text]);
+    report.requests = [{
+      id: "r1", segment_id: "s1", kind: "image", syntax: "full", token_sha256: sha256(mark),
+      range: span(0, mark.length), target_range: span(text.indexOf("img.png"), text.length), target: "img.png",
+      definition_range: span(mark.length + 2, text.length),
+    }];
+    if (["not a list ", "1234567890. "].includes(container)) await assert.rejects(parse(), MarkdownError);
+    else assert.equal((await parse()).requests[0].target, "img.png");
+  });
+}
+
+for (const [opening, next, label] of [["", "> p", "a > p"], ["> ", "> >x", "a >x"], ["> > ", "> > >x", "a >x"]]) {
+  test("reference continuation preserves literal > after " + JSON.stringify(opening), async () => {
+    const mark = "![x][" + label + "]";
+    const text = mark + "\n\n" + opening + "[a\n" + next + "]: img.png";
+    const { report, parse } = await example([text]);
+    report.requests = [{
+      id: "r1", segment_id: "s1", kind: "image", syntax: "full", token_sha256: sha256(mark),
+      range: span(0, mark.length), target_range: span(text.indexOf("img.png"), text.length), target: "img.png",
+      definition_range: span(mark.length + 2, text.length),
+    }];
+    assert.equal((await parse()).requests[0].target, "img.png");
+  });
+}
