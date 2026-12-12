@@ -491,66 +491,7 @@ class ConversionService:
                 "duplicate_input_logical_path",
                 "task inputs must use unique logical paths",
             )
-        slots = {slot.role: slot for slot in binding.input_shape.slots}
-        for handle in request.inputs:
-            slot = slots.get(handle.role)
-            if slot is None:
-                raise ConversionServiceError(
-                    "invalid_request",
-                    "undeclared_input_role",
-                    f"capability does not declare input role: {handle.role}",
-                )
-        for handle in request.inputs:
-            slot = slots[handle.role]
-            if handle.kind != slot.kind:
-                raise ConversionServiceError(
-                    "invalid_request",
-                    "input_slot_kind_mismatch",
-                    f"input role {handle.role} requires kind {slot.kind}",
-                )
-        for handle in request.inputs:
-            slot = slots[handle.role]
-            if handle.media_type not in slot.media_types:
-                raise ConversionServiceError(
-                    "unsupported",
-                    "input_slot_media_type_mismatch",
-                    f"input role {handle.role} does not accept {handle.media_type}",
-                )
-        if binding.capability_id == MARKDOWN_TO_DOCX_CAPABILITY_ID:
-            neutral_count = sum(handle.role == "neutral_document" for handle in request.inputs)
-            plan_count = sum(handle.role == "numbering_export_plan" for handle in request.inputs)
-            if neutral_count == 0:
-                raise ConversionServiceError(
-                    "invalid_request",
-                    "docwen.resolved_document.missing",
-                    "resolved-document input is required",
-                )
-            if plan_count == 0:
-                raise ConversionServiceError(
-                    "invalid_request",
-                    "docwen.numbering_export_plan.missing",
-                    "numbering-export-plan input is required",
-                )
-            if neutral_count != 1:
-                raise ConversionServiceError(
-                    "invalid_request",
-                    "docwen.resolved_document.invalid",
-                    "resolved-document input must occur exactly once",
-                )
-            if plan_count != 1:
-                raise ConversionServiceError(
-                    "invalid_request",
-                    "docwen.numbering_export_plan.invalid",
-                    "numbering-export-plan input must occur exactly once",
-                )
-        for slot in binding.input_shape.slots:
-            count = sum(handle.role == slot.role for handle in request.inputs)
-            if count < slot.min_items or (slot.max_items is not None and count > slot.max_items):
-                raise ConversionServiceError(
-                    "invalid_request",
-                    "input_slot_cardinality_mismatch",
-                    f"input role {slot.role} has invalid cardinality",
-                )
+        binding.input_shape.validate(inputs=request.inputs)
         effective_options = resolve_conversion_options(request.options, binding)
         if binding.capability_id == DOCX_VALIDATE_CAPABILITY_ID:
             config_port: ConfigPort | None = getattr(self._controller, "config_port", None)

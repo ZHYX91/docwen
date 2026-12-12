@@ -447,52 +447,12 @@ class CapabilityBinding:
     minimum_inputs: int = 1
     optimization_id: str | None = None
 
+    declared_inputs: InputShape | None = None
+
     @property
     def input_shape(self) -> InputShape:
-        if self.capability_id == MARKDOWN_TO_DOCX_CAPABILITY_ID:
-            return InputShape(
-                slots=(
-                    InputSlot(
-                        role="neutral_document",
-                        kind="document",
-                        media_types=(RESOLVED_DOCUMENT_MEDIA_TYPE,),
-                        min_items=1,
-                        max_items=1,
-                    ),
-                    InputSlot(
-                        role="numbering_export_plan",
-                        kind="resource",
-                        media_types=(NUMBERING_EXPORT_PLAN_MEDIA_TYPE,),
-                        min_items=1,
-                        max_items=1,
-                    ),
-                )
-            )
-        if self.capability_id == MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID:
-            return InputShape(
-                slots=(
-                    InputSlot(
-                        role="source",
-                        kind="document",
-                        media_types=(MARKDOWN_MEDIA_TYPE,),
-                        min_items=1,
-                        max_items=1,
-                    ),
-                    InputSlot(
-                        role="linked_resource",
-                        kind="resource",
-                        media_types=(
-                            PNG_MEDIA_TYPE,
-                            JPEG_MEDIA_TYPE,
-                            GIF_MEDIA_TYPE,
-                            BMP_MEDIA_TYPE,
-                            WEBP_MEDIA_TYPE,
-                        ),
-                        min_items=0,
-                        max_items=None,
-                    ),
-                )
-            )
+        if self.declared_inputs is not None:
+            return self.declared_inputs
         source_kind: Literal["document", "resource"] = (
             "document" if self.input_category in {CATEGORY_DOCUMENT, CATEGORY_MARKDOWN} else "resource"
         )
@@ -507,9 +467,29 @@ class CapabilityBinding:
         return InputShape(slots=(source,))
 
 
+_RESOLVED_INPUTS = InputShape(
+    slots=(
+        InputSlot("neutral_document", "document", (RESOLVED_DOCUMENT_MEDIA_TYPE,), 1, 1),
+        InputSlot("numbering_export_plan", "resource", (NUMBERING_EXPORT_PLAN_MEDIA_TYPE,), 1, 1),
+    )
+)
+_MARKDOWN_INPUTS = InputShape(
+    slots=(
+        InputSlot("source", "document", (MARKDOWN_MEDIA_TYPE,), 1, 1),
+        InputSlot(
+            "linked_resource",
+            "resource",
+            (PNG_MEDIA_TYPE, JPEG_MEDIA_TYPE, GIF_MEDIA_TYPE, BMP_MEDIA_TYPE, WEBP_MEDIA_TYPE),
+            0,
+        ),
+    )
+)
+
+
 CAPABILITY_BINDINGS = (
     CapabilityBinding(
         capability_id=MARKDOWN_TO_DOCX_CAPABILITY_ID,
+        declared_inputs=_RESOLVED_INPUTS,
         input_media_type=RESOLVED_DOCUMENT_MEDIA_TYPE,
         input_format="markdown",
         input_category=CATEGORY_MARKDOWN,
@@ -521,6 +501,7 @@ CAPABILITY_BINDINGS = (
     ),
     CapabilityBinding(
         capability_id=MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID,
+        declared_inputs=_MARKDOWN_INPUTS,
         input_media_type=MARKDOWN_MEDIA_TYPE,
         input_format="markdown",
         input_category=CATEGORY_MARKDOWN,
