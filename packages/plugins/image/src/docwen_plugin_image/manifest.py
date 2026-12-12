@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from docwen_core.image_preprocessing import HEIC_INPUT_FORMATS
 from docwen_core.models.manifest import PluginManifest, RouteCapabilityRule, RouteSpec
 
 PLUGIN_ID = "docwen_plugin_image"
@@ -169,7 +170,7 @@ _IMAGE_ROUTES = [
 
 
 ALL_ROUTES = [
-    replace(route, input_requirements=dict.fromkeys(("heic", "heif"), ("python.pillow_heif",)))
+    replace(route, input_requirements=dict.fromkeys(HEIC_INPUT_FORMATS, ("python.pillow_heif",)))
     for route in _IMAGE_ROUTES
 ]
 

@@ -365,7 +365,7 @@ class TestAdmittedFormatRouting:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        import docwen_plugin_image._common as common
+        from docwen_core import image_preprocessing
         from docwen_plugin_image import ImagePlugin
 
         input_path = tmp_path / "ordinary.heic"
@@ -376,7 +376,7 @@ class TestAdmittedFormatRouting:
         def unexpected_preconversion(_input_path: str, _staging_dir: str) -> str:
             raise AssertionError("suffix incorrectly selected HEIC preprocessing")
 
-        monkeypatch.setattr(common, "preconvert_heic_to_png", unexpected_preconversion)
+        monkeypatch.setattr(image_preprocessing, "preconvert_heic_to_png", unexpected_preconversion)
         context = _build_fake_context(
             str(input_path),
             str(staging),

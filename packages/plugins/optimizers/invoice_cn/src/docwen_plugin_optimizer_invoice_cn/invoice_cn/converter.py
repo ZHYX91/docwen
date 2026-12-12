@@ -6,9 +6,12 @@ For image-based invoices, OCR is applied first to extract text.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from docwen_core.formats import CATEGORY_IMAGE, get_category
+from docwen_core.image_preprocessing import heic_preprocessing_failure, is_heic_format, preconvert_heic_to_png
 from docwen_core.tempfiles import TemporaryDirectory
 from docwen_core.text.ocr import OcrOutcome, OcrStatus, format_ocr_best_effort_warning, ocr_diagnostic_code
 
@@ -119,20 +122,34 @@ class InvoiceCnConverter:
         ocr_pages: list[int] = []
 
         # ── Image source — requires OCR ───────────────────────────────
-        if source_format in ("jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif"):
+        if get_category(source_format) == CATEGORY_IMAGE:
             context.progress.report_progress(10.0, "Running OCR on image invoice")
-
-            # OCR the image and parse
-            try:
-                metadata, rows, outcome = _ocr_and_parse_image_invoice(
-                    input_path,
-                    source_format=source_format,
-                    ocr_language=ocr_language,
-                    current_locale=current_locale,
-                )
-            except Exception as exc:
-                metadata, rows = {}, []
-                outcome = OcrOutcome(OcrStatus.RECOGNITION_FAILED, message=str(exc))
+            # Only the OCR input changes. The public name, format and byte count
+            # must continue to describe the admitted invoice, not the private PNG.
+            temporary = (
+                TemporaryDirectory(dir=context.workspace.staging_dir, cancellation_check=context.cancellation.check)
+                if is_heic_format(source_format)
+                else nullcontext()
+            )
+            with temporary as staging:
+                ocr_path, ocr_format = input_path, source_format
+                if staging is not None:
+                    try:
+                        ocr_path = preconvert_heic_to_png(input_path, staging)
+                    except RuntimeError as exc:
+                        return heic_preprocessing_failure(task_id, exc)
+                    ocr_format = "png"
+                    context.cancellation.check()
+                try:
+                    metadata, rows, outcome = _ocr_and_parse_image_invoice(
+                        ocr_path,
+                        source_format=ocr_format,
+                        ocr_language=ocr_language,
+                        current_locale=current_locale,
+                    )
+                except Exception as exc:
+                    metadata, rows = {}, []
+                    outcome = OcrOutcome(OcrStatus.RECOGNITION_FAILED, message=str(exc))
             _report_ocr_best_effort(
                 context,
                 outcome,
