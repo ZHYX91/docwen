@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Literal, NoReturn, cast
+from typing import Any, Literal, NoReturn, cast
 
 from docwen_application.controller import CapabilityUnavailableError
 
@@ -43,6 +44,10 @@ class RuntimeRoute:
     available: bool
     state: RouteState
     options: tuple[str, ...]
+    required_capabilities: tuple[str, ...] = ()
+    optional_capabilities: tuple[str, ...] = ()
+    limitations: tuple[str, ...] = ()
+    options_schema: dict[str, Any] | None = field(default=None, hash=False, repr=False)
 
     @property
     def signature(self) -> tuple[RouteOperation, str, str]:
@@ -67,6 +72,7 @@ class RuntimeCapabilityCatalog:
     platform: str
     sources: tuple[RuntimeSource, ...]
     routes_by_id: Mapping[str, RuntimeRoute]
+    gates: Mapping[str, bool]
 
     def source(self, source_id: str) -> RuntimeSource | None:
         return next((source for source in self.sources if source.id == source_id), None)
@@ -201,13 +207,20 @@ def _parse_route(raw: object, *, source_id: str, source_category: str) -> Runtim
     state = _state(raw.get("state"), field="route state")
     if available != (state != "unavailable"):
         _fail(f"Runtime capability discovery returned inconsistent route state: {route_id}")
-    raw_options = raw.get("options")
-    if (
-        not isinstance(raw_options, list)
-        or not all(isinstance(option, str) and option for option in raw_options)
-        or len(raw_options) != len(set(raw_options))
-    ):
-        _fail(f"Runtime capability discovery returned invalid route options: {route_id}")
+
+    def names(key: str) -> tuple[str, ...]:
+        items = raw.get(key, [] if key != "options" else None)
+        if (
+            not isinstance(items, list)
+            or not all(isinstance(item, str) and item for item in items)
+            or len(items) != len(set(items))
+        ):
+            _fail(f"Runtime capability discovery returned invalid route {key}: {route_id}")
+        return tuple(items)
+
+    schema = raw.get("options_schema")
+    if schema is not None and not isinstance(schema, dict):
+        _fail(f"Runtime capability discovery returned invalid route options_schema: {route_id}")
     return RuntimeRoute(
         id=route_id,
         operation=operation,
@@ -217,7 +230,11 @@ def _parse_route(raw: object, *, source_id: str, source_category: str) -> Runtim
         action_name=action_name,
         available=available,
         state=state,
-        options=tuple(raw_options),
+        options=names("options"),
+        required_capabilities=names("required_capabilities"),
+        optional_capabilities=names("optional_capabilities"),
+        limitations=names("limitations"),
+        options_schema=deepcopy(schema),
     )
 
 
@@ -243,6 +260,16 @@ def parse_runtime_capability_catalog(
         or not isinstance(raw_counts, dict)
     ):
         _fail("Runtime capability discovery returned an incomplete projection.")
+
+    availability: dict[str, bool] = {}
+    for gate in gates:
+        if not isinstance(gate, dict):
+            _fail("Runtime capability discovery returned an invalid gate.")
+        key = _text(gate.get("id"), field="gate id")
+        available = gate.get("available")
+        if key in availability or not isinstance(available, bool):
+            _fail(f"Runtime capability discovery returned an ambiguous gate: {key}")
+        availability[key] = available
 
     source_ids: set[str] = set()
     route_index: dict[str, RuntimeRoute] = {}
@@ -303,6 +330,7 @@ def parse_runtime_capability_catalog(
         platform=_text(runtime.get("platform"), field="runtime platform"),
         sources=tuple(sources),
         routes_by_id=MappingProxyType(route_index),
+        gates=MappingProxyType(availability),
     )
 
 

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import replace
-from typing import Any
 
 from docwen_application.controller import CapabilityUnavailableError
 from docwen_application.conversion_capabilities import (
@@ -24,7 +22,6 @@ _DOCUMENT_SOURCES = ("docx", "doc", "wps", "rtf", "odt")
 
 def composed_capability_bindings(
     catalog: OptimizationCatalog,
-    raw_routes: Mapping[str, dict[str, Any]],
 ) -> tuple[CapabilityBinding, ...]:
     """Bind supported Bundle shapes to real optimizer declarations.
 
@@ -55,8 +52,7 @@ def composed_capability_bindings(
             )
             if plan is None or not any(binding.route_id == plan.final_route.id for binding in resource.bindings):
                 continue
-            route = raw_routes[plan.final_route.id]
-            schema = route.get("options_schema")
+            schema = plan.final_route.options_schema
             if (
                 not isinstance(schema, dict)
                 or schema.get("type") != "object"

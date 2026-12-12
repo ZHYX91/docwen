@@ -101,8 +101,6 @@ class _RuntimeCapabilityState:
 
 @dataclass(frozen=True, slots=True)
 class _RuntimeDiscovery:
-    gates: dict[str, bool]
-    routes: dict[str, dict[str, Any]]
     error: dict[str, Any] | None = None
     bindings: tuple[CapabilityBinding, ...] = CAPABILITY_BINDINGS
     catalog: RuntimeCapabilityCatalog | None = None
@@ -680,8 +678,6 @@ class ConversionService:
     def _discover_runtime(self) -> _RuntimeDiscovery:
         if not self._controller.has_runtime:
             return _RuntimeDiscovery(
-                gates={},
-                routes={},
                 error={
                     "severity": "error",
                     "code": "runtime_unavailable",
@@ -692,32 +688,18 @@ class ConversionService:
         try:
             description = self._controller.describe_runtime_capabilities()
             optimizations = parse_optimization_catalog(description)
-            gates = {
-                str(gate.get("id")): bool(gate.get("available"))
-                for gate in description.get("gates", [])
-                if isinstance(gate, dict) and isinstance(gate.get("id"), str)
-            }
-            routes = {
-                str(candidate["id"]): candidate
-                for source in description.get("sources", [])
-                if isinstance(source, dict)
-                for candidate in source.get("routes", [])
-                if isinstance(candidate, dict) and isinstance(candidate.get("id"), str)
-            }
-            bindings = composed_capability_bindings(optimizations, routes)
+            bindings = composed_capability_bindings(optimizations)
             if self._markdown_analysis is not None and self._markdown_analysis.available:
                 bindings += MARKDOWN_ANALYSIS_BINDINGS
         except Exception:
             return _RuntimeDiscovery(
-                gates={},
-                routes={},
                 error={
                     "severity": "error",
                     "code": "runtime_discovery_failed",
                     "message": "The active runtime could not describe its capabilities.",
                 },
             )
-        return _RuntimeDiscovery(gates=gates, routes=routes, bindings=bindings, catalog=optimizations.runtime_catalog)
+        return _RuntimeDiscovery(bindings=bindings, catalog=optimizations.runtime_catalog)
 
     @staticmethod
     def _runtime_capability_state(
@@ -753,23 +735,19 @@ class ConversionService:
                 ),
             )
 
-        routes = tuple(discovery.routes[route.id] for route in plan.routes)
+        assert discovery.catalog is not None
+        routes = plan.routes
 
         required_ids = tuple(
             dict.fromkeys(
                 (
-                    *(str(item) for route in routes for item in route.get("required_capabilities", [])),
+                    *(item for route in routes for item in route.required_capabilities),
                     *binding.required_dependency_ids,
                 )
             )
         )
         optional_ids = tuple(
-            dict.fromkeys(
-                str(item)
-                for route in routes
-                for item in route.get("optional_capabilities", [])
-                if str(item) not in required_ids
-            )
+            dict.fromkeys(item for route in routes for item in route.optional_capabilities if item not in required_ids)
         )
         if binding.dependency_ids:
             required_ids = tuple(item for item in required_ids if item in binding.dependency_ids)
@@ -778,7 +756,7 @@ class ConversionService:
             {
                 "dependency_id": dependency_id,
                 "required": required,
-                "available": discovery.gates.get(dependency_id, False),
+                "available": discovery.catalog.gates.get(dependency_id, False),
             }
             for required, dependency_ids in (
                 (True, required_ids),
@@ -791,11 +769,11 @@ class ConversionService:
                 {
                     "severity": "warning",
                     "code": "runtime_route_limitation",
-                    "message": str(message),
+                    "message": message,
                 }
                 for route in routes
-                for message in route.get("limitations", [])
-                if str(message).strip()
+                for message in route.limitations
+                if message.strip()
             )
             if binding.project_runtime_limitations
             else ()
