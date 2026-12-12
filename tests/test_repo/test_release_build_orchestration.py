@@ -326,6 +326,9 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
         post
     )
     assert '"${acceptance_args[@]}"' in _commands(post)
+    assert publish["outputs"]["publication_binding"] == "${{ steps.publish_release.outputs.publication_binding }}"
+    assert post["env"]["PUBLICATION_BINDING"] == "${{ needs.publish.outputs.publication_binding }}"
+    assert '--publication-binding "$PUBLICATION_BINDING"' in _commands(post)
     assert post["permissions"]["contents"] == "read"
     assert publish["permissions"]["contents"] == "write"
     assert verify["permissions"]["attestations"] == "write"

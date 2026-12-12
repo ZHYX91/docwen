@@ -140,7 +140,14 @@ def test_fetch_publish_and_independent_readback_reuse_one_exact_candidate(
         if branch_candidate
         else []
     )
+    state = json.loads(receipt.read_bytes())
+    if branch_candidate:
+        binding = f"{state['releaseId']}:{state['draftCreationId']}:{state['creationBasis']}"
+        acceptance += ["--publication-binding", binding]
     assert publication.main(["verify", *common, *acceptance, "--notes", str(notes), "--receipt", str(readback)]) == 0
+    result = json.loads(readback.read_bytes())
+    assert result["creationBasis"] == ("created" if branch_candidate else "observed")
+    assert result["draftCreationId"] == state["draftCreationId"]
     original = readback.read_bytes()
     if branch_candidate:
         state = json.loads(original)

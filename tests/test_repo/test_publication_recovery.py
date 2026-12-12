@@ -629,3 +629,20 @@ def test_progress_cannot_pollute_frozen_inventory(session, alias):
     with pytest.raises(PublicationError, match="outside candidate inventory"):
         ReleaseSession(api, api.directory, receipt, **api.args)
     assert not receipt.exists()
+
+
+@pytest.mark.parametrize("change", ["release", "creation", "empty"])
+def test_job_readback_rejects_a_substituted_release_before_download(session, change):
+    api, create, receipt, _ = session
+    state = create().publish(notes="Original")
+    reader = ReleaseSession(api, api.directory, receipt.with_name("verify.json"), **api.args)
+    binding = f"{state['releaseId']}:{state['draftCreationId']}:created"
+    if change == "release":
+        api.release["id"] += 1
+    elif change == "creation":
+        replacement = "a" if state["draftCreationId"][0] != "a" else "b"
+        api.release["body"] = api.release["body"].replace(state["draftCreationId"], replacement * 32)
+    with pytest.raises(PublicationError, match=r"release ID changed|draft creation ID|invalid publication readback"):
+        reader.bind_readback("" if change == "empty" else binding)
+        reader.validate_release(api.release)
+    assert not api.downloads

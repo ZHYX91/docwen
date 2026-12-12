@@ -184,6 +184,7 @@ class ReleaseSession:
         self.prefix = f"/repos/{repository}"
         self._admitted = False
         self.expected_notes: str | None = None
+        self._observed_creation: str | None = None
         self._observed_binding: str | None = None
         self.manifest = verify_inventory(
             directory, repository=repository, version=version, commit=commit, source=publication_contract.SOURCE_ROOT
@@ -379,6 +380,7 @@ class ReleaseSession:
                 expected = f"{self.expected_notes.rstrip()}\n\n{marker[0]}"
                 require(release.get("name") == self.version, "release title changed")
                 require(body.replace("\r\n", "\n") == expected.replace("\r\n", "\n"), "release notes changed")
+            self._observed_creation = marker[4]
             self._observed_binding = marker[0]
             # GitHub ignores target_commitish for existing tags. verify_tag checks the actual Git object.
         if release["draft"]:
@@ -643,6 +645,21 @@ class ReleaseSession:
         )
         return self.confirm_published()
 
+    def bind_readback(self, binding: str) -> None:
+        """Pin both identities from the publishing job before looking at GitHub."""
+        match = re.fullmatch(r"([1-9][0-9]*):([0-9a-f]{32}):(created|observed)", binding)
+        if not match or self.manifest["schema"] != SCHEMA or "acceptanceArtifactId" not in self.identity:
+            raise PublicationError("invalid publication readback binding")
+        self.save(releaseId=int(match[1]), draftCreationId=match[2], creationBasis=match[3])
+
+    def _creation_evidence(self) -> dict[str, str]:
+        if self.manifest["schema"] != SCHEMA:
+            return {}
+        if self._observed_creation is None:
+            raise PublicationError("missing observed release creation ID")
+        basis = "created" if "draftCreationId" in self.state else "observed"
+        return {"draftCreationId": self._observed_creation, "creationBasis": self.state.get("creationBasis", basis)}
+
     def confirm_published(self) -> dict[str, Any]:
         """Confirm immutable state without duplicating the independent byte readback."""
 
@@ -652,6 +669,7 @@ class ReleaseSession:
             stage="published-awaiting-readback",
             pending=None,
             releaseUrl=release.get("html_url"),
+            **self._creation_evidence(),
             assets={name: {"id": record["id"], **self.assets[name]} for name, record in assets.items()},
         )
         return self.state
@@ -665,6 +683,7 @@ class ReleaseSession:
         self.save(
             stage="verified",
             releaseUrl=release.get("html_url"),
+            **self._creation_evidence(),
             assets={name: {"id": record["id"], **self.assets[name]} for name, record in assets.items()},
         )
         from tools.workspace_cleanup import plan_published_candidate

@@ -291,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument(
                 "--notes", type=Path, required=operation == "publish", default=SOURCE_ROOT / "CHANGELOG.md"
             )
+        if operation == "verify":
+            command.add_argument("--publication-binding")
         if operation == "publish":
             command.add_argument("--resume-artifact-id", type=int)
             command.add_argument("--resume-artifact-digest", type=canonical_digest)
@@ -442,6 +444,8 @@ def main(argv: list[str] | None = None) -> int:
                     session.save(stage="candidate-verified", origin=session.manifest["origin"], assets=session.assets)
                     result = session.state
                 else:
+                    if args.publication_binding is not None:
+                        session.bind_readback(args.publication_binding)
                     release = session.load_release(wait=True)
                     session.save(releaseId=release["id"])
                     result = session.verify_published()
