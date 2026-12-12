@@ -2,7 +2,7 @@ import { validateSlots } from "./wire-slots.js";
 import { diagnostics } from "./bundle.js";
 import type { Capability, InputHandle, JsonObject, View } from "./types.js";
 import { analyze, bound, validateSchema } from "./wire-options.js";
-import { array, check, distinct, enumeration, identifier, object, strings, text, uint } from "./wire-values.js";
+import { array, check, distinct, enumeration, identifier, object, strings, text, uint, validateLogicalPath } from "./wire-values.js";
 
 const roles = "source linked_resource bibliography citation_style neutral_document numbering_export_plan";
 const kinds = "document resource";
@@ -20,9 +20,7 @@ export function input(value: unknown): InputHandle {
   locator(item.locator);
   enumeration(item.kind, kinds);
   enumeration(item.role, roles);
-  const path = text(item.logical_path, 1, 1024);
-  check(!/^[A-Za-z][A-Za-z0-9+.-]*:|[\\\0]/u.test(path) &&
-    path.split("/").every(part => part && part !== "." && part !== ".."));
+  validateLogicalPath(item.logical_path);
   text(item.media_type, 3, 255);
   uint(item.size_bytes);
   check(/^[0-9a-f]{64}$/u.test(text(item.sha256)));
@@ -112,6 +110,7 @@ export function validateInputs(value: unknown, cap: Capability): readonly InputH
   const slots = cap.input_shape.slots;
   const media = new Map(slots.map(slot => [slot.role, new Set(slot.media_types)]));
   for (const item of inputs) {
+    if (cap.capability_id === "convert.markdown.to_docx") check(item.size_bytes <= 8 * 1024 * 1024);
     const slot = slots.find(entry => entry.role === item.role);
     check(slot && slot.kind === item.kind && media.get(item.role)?.has(item.media_type));
   }

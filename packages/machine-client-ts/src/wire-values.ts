@@ -24,6 +24,11 @@ export function text(value: unknown, min = 1, max = Infinity): string {
   return value;
 }
 
+export function validateLogicalPath(value: unknown): void {
+  const path = text(value, 1, 1024);
+  check(!/^[^/]*:|[\\\0]/u.test(path) && path.split("/").every(part => part && part !== "." && part !== ".."));
+}
+
 export function identifier(value: unknown): string {
   const id = text(value, 1, 128);
   check(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(id));

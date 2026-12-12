@@ -29,6 +29,41 @@ test("the resolved route cannot be replaced with a similarly named source route"
   assert.throws(() => plan(optional, resolvedPlan.params.inputs.slice(0, 1)));
 });
 
+for (const { role } of resolvedPlan.params.inputs) {
+  test("resolved " + role + " has an independent inclusive 8 MiB limit", () => {
+    const request = structuredClone(resolvedPlan);
+    const { inputs } = request.params;
+    for (const item of inputs) item.size_bytes = 8 * 1024 * 1024;
+    validateRequest(request, "2.0", resolved);
+    inputs.find(item => item.role === role).size_bytes++;
+    assert.throws(() => validateRequest(request, "2.0", resolved));
+  });
+}
+
+test("only the first logical path segment forbids colons, even without a URI scheme", () => {
+  plan(source, [{ ...note, logical_path: "dir/2026:note.md" }]);
+  for (const logical_path of ["2026:note.md", ":note.md", "文:稿/note.md", "C:/note.md"]) {
+    const input = { ...note, logical_path };
+    assert.throws(() => plan(source, [input]));
+    assert.throws(() => validateRequest({ jsonrpc: "2.0", id: 1, method: "file/inspect", params: { input } }, "2.0"));
+  }
+});
+
+test("source bindings also validate logical image keys and HTTP address literals", () => {
+  const bindings = {
+    authored_sha256: note.sha256,
+    images: [{ authored_token: "![[img.png]]", logical_path: "dir/2026:img.png" }],
+    wiki_links: [{ authored_token: "[[link]]", href: "https://[::1]/" }],
+  };
+  const request = () => plan(source, [note], { markdown_resource_bindings: bindings });
+  request();
+  bindings.wiki_links[0].href = "https://[abc]/";
+  assert.throws(request);
+  bindings.wiki_links = [];
+  bindings.images[0].logical_path = "2026:img.png";
+  assert.throws(request);
+});
+
 test("a known operation cannot gain a role, media type, relaxed bound, or new input kind", () => {
   for (const patch of [
     { kind: "document" }, { role: "bibliography" }, { min_items: 0 }, { max_items: 2 },

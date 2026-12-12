@@ -122,9 +122,11 @@ test("escaped bang navigation, note-only literal and safe links", async () => {
   const analysis = await parse();
   const bind = href => buildMarkdownBindings(analysis, [{ id: "r1", href }, { id: "r2", status: "literal" }], []);
   for (const url of ["obsidian://open?file=dir%2Fnote%23part&vault=example", "https://example.com:80/path",
+    "https://[::1]/", "http://[2001:db8::1]:443/test", "https://[::ffff:192.0.2.1]/",
     "mailto:test@example.com"]) assert.equal(bind(url).items[0].href, url);
   for (const url of ["obsidian://open?vault=a&file=..%2Fx", "obsidian://open?vault=a&file=%2Fabs",
     "obsidian://open?vault=a&file=x&cmd=y", "obsidian://open?vault=a&file=C%3A%2Fx", "file:///x",
+    "https://[abc]/", "https://[12345::1]/", "https://[1::2::3]/", "https://[::ffff:192.0.2.256]/",
     "https://user@example.com", "https://x:65536", "https://x/%FF", "https://x/%00",
     "https://x/" + "😀".repeat(4096)]) assert.throws(() => bind(url), MarkdownError);
 });

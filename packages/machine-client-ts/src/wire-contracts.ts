@@ -1,7 +1,8 @@
+import { isMarkdownNavigation } from "./markdown-navigation.js";
 import { validateSlots } from "./wire-slots.js";
 import { MachineError } from "./session-errors.js";
 import type { Capability, JsonObject, JsonValue } from "./types.js";
-import { array, check, distinct, enumeration, object, text, uint } from "./wire-values.js";
+import { array, check, distinct, enumeration, object, text, uint, validateLogicalPath } from "./wire-values.js";
 
 // A peer may narrow a known route's options, never grant new permissions.
 // Only values actually used by a plan (including defaults) need local support.
@@ -39,14 +40,13 @@ const legacyBindings: Rule = value => {
   for (const image of array(bindings.images)) {
     const item = object(image, "authored_token logical_path");
     text(item.authored_token);
-    const path = text(item.logical_path, 1, 1024);
-    check(!/^[A-Za-z][A-Za-z0-9+.-]*:|[\\\0]/u.test(path) &&
-      path.split("/").every(part => part && part !== "." && part !== ".."));
+    validateLogicalPath(item.logical_path);
   }
   if (bindings.wiki_links !== undefined) for (const link of array(bindings.wiki_links)) {
     const item = object(link, "authored_token href");
     text(item.authored_token);
-    check(/^(?:https?|mailto|obsidian):/iu.test(text(item.href)));
+    const href = text(item.href);
+    check(/^(?:mailto|obsidian):/iu.test(href) || isMarkdownNavigation(href));
   }
 };
 

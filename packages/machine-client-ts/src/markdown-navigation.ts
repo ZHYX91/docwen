@@ -1,4 +1,4 @@
-// Keep this independent of browser URL normalization and host protocol handlers.
+// Validate the authored link without rewriting it or invoking host protocol handlers.
 export function isMarkdownNavigation(value: string): boolean {
   if (!value || value.length > 8192 || [...value].length > 4096 ||
       /[\u0000-\u0020\u007f\\\ud800-\udfff]/u.test(value)) return false;
@@ -25,7 +25,10 @@ export function isMarkdownNavigation(value: string): boolean {
     const authority = /^https?:\/\/([^/?#]+)/iu.exec(value)?.[1];
     if (!authority || authority.includes("@")) return false;
     const host = /^(?:[^:[\]]+|\[[0-9a-f:.]+\])(?::([0-9]+))?$/iu.exec(authority);
-    return !!host && (!host[1] || (Number(host[1]) > 0 && Number(host[1]) <= 65535));
+    if (!host || (host[1] && (Number(host[1]) === 0 || Number(host[1]) > 65535))) return false;
+    // Only bracketed IPv6 literals need the URL parser's address grammar.
+    if (authority.startsWith("[")) new URL("https://" + authority);
+    return true;
   } catch {
     return false;
   }
