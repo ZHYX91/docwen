@@ -216,10 +216,26 @@ function labelEnd(token: string, start: number): number {
 
 const containers = /^[ \t>]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t][ \t>]*)*/u;
 const quote = /^ {0,3}>[ \t]?/u;
-const list = /^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])([ \t]+|$)/u;
+const list = /^ {0,3}(?:[-+*]|([0-9]{1,9})[.)])([ \t]+|$)/u;
 const fence = /^ {0,3}(?:~{3,}|`{3,}(?!`)[^`]*$)/u;
 const blank = /^[ \t\v\f]*$/u;
+const thematic = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/u;
+const setext = /^ {0,3}(?:=+|-+)[ \t]*$/u;
+const htmlStart = /^ {0,3}<(?:!--|\?|!\[CDATA\[|![A-Z]|(?:pre|script|style|textarea)\b)/iu;
+const tableDivider = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/u;
 type Container = ({ indent: number } | { explicit: boolean }) & { afterBlank?: boolean };
+type LineContext = { owners: Container[]; paragraph: boolean; cells?: number; table?: boolean };
+
+function pipeCells(line: string): number {
+  if (!line.includes("|")) return 0;
+  let start = 0, end = line.length;
+  while (line[start] === " " || line[start] === "\t") start++;
+  while (line[end - 1] === " " || line[end - 1] === "\t") end--;
+  if (line[start] === "|") start++;
+  let count = 1;
+  for (let i = start; i < end - 1; i++) if (line[i] === "|" && !escaped(line, i)) count++;
+  return count;
+}
 
 function columns(text: string, limit = Infinity): { width: number; end: number } {
   let width = 0, end = 0;
@@ -240,10 +256,10 @@ function continuation(text: string, owner: Container): number {
 
 // Track only the container prefixes needed by multiline references. A lazy
 // line keeps its previous owners without opening additional ones.
-function lineOwners(line: string, previous: Container[]): Container[] {
+function lineContext(line: string, previous: LineContext, heading: RegExp): LineContext {
   const active: Container[] = [];
-  let lazy = false;
-  for (const owner of previous) {
+  let lazy = false, lazyQuote = false;
+  for (const owner of previous.owners) {
     const consumed = continuation(line, owner);
     if (!consumed) {
       if (blank.test(line)) {
@@ -251,30 +267,41 @@ function lineOwners(line: string, previous: Container[]): Container[] {
         active.push({ ...owner, afterBlank: true });
         continue;
       }
-      if (owner.afterBlank || fence.test(line) || list.test(line) ||
-          /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/u.test(line) ||
-          ("explicit" in owner ? owner.explicit : quote.test(line) || /^ {0,3}#{1,6}(?:[ \t]|$)/u.test(line))) break;
+      if (owner.afterBlank || fence.test(line) || list.test(line) || thematic.test(line) || htmlStart.test(line) ||
+          ("explicit" in owner ? owner.explicit : quote.test(line) || heading.test(line))) break;
       lazy = true;
+      if ("explicit" in owner) lazyQuote = true;
     }
     line = line.slice(consumed);
     active.push({ ...owner, afterBlank: blank.test(line) });
   }
-  if (blank.test(line)) return active;
+  let sameOwners = active.length === previous.owners.length;
+  let continuing = previous.paragraph && sameOwners;
   while (!lazy && active.length < 20) {
     const marker = quote.exec(line);
     if (marker) {
       line = line.slice(marker[0].length);
       active.push({ explicit: blank.test(line) || fence.test(line) || columns(line, 4).width >= 4 });
+      sameOwners = continuing = false;
       continue;
     }
+    if (thematic.test(line) || (continuing && setext.test(line))) break;
     const item = list.exec(line);
     if (!item) break;
-    const padding = item[1]!;
+    // A sibling item may start at any number. Interrupting the same paragraph
+    // requires a nonempty item and, for ordered lists, the number one.
+    if (continuing && ((item[1] && Number(item[1]) !== 1) || blank.test(line.slice(item[0].length)))) break;
+    sameOwners = continuing = false;
+    const padding = item[2]!;
     const prefix = columns(padding).width > 4 ? item[0].slice(0, item[0].length - padding.length + 1) : item[0];
     active.push({ indent: columns(prefix).width + Number(!padding) });
     line = line.slice(prefix.length);
   }
-  return active;
+  const cells = pipeCells(line);
+  const table = sameOwners && cells > 0 && previous.cells === cells && (previous.table || tableDivider.test(line));
+  const paragraph = !table && !blank.test(line) && !heading.test(line) && !thematic.test(line) && !fence.test(line) &&
+    !htmlStart.test(line) && !(continuing && !lazyQuote && setext.test(line)) && (continuing || columns(line, 4).width < 4);
+  return { owners: active, paragraph, cells, table };
 }
 
 function referenceKey(label: string, prefix = ""): string {
@@ -292,28 +319,31 @@ function referenceKey(label: string, prefix = ""): string {
   return logical.replace(coreSpaces, " ").replace(/^ | $/gu, "").toLowerCase().toUpperCase();
 }
 
-function referenceReader(text: string, parts: readonly VerifiedText[]) {
+function referenceReader(text: string, parts: readonly VerifiedText[], extendedHeadings: boolean) {
   // Marks are validated in source order. Scan each physical line at most once,
   // resetting at verified segment boundaries in UTF-16 coordinates.
   let index = 0, start = 0, cursor = 0;
   const lengths = parts.map(part => part.text.length);
-  let owners: Container[] = [];
+  let context: LineContext = { owners: [], paragraph: false };
+  const heading = extendedHeadings ? /^ {0,3}#{1,9}(?:[ \t]|$)/u : /^ {0,3}#{1,6}(?:[ \t]|$)/u;
   const newline = /\r\n?|\n/gu;
   return (position: number, label: string) => {
     if (!/[\r\n]/u.test(label) || !label.includes(">")) return referenceKey(label);
     while (position >= start + lengths[index]!) {
       start += lengths[index++]! + 2;
       cursor = start;
-      owners = [];
+      context = { owners: [], paragraph: false };
     }
     while (cursor <= position) {
       newline.lastIndex = cursor;
       const end = newline.exec(text);
-      owners = lineOwners(text.slice(cursor, end?.index), owners);
+      // Ignore only the segment's initial BOM for syntax. Its source offset stays intact.
+      const content = cursor === start && text[cursor] === "\ufeff" ? cursor + 1 : cursor;
+      context = lineContext(text.slice(content, end?.index), context, heading);
       cursor = end ? newline.lastIndex : text.length;
     }
     const logical = label.replace(/(\r\n?|\n)([ \t>]*)/gu, (_, eol: string, indent: string) => {
-      for (const owner of owners) indent = indent.slice(continuation(indent, owner));
+      for (const owner of context.owners) indent = indent.slice(continuation(indent, owner));
       return eol + indent;
     });
     return referenceKey(logical);
@@ -431,7 +461,7 @@ export async function parseMarkdownAnalysis(
   }
   const { report, ranges, labels } = parsed;
   const checked = new Set<number>();
-  const readReference = referenceReader(source.text, snapshots);
+  const readReference = referenceReader(source.text, snapshots, report.markdown_extensions.input.extended_headings);
   for (const [i, request] of report.requests.entries()) {
     const token = validateToken(source.text, request, ranges[2 * i]!, ranges[2 * i + 1]!, labels, checked, readReference);
     const hash = await sha256(encoder.encode(token));

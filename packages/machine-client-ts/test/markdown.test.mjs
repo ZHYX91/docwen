@@ -376,7 +376,21 @@ for (const [syntax, mark] of [["full", "![x][Some  P]"], ["shortcut", "![Some P]
 for (const eol of ["\n", "\r\n"]) {
   test("reference labels inherit lazy quote containers " + JSON.stringify(eol), async () => {
     // Core reference_image_source strips physical container prefixes, not literal > characters.
-    for (const [intro, body, label, syntax] of [
+    for (const [intro, body, label, syntax, extended = false] of [
+      ["\ufeff> ", "a\n> b", "a b", "full"],
+      ["one\n\ufeff> ", "a\n    > b", "a > b", "full"],
+      ["one\n2. > ", "a\n    > b", "a > b", "full"],
+      ["one\n02) > ", "a\n    > b", "a > b", "full"],
+      ["one\n01. > ", "a\n    > b", "a b", "full"],
+      ["one\n1.\n2. > ", "a\n    > b", "a > b", "full"],
+      ["one\n \t\n2. > ", "a\n    > b", "a b", "full"],
+      ["one\n===\n2. > ", "a\n    > b", "a b", "full"],
+      ["one\n***\n2. > ", "a\n    > b", "a b", "full"],
+      ["one\n####### h\n2. > ", "a\n    > b", "a > b", "full"],
+      ["one\n####### h\n2. > ", "a\n    > b", "a b", "full", true],
+      ["- one\n2. > ", "a\n    > b", "a b", "full"],
+      ["> one\n> 2. > ", "a\n>     > b", "a > b", "full"],
+      ["a | b\n--- | ---\nx | y\n2. > ", "a\n    > b", "a b", "full"],
       ["> a\n", "a\n> b", "a b", "full"],
       ["> a\n", "a\n> b", "a b", "shortcut"],
       ["> a\n", "a\n> b", "a b", "collapsed"],
@@ -395,7 +409,9 @@ for (const eol of ["\n", "\r\n"]) {
       for (const candidate of [label, label === "a > b" ? "a b" : "a > b"]) {
         const definition = "[" + candidate + "]: a.png";
         const text = prefix + mark + eol + eol + definition;
-        const { report, parse } = await example([text]);
+        const { report, options, parse } = await example([text]);
+        options.markdown_extensions.input.extended_headings = extended;
+        report.markdown_extensions.input.extended_headings = extended;
         report.requests = [{
           id: "r1", segment_id: "s1", kind: "image", syntax, token_sha256: sha256(mark),
           range: span(prefix.length, prefix.length + mark.length), target_range: span(text.length - 5, text.length),
@@ -418,6 +434,16 @@ test("quote context restarts per segment without changing scalar offsets", async
       range: span(34, 49), target_range: span(60, 65), target: "b.png", definition_range: span(51, 65) },
   ];
   assert.deepEqual((await parse()).requests.map(item => item.target), ["a.png", "b.png"]);
+});
+
+test("a BOM in a later segment contributes to offsets but not quote syntax", async () => {
+  const mark = "![x][a\n> b]";
+  const { report, parse } = await example(["😀first", "\ufeff> " + mark + "\n\n[a b]: a.png"]);
+  report.requests = [{
+    id: "r1", segment_id: "s2", kind: "image", syntax: "full", token_sha256: sha256(mark),
+    range: span(11, 22), target_range: span(31, 36), target: "a.png", definition_range: span(24, 36),
+  }];
+  assert.equal((await parse()).requests[0].target, "a.png");
 });
 
 test("a shared definition compares escaped brackets and quoted continuation lines", async () => {
