@@ -341,7 +341,7 @@ test("a rejected second execution never inherits a previous completion", async (
   assert.equal(p.writes.filter(m => m.method === "task/execute").length, 1);
 });
 
-for (const code of ["file_not_found", "input_integrity_mismatch", "file_unreadable", "private-path"]) {
+for (const code of ["capability_unavailable", "file_not_found", "input_integrity_mismatch", "file_unreadable", "private-path"]) {
   test("inspect exposes only stable reasons: " + code, async () => {
     const p = peer();
     p.respond = ({ method, id }) => method === "file/inspect" &&
@@ -388,3 +388,17 @@ for (const before of [true, false]) {
     assert.equal(p.events.filter(v => v === "terminate").length, 1);
   });
 }
+
+test("capture stops between files when the monotonic clock expires", async () => {
+  const p = peer();
+  let now = 0;
+  Object.assign(p.options, { now: () => now, deadline: 1000 });
+  const capture = p.stage.capture;
+  p.stage.capture = async (...args) => {
+    const result = await capture(...args);
+    now = 1001;
+    return result;
+  };
+  await assert.rejects(execute(p), { category: "timeout", code: "deadline_exceeded", terminal: "completed" });
+  assert.equal(p.events.filter(event => event === "capture").length, 1);
+});

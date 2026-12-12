@@ -19,12 +19,12 @@ and input policies. Use view `2.0` for baseline calls. Select `2.1` for resource
 and bound export. Always check the returned catalog for both operations.
 
 ```ts
-import { withMachine, type SessionOptions } from "@zhyx91/docwen-machine-client";
+import { supportsCapability, withMachine, type SessionOptions } from "@zhyx91/docwen-machine-client";
 
 export async function available(options: SessionOptions) {
   return withMachine(options, async session => {
     const { capabilities } = await session.query("capability/list", {});
-    return capabilities.filter(item => item.availability !== "unavailable");
+    return capabilities.filter(item => supportsCapability(item) && item.availability !== "unavailable");
   });
 }
 ```

@@ -174,3 +174,16 @@ test("binding limit counts UTF-8 bytes rather than code units", async () => {
   assert.throws(() => buildMarkdownBindings(analysis, analysis.requests.map(({ id }) => ({ id, href })), []),
     { code: "markdown_bindings_limit" });
 });
+
+test("a definition cannot cover another request even if every digest matches", async () => {
+  const { report, parse } = await example(["![A][p] ![B](img.png)\n\n[p]: img.png"]);
+  report.requests = [
+    { id: "r1", segment_id: "s1", kind: "image", syntax: "full", token_sha256: sha256("![A][p]"),
+      range: span(0, 7), definition_range: span(23, 35), target: "img.png", target_range: span(28, 35) },
+    { id: "r2", segment_id: "s1", kind: "image", syntax: "inline", token_sha256: sha256("![B](img.png)"),
+      range: span(8, 21), target: "img.png", target_range: span(13, 20) },
+  ];
+  await parse();
+  report.requests[0].definition_range = span(8, 35);
+  await assert.rejects(parse(), MarkdownError);
+});

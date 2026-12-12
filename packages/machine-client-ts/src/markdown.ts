@@ -123,6 +123,11 @@ function validateRequests(requests: readonly unknown[], parts: readonly SourceSe
       spans.push(mark, range);
     }
   }
+  // Multiple uses may share an identical definition, never its text with an active mark.
+  const occupied = spans.filter((_, i) => i % 2 === 0);
+  for (const [start, { end }] of definitions) occupied.push({ start, end });
+  occupied.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < occupied.length; i++) requireThat(occupied[i - 1]!.end <= occupied[i]!.start);
   return spans;
 }
 

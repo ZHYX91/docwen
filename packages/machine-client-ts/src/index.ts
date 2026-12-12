@@ -5,3 +5,4 @@ export { withMachine, MachineError, type CloseReport, type Category, type Termin
 export * from "./text.js";
 export * from "./proofread.js";
 export * from "./markdown.js";
+export { supportsCapability } from "./wire-catalog.js";

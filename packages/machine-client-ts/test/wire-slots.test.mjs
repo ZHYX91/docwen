@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { supportsCapability } from "../dist/index.js";
 import { validateRequest, validateResult } from "../dist/wire.js";
 
 const fixture = name => JSON.parse(readFileSync(
@@ -106,4 +107,14 @@ test("new subschemas are local to the selected capability", () => {
     other.options_schema.properties.locale = malformed;
     assert.throws(() => validateResult("capability/list", { capabilities: [other] }, {}, "2.0"));
   }
+});
+
+test("hosts can hide unsupported descriptors before offering a task", () => {
+  assert.ok(supportsCapability(source));
+  assert.ok(supportsCapability({ ...source, availability: "unavailable" }));
+  assert.ok(!supportsCapability({ ...source, capability_id: "convert.future" }));
+  assert.ok(!supportsCapability({ ...source, input_shape: resolved.input_shape }));
+  const future = structuredClone(source);
+  future.options_schema.properties.newOption = { oneOf: [{ type: "string" }, { type: "integer" }] };
+  assert.ok(!supportsCapability(future));
 });

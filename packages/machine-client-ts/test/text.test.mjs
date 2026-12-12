@@ -186,3 +186,10 @@ test("reject stale evidence, byte-based ranges, overlaps, invalid fix text and e
       error => ["source_identity", "source_range", "invalid_diagnostic"].includes(error.code));
   }
 });
+
+test("only byte views preserve the verified size and digest", async () => {
+  const input = { ...identity(bytes("A")), size_bytes: 2 };
+  for (const invalid of [new Uint16Array([65]), new DataView(new ArrayBuffer(2)), new Int8Array([65, 0])]) {
+    await assert.rejects(verifyText(input, invalid, options), failure("source_identity"));
+  }
+});

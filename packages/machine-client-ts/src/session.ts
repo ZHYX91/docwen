@@ -186,7 +186,7 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
           checkRoot();
           const completed = await rpc.execute(request, plan, server, progress);
           checkRoot();
-          return track(() => captureValidated(completed, stage, signal));
+          return track(() => captureValidated(completed, stage, signal, checkRoot));
         });
       },
     };

@@ -212,6 +212,7 @@ export async function captureValidated(
   validated: Omit<StagedBundle, "captures">,
   stage: Stage,
   signal: AbortSignal,
+  check: () => void = () => signal.throwIfAborted(),
 ): Promise<StagedBundle> {
   signal.throwIfAborted();
   const captures = new Map<string, Capture>();
@@ -219,9 +220,9 @@ export async function captureValidated(
   const handles = new Set<object>();
   const root = stage.root;
   for (const item of validated.bundle.artifacts) {
-    signal.throwIfAborted();
+    check();
     const captured = await stage.capture(item.locator, item.size_bytes, signal);
-    signal.throwIfAborted();
+    check();
     if (!captured) throw invalid("Missing captured artifact.");
     const { identity, bytes, sha256, handle } = captured;
     if (stage.root !== root || typeof identity !== "string" || !identity ||

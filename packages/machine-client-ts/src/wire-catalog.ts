@@ -159,3 +159,15 @@ export function resourceList(result: JsonObject, params: JsonObject): void {
     return id;
   }));
 }
+
+/** Filter a discovered catalog for supported input shapes and option syntax.
+ * The host still checks current availability, operation policy and user authority. */
+export function supportsCapability(item: Capability): boolean {
+  try {
+    validateSlots(item);
+    validateSchema(item.options_schema, true);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -1,3 +1,4 @@
+import { isBytes } from "./bytes.js";
 import { diagnostics } from "./bundle-diagnostics.js";
 import { IDENTIFIER } from "./bundle-metadata.js";
 import type { Diagnostic, InputHandle, Span } from "./types.js";
@@ -87,7 +88,7 @@ export async function verifyText(
     const { read, written } = encoder.encodeInto(text, bytes);
     if (read !== text.length || written !== size_bytes) throw new TextError("source_identity");
   } else {
-    if (data.byteLength !== size_bytes) throw new TextError("source_identity");
+    if (!isBytes(data) || data.byteLength !== size_bytes) throw new TextError("source_identity");
     bytes = new Uint8Array(data);
     try {
       text = decoder.decode(bytes);

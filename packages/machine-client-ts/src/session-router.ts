@@ -21,7 +21,7 @@ type Task = {
 };
 
 const queryCodes = new Map<string, Set<string>>([
-  ["file/inspect", new Set(["file_not_found", "file_unreadable", "input_integrity_mismatch", "query_unavailable"])],
+  ["file/inspect", new Set(["capability_unavailable", "file_not_found", "file_unreadable", "input_integrity_mismatch", "query_unavailable"])],
   ["health/check", new Set(["capability_unavailable", "query_unavailable"])],
   ["resource/list", new Set(["resource_invalid", "resource_unavailable", "capability_unavailable", "query_unavailable"])],
 ]);
