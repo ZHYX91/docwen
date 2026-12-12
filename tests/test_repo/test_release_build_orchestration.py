@@ -143,6 +143,21 @@ def _commands(job: dict[str, object]) -> str:
     return "\n".join(str(step.get("run", "")) for step in steps if isinstance(step, dict))
 
 
+def test_windows_models_are_primed_before_offline_build() -> None:
+    jobs = _release_workflow()["jobs"]
+    assert isinstance(jobs, dict)
+    steps = jobs["build-windows"]["steps"]
+    prime = next(step for step in steps if "--prime-models" in step.get("run", ""))
+    build = next(step for step in steps if "build_production_candidate.py" in step.get("run", ""))
+    assert steps.index(prime) < steps.index(build)
+    assert "$env:RUNNER_TEMP/docwen-models" in prime["run"]
+    env = build["env"]
+    assert env["UV_OFFLINE"] == "1"
+    root = "${{ runner.temp }}/docwen-models/rapidtable/"
+    assert env["DOCWEN_TABLE_LAYOUT_MODEL"] == root + "layout_table.onnx"
+    assert env["DOCWEN_RAPIDTABLE_MODEL"] == root + "slanet-plus.onnx"
+
+
 def test_release_workflow_builds_each_supported_package_once_and_runs_packaged_gates() -> None:
     workflow = _release_workflow()
     jobs = workflow["jobs"]

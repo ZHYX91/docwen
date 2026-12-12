@@ -348,11 +348,14 @@ def _prepare_external_models(destination_root: Path) -> dict[str, Path]:
 
         source = next((candidate for candidate in candidates if candidate.is_file()), None)
         if source is not None:
-            if _sha256_file(source) != expected_sha256:
-                raise RuntimeError(f"external_model_digest_mismatch:{relative_path}:{source}")
             shutil.copy2(source, destination)
+            if _sha256_file(destination) != expected_sha256:
+                raise RuntimeError(f"external_model_digest_mismatch:{relative_path}:{source}")
             prepared[relative_path] = destination
             continue
+
+        if os.environ.get("UV_OFFLINE", "").lower() in {"1", "true", "yes", "on"}:
+            raise RuntimeError(f"external_model_missing_offline:{relative_path}:run --prime-models first")
 
         temporary = destination.with_suffix(destination.suffix + ".part")
         temporary.unlink(missing_ok=True)
@@ -1315,6 +1318,7 @@ def main():
             pass
 
     parser = argparse.ArgumentParser(add_help=True)
+    parser.add_argument("--prime-models", type=Path, help="仅下载并校验外部模型到新目录")
     parser.add_argument("--skip-cython", action="store_true", help="跳过 Cython 编译")
     parser.add_argument("--gui-only", action="store_true", help="仅构建 GUI（不构建 CLI）")
     parser.add_argument("--cli-only", action="store_true", help="仅构建 CLI（不构建 GUI）")
@@ -1327,6 +1331,10 @@ def main():
         help="将 build/spec/dist/logs 写入一个隔离的绝对目录",
     )
     args = parser.parse_args()
+    if args.prime_models is not None:
+        args.prime_models.mkdir(parents=True, exist_ok=False)
+        _prepare_external_models(args.prime_models)
+        return
 
     if args.work_root is not None:
         configure_build_work_root(args.work_root.resolve())

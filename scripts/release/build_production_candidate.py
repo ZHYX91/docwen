@@ -249,6 +249,8 @@ def read_manifest(path: Path) -> dict[str, Any]:
     require(isinstance(value, dict), "production_manifest_not_object")
     require(value.get("schemaVersion") == 1, "production_manifest_schema_version")
     require(value.get("manifestId") == "docwen-windows-production", "production_manifest_id")
+    build = value.get("build")
+    require(isinstance(build, dict) and build.get("network") == "offline", "production_network_must_be_offline")
     return value
 
 

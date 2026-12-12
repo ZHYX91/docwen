@@ -175,13 +175,18 @@ jobs:
           enable-cache: true
       - name: Prime the exact offline dependency cache
         run: uv sync --frozen --extra dev
+      - name: Prime and verify table models
+        run: uv run --frozen --no-sync python scripts/build/build.py --prime-models "$env:RUNNER_TEMP/docwen-models"
       - name: Build the authoritative manifest-bound candidate
         shell: pwsh
         env:
           PACKAGE_ONLY: ${{ needs.identity.outputs.reused_source_checks }}
+          DOCWEN_TABLE_LAYOUT_MODEL: ${{ runner.temp }}/docwen-models/rapidtable/layout_table.onnx
+          DOCWEN_RAPIDTABLE_MODEL: ${{ runner.temp }}/docwen-models/rapidtable/slanet-plus.onnx
+          UV_OFFLINE: "1"
         run: |
           $ErrorActionPreference = "Stop"
-          $python = uv run python -c "import sys; print(sys.executable)"
+          $python = uv run --frozen --no-sync python -c "import sys; print(sys.executable)"
           $uv = (Get-Command uv).Source
           $output = Join-Path $env:RUNNER_TEMP "docwen-candidate"
           $work = Join-Path $env:RUNNER_TEMP "docwen-build-work"

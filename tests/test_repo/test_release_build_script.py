@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import hashlib
+import io
 import os
 import subprocess
 import sys
@@ -35,12 +37,49 @@ else:
     result = subprocess.run(
         [sys.executable, "-I", "-c", code, str(source), str(tmp_path / "models")],
         cwd=tmp_path,
-        env={**os.environ, "DOCWEN_RAPIDTABLE_MODEL": str(invalid_model)},
+        env={**os.environ, "DOCWEN_TABLE_LAYOUT_MODEL": str(invalid_model)},
         capture_output=True,
         text=True,
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_prime_then_build_with_offline_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.build import build
+    from scripts.release import packaged_resources
+
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(build, "PROJECT_ROOT", tmp_path)
+    monkeypatch.delenv("UV_OFFLINE", raising=False)
+    names = {
+        "rapidtable/layout_table.onnx": "DOCWEN_TABLE_LAYOUT_MODEL",
+        "rapidtable/slanet-plus.onnx": "DOCWEN_RAPIDTABLE_MODEL",
+    }
+    specs = packaged_resources.EXTERNAL_MODEL_SPECS
+    assert specs.keys() == names.keys()
+    for path, variable in names.items():
+        monkeypatch.delenv(variable, raising=False)
+        monkeypatch.setitem(specs, path, (specs[path][0], hashlib.sha256(path.encode()).hexdigest()))
+    download = Mock(side_effect=[io.BytesIO(path.encode()) for path in specs])
+    monkeypatch.setattr(build.urllib.request, "urlopen", download)
+    monkeypatch.setattr(sys, "argv", ["build.py", "--prime-models", str(cache)])
+    build.main()
+    assert download.call_count == 2
+    download.reset_mock()
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    for path, variable in names.items():
+        monkeypatch.setenv(variable, str(cache / path))
+    staged = build._prepare_external_models(tmp_path / "build")
+    assert {path: file.read_bytes() for path, file in staged.items()} == {path: path.encode() for path in names}
+    model = cache / "rapidtable/slanet-plus.onnx"
+    model.write_bytes(b"bad")
+    with pytest.raises(RuntimeError, match="external_model_digest_mismatch"):
+        build._prepare_external_models(tmp_path / "bad")
+    model.unlink()
+    with pytest.raises(RuntimeError, match="external_model_missing_offline"):
+        build._prepare_external_models(tmp_path / "missing")
+    download.assert_not_called()
 
 
 def test_build_version_reads_current_project_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
