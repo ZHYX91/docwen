@@ -341,3 +341,45 @@ class TestDryRunEffectiveOptions:
         assert "enable_typos_rule" in opts
         assert "enable_sensitive_word" in opts
         assert "proofread_checks" not in opts
+
+
+@pytest.mark.parametrize("mode", ["column", "", "COL", "invalid"])
+@pytest.mark.parametrize("preview", [False, True])
+def test_invalid_table_merge_mode_never_reaches_runtime(mode, preview, capsys):
+    import json
+
+    from docwen_cli.commands.execution_options import build_execution_options
+    from docwen_cli.main import main
+
+    argv = ["merge", "tables", "a.xlsx", "b.xlsx", "--mode", mode, "--output", "out.xlsx", "--json"]
+    assert main([*argv, "--dry-run"] if preview else argv) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "invalid_arguments"
+    with pytest.raises(ValueError, match="--mode"):
+        build_execution_options(_fake_convert_args({"action": "merge_tables", "mode": mode}))
+
+
+@pytest.mark.parametrize("mode", ["column", "", True, [], None])
+def test_table_merge_enum_matches_across_route_projection_runtime_and_machine(mode):
+    from docwen_application.conversion_capabilities import CAPABILITY_BY_ID
+    from docwen_application.conversion_contracts import XLSX_MERGE_TABLES_CAPABILITY_ID, ConversionServiceError
+    from docwen_application.conversion_options import resolve_conversion_options
+    from docwen_cli.commands.execution_request import project_route_options
+    from docwen_core.models.request import ConversionRequest
+    from docwen_plugin_spreadsheet.manifest import ROUTE_MERGE_TABLES
+    from docwen_runtime.engine.task_manager import RouteOptionsError, TaskManager
+
+    schema = ROUTE_MERGE_TABLES.options_schema
+    options = {"merge_mode": mode}
+    with pytest.raises(ValueError, match="merge_mode"):
+        project_route_options(options, route_id="merge_tables", route_options=("merge_mode",), route_schema=schema)
+    with pytest.raises(ValueError, match="merge_mode"):
+        project_route_options(options, route_id="merge_tables", route_options=("merge_mode",))
+    with pytest.raises(RouteOptionsError, match="merge_mode"):
+        TaskManager._validate_route_options(
+            ConversionRequest("test", [], "xlsx", "merge_tables", options), ROUTE_MERGE_TABLES
+        )
+    binding = CAPABILITY_BY_ID[XLSX_MERGE_TABLES_CAPABILITY_ID]
+    with pytest.raises(ConversionServiceError) as caught:
+        resolve_conversion_options(options, binding)
+    assert caught.value.code == "option_value_invalid"
+    assert resolve_conversion_options({}, binding)["merge_mode"] == "cell"

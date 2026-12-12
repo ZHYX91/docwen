@@ -22,6 +22,7 @@ from docwen_core.models.file_inspection import (
     make_admission_acceptance,
 )
 from docwen_core.models.request import POSTPROCESS_PROOFREAD_OPTION, FileRef, OutputPolicy
+from docwen_core.options import TABLE_MERGE_MODES, invalid_option_enums, matches_option_enum
 
 
 def resolve_cli_action(args: argparse.Namespace) -> str:
@@ -43,6 +44,7 @@ def project_request_options(
         options,
         route_id=route.id,
         route_options=route.options,
+        route_schema=route.options_schema,
         configured_ocr_language=configured_ocr_language,
         ocr_requested=bool(getattr(args, "ocr", False)),
         source_format=source_format,
@@ -57,6 +59,7 @@ def project_route_options(
     *,
     route_id: str,
     route_options: Collection[str],
+    route_schema: dict[str, Any] | None = None,
     configured_ocr_language: str | None = None,
     ocr_requested: bool = False,
     source_format: str = "",
@@ -93,6 +96,11 @@ def project_route_options(
         projected.setdefault("to_md_enable_ocr", bool(ocr_requested))
     if ocr_requested and configured_ocr_language and "ocr_language" in supported:
         projected.setdefault("ocr_language", configured_ocr_language)
+    # Some injected catalogs publish option names without an options schema.
+    if "merge_mode" in projected and not matches_option_enum(projected["merge_mode"], TABLE_MERGE_MODES):
+        raise ValueError(f"Invalid merge_mode for route {route_id}: {', '.join(TABLE_MERGE_MODES)}")
+    if invalid := invalid_option_enums(projected, route_schema or {}):
+        raise ValueError(f"Invalid option value(s) for route {route_id}: {', '.join(invalid)}")
     return projected
 
 

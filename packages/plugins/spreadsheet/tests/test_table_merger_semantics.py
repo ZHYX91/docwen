@@ -672,3 +672,13 @@ def test_inserting_inside_a_column_dimension_keeps_original_columns_grouped(tmp_
         ]
     finally:
         book.close()
+
+
+@pytest.mark.parametrize("mode", ["column", "COL", "", None, []])
+def test_unknown_merge_mode_is_rejected_before_reading_inputs(tmp_path, mode):
+    result = _run(tmp_path, mode)
+    assert not result.success
+    assert result.error.error_type == "invalid_input"
+    assert result.error.diagnostic_code == "MERGE-MODE-INVALID"
+    assert not result.artifacts
+    assert not list((tmp_path / "staging").iterdir())

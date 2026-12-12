@@ -13,6 +13,7 @@ from docwen_application.conversion_capabilities import (
 from docwen_application.conversion_contracts import (
     ConversionServiceError,
 )
+from docwen_core.options import matches_option_enum
 
 _KNOWN_PATTERNS = frozenset({r"^template\.docx\.[0-9a-f]{64}$", r"^template\.xlsx\.[0-9a-f]{64}$", "^[0-9a-f]{64}$"})
 
@@ -84,7 +85,7 @@ def _validate_option_value(key: str, value: Any, schema: dict[str, Any]) -> None
             or (pattern in _KNOWN_PATTERNS and re.fullmatch(pattern, value) is None)
         )
     if not invalid and "enum" in schema:
-        invalid = value not in schema["enum"]
+        invalid = not matches_option_enum(value, schema["enum"])
     if not invalid and isinstance(value, (int, float)) and not isinstance(value, bool):
         minimum = schema.get("minimum")
         maximum = schema.get("maximum")

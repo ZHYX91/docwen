@@ -45,6 +45,7 @@ from docwen_core.models.result import (
     ConversionResult,
 )
 from docwen_core.models.task import TaskEvent
+from docwen_core.options import invalid_option_enums
 from docwen_runtime._request_admission import admit_markdown_ocr_options
 from docwen_runtime.capabilities import InputDependencyUnavailable, require_input_capabilities
 from docwen_runtime.config.document_styles import DocumentStyleCatalogError
@@ -103,11 +104,11 @@ _DOCUMENT_STYLE_TARGETS = frozenset({"docx", "doc", "odt", "rtf", "wps", "pdf"})
 class RouteOptionsError(ValueError):
     """Raised when a runtime request contains options outside its route schema."""
 
-    diagnostic_code = "ROUTE_OPTIONS_UNSUPPORTED"
-
-    def __init__(self, option_keys: list[str]) -> None:
+    def __init__(self, option_keys: list[str], *, invalid_values: bool = False) -> None:
         self.option_keys = tuple(option_keys)
-        super().__init__(f"Route does not accept option(s): {', '.join(option_keys)}")
+        self.diagnostic_code = "ROUTE_OPTION_VALUE_INVALID" if invalid_values else "ROUTE_OPTIONS_UNSUPPORTED"
+        message = "Invalid route option value(s)" if invalid_values else "Route does not accept option(s)"
+        super().__init__(f"{message}: {', '.join(option_keys)}")
 
 
 def _route_requires_document_styles(route_spec: Any) -> bool:
@@ -1111,6 +1112,8 @@ class TaskManager:
 
     @staticmethod
     def _validate_route_options(request: ConversionRequest, route_spec: Any) -> None:
+        if invalid := invalid_option_enums(request.options, route_spec.options_schema):
+            raise RouteOptionsError(invalid, invalid_values=True)
         if route_spec.options_schema.get("additionalProperties") is not False:
             return
         properties = route_spec.options_schema.get("properties", {})

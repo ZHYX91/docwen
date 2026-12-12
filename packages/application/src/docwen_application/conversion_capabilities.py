@@ -81,6 +81,7 @@ from docwen_core.models.resolved_numbering import (
     NUMBERING_EXPORT_PLAN_MEDIA_TYPE,
     RESOLVED_DOCUMENT_MEDIA_TYPE,
 )
+from docwen_core.options import TABLE_MERGE_MODES
 
 
 def _strict_options(properties: dict[str, Any], *, required: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -416,7 +417,7 @@ _XLSX_MERGE_TABLES_OPTIONS = _strict_options(
     {
         "merge_mode": {
             "type": "string",
-            "enum": ["row", "col", "cell"],
+            "enum": list(TABLE_MERGE_MODES),
             "default": "cell",
         },
         "offset_range": {

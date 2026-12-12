@@ -18,6 +18,7 @@ from docwen_cli.commands.execution_options import (
 )
 from docwen_cli.i18n import cli_t
 from docwen_cli.parser import bounded_integer, get_common_parser
+from docwen_core.options import TABLE_MERGE_MODES
 
 
 def _leaf(subparsers: Any, name: str, help_text: str) -> argparse.ArgumentParser:
@@ -148,7 +149,7 @@ def register_execution_parsers(subparsers: Any) -> None:
     tables = _leaf(merge_sub, "tables", cli_t("cli.actions.tables"))
     tables.add_argument("files", nargs="+")
     tables.add_argument("--output", required=True, metavar="PATH")
-    tables.add_argument("--mode")
+    tables.add_argument("--mode", choices=TABLE_MERGE_MODES)
     _add_write_controls(tables)
     images = _leaf(merge_sub, "images", cli_t("cli.actions.images"))
     images.add_argument("files", nargs="+")

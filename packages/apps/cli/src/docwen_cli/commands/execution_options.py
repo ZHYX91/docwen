@@ -9,6 +9,7 @@ from typing import Any
 
 from docwen_application.postprocessing import PROOFREAD_DOCUMENT_TARGETS
 from docwen_cli.options.to_markdown import build_to_markdown_options
+from docwen_core.options import TABLE_MERGE_MODES, matches_option_enum
 from docwen_core.page_selection import PageSelectionError, parse_pdf_split_input
 from docwen_core.text import OCR_LANGUAGE_AUTO, OCR_LANGUAGE_MODELS
 from docwen_runtime.templates import is_canonical_template_id
@@ -188,8 +189,10 @@ def build_execution_options(
             options["split_mode"] = selection.mode
     if dpi := getattr(args, "dpi", None):
         options["render_dpi"] = int(dpi)
-    if mode := getattr(args, "mode", None):
-        options["merge_mode"] = str(mode)
+    if (mode := getattr(args, "mode", None)) is not None:
+        if not matches_option_enum(mode, TABLE_MERGE_MODES):
+            raise ValueError(f"--mode: {', '.join(TABLE_MERGE_MODES)}")
+        options["merge_mode"] = mode
     if getattr(args, "keep_alpha", False):
         options["keep_alpha"] = True
     return options
