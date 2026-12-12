@@ -7,6 +7,9 @@ import os
 import re
 import stat
 import sys
+import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -29,14 +32,74 @@ class AcceptanceCloseoutError(ValueError):
     """A raw acceptance run could not be closed without weakening identity."""
 
 
-def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    temporary.replace(path)
+_Identity = tuple[int, int, str]
+
+
+@contextmanager
+def _claim_receipt(receipt: Path) -> Iterator[Callable[[], None]]:
+    # Claim the actual filename, including case and delimiter aliases. An old
+    # staging file or interrupted claim is evidence, never reusable scratch.
+    claim = receipt.with_name(f".{receipt.name}.tmp")
+    try:
+        claim.mkdir(mode=0o700)
+    except FileExistsError as error:
+        raise AcceptanceCloseoutError(f"receipt_claim_exists:{claim}") from error
+    original = claim.lstat()
+
+    def verify() -> None:
+        if not os.path.samestat(original, claim.lstat()):
+            raise AcceptanceCloseoutError(f"receipt_claim_changed:{claim}")
+
+    try:
+        if os.path.lexists(receipt):
+            raise AcceptanceCloseoutError(f"receipt_exists:{receipt}")
+        yield verify
+    finally:
+        verify()
+        claim.rmdir()
+
+
+def _require_version(path: Path, expected: _Identity) -> None:
+    try:
+        observed = _read_input(path, boundary=path.parent, evidence=False)[1]
+    except (OSError, ValueError) as error:
+        raise AcceptanceCloseoutError(f"closeout_record_changed:{path}") from error
+    if observed != expected:
+        raise AcceptanceCloseoutError(f"closeout_record_changed:{path}")
+
+
+def _atomic_json(path: Path, payload: dict[str, Any], *, previous: _Identity | None = None) -> _Identity:
+    content = (json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".closeout-", suffix=".tmp", delete=False) as stream:
+        temporary = Path(stream.name)
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+        metadata = os.fstat(stream.fileno())
+    version = (metadata.st_dev, metadata.st_ino, hashlib.sha256(content).hexdigest())
+    _require_version(temporary, version)
+    try:
+        if previous is None:
+            # Publish complete bytes without ever replacing an existing entry.
+            try:
+                os.link(temporary, path)
+            except FileExistsError as error:
+                raise AcceptanceCloseoutError(f"receipt_exists:{path}") from error
+            if not os.path.samestat(metadata, temporary.lstat()):
+                raise AcceptanceCloseoutError(f"closeout_record_changed:{temporary}")
+            temporary.unlink()
+        else:
+            _require_version(path, previous)
+            temporary.replace(path)
+    except OSError as error:
+        error.add_note(f"Closeout staging path: {temporary}")
+        raise
+    except AcceptanceCloseoutError:
+        _require_version(temporary, version)
+        temporary.unlink()
+        raise
+    _require_version(path, version)
+    return version
 
 
 def _validate_token(value: str, *, field: str) -> str:
@@ -181,8 +244,6 @@ def close_run(
             raise AcceptanceCloseoutError("closeout_input_changed")
         evidence.append({"path": relative, "bytes": len(content), "text": content.decode("utf-8")})
     receipt = workspace / "acceptance" / f"{candidate}--{gate_name}.json"
-    if receipt.exists():
-        raise AcceptanceCloseoutError(f"receipt_exists:{receipt}")
     generated_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     payload: dict[str, Any] = {
         "schema": RECEIPT_SCHEMA,
@@ -203,39 +264,53 @@ def close_run(
     diagnostics = workspace / "diagnostics"
     provisional = diagnostics / f"acceptance-closeout-{candidate}-{gate_name}-{stamp}.json"
     plan_path = diagnostics / f"acceptance-closeout-plan-{candidate}-{gate_name}-{stamp}.json"
-    _atomic_json(provisional, payload)
-    _atomic_json(receipt, payload)
-    try:
-        payload["cleanupStage"] = "preflight"
-        plan = workspace_cleanup.create_plan(
-            workspace_root=workspace,
-            explicit_targets=(run,),
-            reason=f"acceptance closeout {candidate}/{gate_name}: {result} {reason}",
-            disposition=disposition,
-        )
-        _bind_run(plan, run=run, root=root, boundary=boundary, inputs=inputs)
-        fingerprint = plan["planFingerprint"]
-        workspace_cleanup.save_plan(plan, plan_path)
-        saved = workspace_cleanup.load_plan(plan_path, workspace_root=workspace)
-        if saved["planFingerprint"] != fingerprint:
-            raise AcceptanceCloseoutError("closeout_plan_changed")
-        identity = _bind_run(saved, run=run, root=root, boundary=boundary, inputs=inputs)
-        payload["runSummary"] = {
-            key: identity[key] for key in ("bytes", "files", "directories", "contentSha256", "metadataSha256")
-        }
-        payload["cleanupStage"] = "apply"
-        _atomic_json(receipt, payload)
-        payload["cleanup"] = workspace_cleanup.apply_saved_plan(plan_path, workspace_root=workspace)
-    except Exception as error:
-        payload["cleanupError"] = f"{type(error).__name__}: {error}"
-        payload["rawRunRemoved"] = payload["cleanupStage"] == "apply" and not run.exists()
-        _atomic_json(receipt, payload)
-        raise
-    payload["rawRunRemoved"] = True
-    payload["cleanupStage"] = "complete"
-    _atomic_json(receipt, payload)
-    plan_path.unlink()
-    provisional.unlink()
+    with _claim_receipt(receipt) as verify_claim:
+        original = _atomic_json(provisional, payload)
+        version = _atomic_json(receipt, payload)
+        try:
+            payload["cleanupStage"] = "preflight"
+            plan = workspace_cleanup.create_plan(
+                workspace_root=workspace,
+                explicit_targets=(run,),
+                reason=f"acceptance closeout {candidate}/{gate_name}: {result} {reason}",
+                disposition=disposition,
+            )
+            _bind_run(plan, run=run, root=root, boundary=boundary, inputs=inputs)
+            fingerprint = plan["planFingerprint"]
+            workspace_cleanup.save_plan(plan, plan_path)
+            plan_version = _read_input(plan_path, boundary=diagnostics, evidence=False)[1]
+            saved = workspace_cleanup.load_plan(plan_path, workspace_root=workspace)
+            if saved["planFingerprint"] != fingerprint:
+                raise AcceptanceCloseoutError("closeout_plan_changed")
+            identity = _bind_run(saved, run=run, root=root, boundary=boundary, inputs=inputs)
+            payload["runSummary"] = {
+                key: identity[key] for key in ("bytes", "files", "directories", "contentSha256", "metadataSha256")
+            }
+            payload["cleanupStage"] = "apply"
+            _require_version(provisional, original)
+            _require_version(plan_path, plan_version)
+            verify_claim()
+            version = _atomic_json(receipt, payload, previous=version)
+            verify_claim()
+            _require_version(receipt, version)
+            payload["cleanup"] = workspace_cleanup.apply_saved_plan(plan_path, workspace_root=workspace)
+        except Exception as error:
+            payload["cleanupError"] = f"{type(error).__name__}: {error}"
+            payload["rawRunRemoved"] = payload["cleanupStage"] == "apply" and not run.exists()
+            try:
+                verify_claim()
+                _atomic_json(receipt, payload, previous=version)
+            except (OSError, ValueError) as recording_error:
+                error.add_note(f"Could not update closeout receipt: {recording_error}")
+            raise
+        verify_claim()
+        payload["rawRunRemoved"] = True
+        payload["cleanupStage"] = "complete"
+        _atomic_json(receipt, payload, previous=version)
+        _require_version(plan_path, plan_version)
+        _require_version(provisional, original)
+        plan_path.unlink()
+        provisional.unlink()
     return receipt
 
 
