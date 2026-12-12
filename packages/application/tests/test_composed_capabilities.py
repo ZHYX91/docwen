@@ -39,15 +39,37 @@ class _OptimizerController(_Controller):
         return super().prepare_execution_cancellation(request, batch=batch, on_reserved=on_reserved)
 
 
-def _projection(monkeypatch: pytest.MonkeyPatch, *, office_available: bool = True) -> dict[str, Any]:
+def _projection(
+    monkeypatch: pytest.MonkeyPatch, *, office_available: bool = True, ocr_available: bool = True
+) -> dict[str, Any]:
+    gates = {"external_office.word": office_available, "python.rapidocr": ocr_available}
     monkeypatch.setattr(
         capabilities,
         "_gate_status",
-        lambda gate: {"id": gate, "available": office_available if gate == "external_office.word" else True},
+        lambda gate: {"id": gate, "available": gates.get(gate, True)},
     )
     return capabilities.build_runtime_capability_projection(
         [document_manifest(), gongwen_manifest()], platform_id="windows"
     )
+
+
+@pytest.mark.parametrize("ocr_available", [False, True])
+def test_optional_ocr_availability_for_plain_and_optimized_document_export(
+    monkeypatch: pytest.MonkeyPatch, ocr_available: bool
+) -> None:
+    service = ConversionService(
+        _OptimizerController(_projection(monkeypatch, ocr_available=ocr_available)), _Committer()
+    )
+    catalog = {item.capability_id: item for item in service.list_capabilities()}
+    for source in ("docx", "doc", "wps", "rtf", "odt"):
+        for prefix in ("convert", "optimize.gongwen"):
+            capability = catalog[f"{prefix}.{source}.to_markdown"]
+            assert capability.availability == ("available" if ocr_available else "limited")
+            assert {
+                "dependency_id": "python.rapidocr",
+                "required": False,
+                "available": ocr_available,
+            } in capability.dependencies
 
 
 @pytest.mark.parametrize("source", ["doc", "wps", "rtf", "odt"])

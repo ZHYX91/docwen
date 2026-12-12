@@ -388,6 +388,7 @@ def build_manifest() -> PluginManifest:
             RouteCapabilityRule(
                 target_formats=("md",),
                 required_capabilities=("python.docx",),
+                optional_capabilities=("python.rapidocr",),
             ),
             RouteCapabilityRule(
                 target_formats=("doc", "docx", "odt", "rtf", "wps"),
