@@ -101,6 +101,50 @@ test("same-chunk acceptance, progress and completion allow another call before c
   await assert.rejects(escaped.query("capability/list", {}), { code: "session_closed" });
 });
 
+test("a queued execute cannot enter recheck after the work boundary", async () => {
+  const p = peer();
+  const release = Promise.withResolvers();
+  p.options.recheck = async () => {
+    p.events.push("recheck");
+    await release.promise;
+  };
+  let late;
+  try {
+    const value = await withMachine(p.options, async session => {
+      const item = await plan(session, p.stage);
+      late = Promise.resolve().then(() => {}).then(() => {}).then(() => {})
+        .then(() => session.execute(item, "authorized")).catch(error => error);
+      return 42;
+    });
+    assert.equal(value, 42);
+    assert.deepEqual(p.events, ["start", "empty", "end", "confirm"]);
+  } finally {
+    release.resolve();
+  }
+  assert.equal((await late).code, "session_closed");
+  assert.ok(!p.writes.some(message => message.method === "task/execute"));
+});
+
+test("returning from work with a pending recheck aborts the callback and reports it", async () => {
+  const p = peer();
+  const release = Promise.withResolvers();
+  let pending;
+  p.options.recheck = async (_, signal) => {
+    pending = signal;
+    await release.promise;
+  };
+  try {
+    await assert.rejects(withMachine(p.options, async session => {
+      void session.execute(await plan(session, p.stage), "authorized");
+      return 42;
+    }), error => error.code === "unfinished_operation" && error.close.callbacksPending && error.close.stopped);
+    assert.equal(pending.aborted, true);
+    assert.deepEqual(p.events.slice(-2), ["end", "confirm"]);
+  } finally {
+    release.resolve();
+  }
+});
+
 test("busy is immediate and never queues an extra call", async () => {
   const p = peer();
   await withMachine(p.options, async s => {

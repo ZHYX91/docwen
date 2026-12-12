@@ -220,10 +220,15 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
     };
     phase = "work";
     const workMs = remaining();
-    const value = await bounded(() => track(() => work(Object.freeze(session))), workMs, phase, signal);
-    check();
-    if (busy) throw new MachineError("host", phase, "unfinished_operation");
-    return value;
+    try {
+      const value = await bounded(() => track(() => work(Object.freeze(session))), workMs, phase, signal);
+      check();
+      if (busy || callbacks || rpc.progressPending) throw new MachineError("host", phase, "unfinished_operation");
+      return value;
+    } finally {
+      // Revoke in the same turn as the busy check, before awaiting run() can yield to escaped calls.
+      revoked = true;
+    }
   }
 
   options.signal.addEventListener("abort", cancel, { once: true });
@@ -235,7 +240,6 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
   } catch (error) {
     fail(fault(error, phase, phase === "startup" || phase === "ready" ? "startup" : "host"));
   } finally {
-    revoked = true;
     phase = "close";
     if (router) {
       const issues: string[] = [];
