@@ -36,11 +36,14 @@ require a new Machine Protocol major; incompatible Bundle shape or graph changes
 Additive optional capability data may use a protocol minor only after an explicit version decision and new
 conformance fixtures.
 
-## Protocol 2.0 compatibility and template discovery
+## Protocol compatibility and template discovery
 
-The current handshake requires exactly `docwen.machine` major 2, minor 0. Product version numbers do not
-negotiate protocol compatibility. A v1 peer or an unknown minor is rejected during `initialize`, before any
-resource query or task. Update DocWen and its consumers together; there is no implicit v1 downgrade.
+Request exactly `docwen.machine` 2.0 or 2.1. The server echoes the requested view for the entire session.
+Unknown versions fail during initialization. Neither peer infers support from the product version.
+View 2.0 excludes both Markdown resource analysis and bound export from discovery and planning.
+View 2.1 adds `analyze.markdown_source.resources` and `convert.markdown_bound.to_docx` when the runtime
+supports them. Select both by ID and shape before starting this flow. Never fall back to unbound conversion.
+A refreshed catalog supersedes the previous descriptors.
 
 Protocol 2.0 makes template `origin` (`builtin|custom`) and `is_default` (boolean) required. The closed
 resource also requires canonical `id`, display `name`, `description`, and `target` (`docx|xlsx`); the ID's
@@ -66,7 +69,9 @@ Content-Length: <decimal UTF-8 byte count>\r\n
 ```
 
 There is exactly one canonical `Content-Length` header, its value is in the range `1..16777216`, and line endings
-are CRLF. Artifact bytes never travel through JSON-RPC. stderr is for human/runtime logs and must not contain
+are CRLF. Each object has unique decoded keys. Strings contain only Unicode scalars. The maximum nesting is
+128 containers including the root. Numbers are finite and integral values must lie within ±(2^53−1).
+Reject a fractional value that rounds to an integer or underflows to zero. Artifact bytes never travel through JSON-RPC. stderr is for human/runtime logs and must not contain
 protocol frames. EOF terminates an idle server; the client must first cancel or await any accepted task.
 
 ## Machine lifecycle

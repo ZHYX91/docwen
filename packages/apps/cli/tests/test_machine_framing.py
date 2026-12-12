@@ -145,3 +145,30 @@ def test_non_json_numbers_are_rejected_in_both_directions(literal: str) -> None:
         FrameWriter(stream).write({"value": float(literal)})
     assert outgoing.value.code == "invalid_frame_payload"
     assert stream.getvalue() == b""
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        rb'{"fields":{"a":1,"\u0061":2}}',
+        rb'{"id":"\ud800"}',
+        rb'{"\udfff":true}',
+        b'{"id":1e999}',
+        b'{"id":1e-999}',
+        b'{"id":1.0000000000000001}',
+        b'{"id":9007199254740992}',
+        b'{"items":' + b"[" * 128 + b"]" * 128 + b"}",
+    ],
+)
+def test_reader_rejects_ambiguous_wire_values(body: bytes) -> None:
+    raw = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body
+    with pytest.raises(FramingError) as rejected:
+        read_frame(io.BytesIO(raw))
+    assert rejected.value.code == "invalid_frame_payload"
+
+
+def test_safe_integer_boundary_and_unicode_scalar_roundtrip() -> None:
+    payload = {"id": 2**53 - 1, "key": "💡", "weight": 0.25}
+    assert read_frame(io.BytesIO(encode_frame(payload))) == payload
+    with pytest.raises(FramingError):
+        encode_frame({"id": -(2**53)})
