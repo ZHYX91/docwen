@@ -40,11 +40,11 @@ from docwen_core.models.semantic_document import (
 )
 from docwen_core.text.ocr import report_ocr_outcome
 from docwen_core.text.ocr_markdown import escape_ocr_text
+from docwen_plugin_document.shared.block_content import block_children
 from docwen_plugin_document.shared.heading_navigation import HeadingNavigationIndex
 from docwen_plugin_document.to_markdown.content_tree import (
     DocxContent,
     DocxFlow,
-    block_children,
     cell_leaves,
     images,
     leaves,

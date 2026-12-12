@@ -38,16 +38,8 @@ from docwen_core.models.semantic_document import (
     SemanticTableCellRole,
     SemanticText,
 )
+from docwen_plugin_document.shared.block_content import block_children, unsupported_alternate
 from docwen_plugin_document.shared.markdown_runs import render_paragraph_runs
-
-
-def block_children(elements: Iterable[Any]) -> Iterator[Any]:
-    for element in elements:
-        if element.tag in (qn("w:sdt"), qn("w:sdtContent"), qn("w:customXml"), qn("w:ins"), qn("w:moveTo")):
-            yield from block_children(element)
-        elif element.tag in (qn("w:p"), qn("w:tbl")):
-            yield element
-
 
 _BOX = qn("w:txbxContent")
 _UNSUPPORTED_EMBEDS = (qn("w:altChunk"), qn("w:object"))
@@ -136,11 +128,23 @@ class DocxFlow:
                 )
             yield from self.blocks(box)
 
+    def _missing_branch(self, element: Any) -> None:
+        self.diagnostics.append(unsupported_alternate(element, self.parts[element.getroottree().getroot()]))
+
     def blocks(self, elements: Iterable[Any]) -> Iterator[Any]:
-        for node in block_children(elements):
+        for node in block_children(elements, self._missing_branch):
             yield node
             if node.tag == qn("w:p"):
                 yield from self._boxes(node)
+
+    def _page_boxes(self, story: Any) -> Iterator[Any]:
+        for node in block_children(story, self._missing_branch):
+            if node.tag == qn("w:p"):
+                yield from self._boxes(node)
+            elif node.find(".//" + _BOX) is not None:
+                for anchor in docx_table_layout(node).anchors:
+                    if anchor.element is not None:
+                        yield from self._page_boxes(anchor.element)
 
     def body(self, elements: Iterable[Any]) -> Iterator[Any]:
         yield from self.blocks(elements)
@@ -154,9 +158,7 @@ class DocxFlow:
                 continue
             self.parts[root] = str(part.partname)
             self._bind(root, part)
-            for node in root.iter(qn("w:p")):
-                if not any(parent.tag in (_BOX, qn("w:del"), qn("w:moveFrom")) for parent in node.iterancestors()):
-                    yield from self._boxes(node)
+            yield from self._page_boxes(root)
 
 
 def leaves(blocks: tuple[SemanticBlock, ...]) -> Iterator[SemanticParagraph | SemanticRaw | SemanticTable]:

@@ -446,3 +446,123 @@ def test_table_cell_keeps_readable_list_and_quote_markers_and_reports_layout(tmp
     assert "1. first<br>2. second<br>> quote<br>" in output and "nested" in output
     [loss] = [d for d in result.diagnostics if d.code == "DOCX-CELL-BLOCK-LAYOUT"]
     assert "document.xml" in loss.location and "w:tc" in loss.location
+
+
+@pytest.mark.parametrize("cell", [False, True])
+@pytest.mark.parametrize("selected", ["choice", "fallback", "none"])
+def test_block_alternate_selects_one_native_occurrence_before_ocr(tmp_path, monkeypatch, trees, cell, selected):
+    from lxml import etree
+
+    from docwen_core.docx_parsing.xml_ns import NS_MC
+
+    from ._request_scoped_docx_policy_support import DocumentPlugin, _context, _markdown_from_result
+
+    picture = tmp_path / "icon.png"
+    Image.new("RGB", (3, 3)).save(picture)
+    doc = Document()
+    host = doc.add_table(rows=1, cols=1).cell(0, 0) if cell else doc
+    start = host.add_paragraph("start")
+    alternate = etree.Element(f"{{{NS_MC}}}AlternateContent", nsmap={"mc": NS_MC, "other": "urn:unsupported"})
+    start._p.addnext(alternate)
+    unsupported = etree.SubElement(alternate, f"{{{NS_MC}}}Choice", Requires="other")
+    unsupported.append(host.add_paragraph("unavailable")._p)
+    choice = etree.SubElement(alternate, f"{{{NS_MC}}}Choice", Requires="w14")
+    fallback = etree.SubElement(alternate, f"{{{NS_MC}}}Fallback")
+    for branch, label in ((choice, "choice"), (fallback, "fallback")):
+        if selected == "none" or (selected == "fallback" and branch is choice):
+            etree.SubElement(branch, qn("w:altChunk"))
+            continue
+        wrapper = etree.SubElement(branch, qn("w:sdt"))
+        content = etree.SubElement(wrapper, qn("w:sdtContent"))
+        para = host.add_paragraph(label)
+        para.add_run().add_picture(str(picture))
+        if label != selected:
+            para._p.xpath(".//a:blip")[0].set(qn("r:embed"), "rIdNotPresent")
+        content.append(para._p)
+    host.add_paragraph("end")
+    source = tmp_path / "alternate.docx"
+    doc.save(str(source))
+    calls = []
+
+    def recognize(*args, **kwargs):
+        calls.append(1)
+        return ocr.OcrOutcome(ocr.OcrStatus.SUCCESS, text="recognized")
+
+    monkeypatch.setattr(ocr, "run_ocr_outcome", recognize)
+    result = DocumentPlugin().convert(
+        _context(
+            tmp_path,
+            source,
+            request_id="block",
+            config={},
+            options={"to_md_keep_images": True, "to_md_enable_ocr": True, "ocr_placement": "main_md"},
+        )
+    )
+    output = _markdown_from_result(result)
+    nodes = [item for item in index_semantic_document(trees[0]).nodes if isinstance(item, SemanticImage)]
+    diagnostics = [item for item in result.diagnostics if item.code == "DOCX-BLOCK-ALTERNATE-UNSUPPORTED"]
+    assert output.index("start") < output.index("end") and "unavailable" not in output
+    if selected == "none":
+        [loss] = diagnostics
+        assert "/word/document.xml" in loss.location and "AlternateContent" in loss.location
+        assert ("w:tc" in loss.location) == cell
+        assert not nodes and not calls
+        return
+    assert not diagnostics
+    assert output.index("start") < output.index(selected) < output.index("end")
+    assert output.count("choice") + output.count("fallback") == 1
+    [image] = nodes
+    assert calls == [1] and output.count("recognized") == 1
+    assert image.resource_id and output.count(image.resource_id) == 1
+    assert isinstance(image.source, SemanticDocxSource)
+    native = Document(str(source)).element
+    for index in image.source.path:
+        native = native[index]
+    assert native.tag == qn("a:blip") and native.get(qn("r:embed")) == image.source.relationship_id
+    assert next(native.iterancestors(f"{{{NS_MC}}}{selected.title()}")) is not None
+
+
+@pytest.mark.parametrize("story", ["header", "footer", "footnote", "endnote"])
+def test_block_alternate_in_secondary_story_ignores_discarded_branch(tmp_path, story):
+    from docx.opc.constants import CONTENT_TYPE as CT
+    from docx.opc.packuri import PackURI
+    from docx.opc.part import Part
+    from lxml import etree
+
+    from docwen_core.docx_parsing.xml_ns import NS_MC, NS_WPS
+
+    doc = Document()
+    para = doc.add_paragraph("Body")
+    page = story in {"header", "footer"}
+    if page:
+        root = getattr(doc.sections[0], story)._element
+    else:
+        marker = OxmlElement(f"w:{story}Reference")
+        marker.set(qn("w:id"), "5")
+        para.add_run()._r.append(marker)
+        notes = OxmlElement(f"w:{story}s")
+        root = etree.SubElement(notes, qn(f"w:{story}"))
+        root.set(qn("w:id"), "5")
+    alternate = etree.SubElement(root, f"{{{NS_MC}}}AlternateContent")
+    for branch_type, text in (("Choice", "preferred"), ("Fallback", "discarded")):
+        branch = etree.SubElement(alternate, f"{{{NS_MC}}}{branch_type}")
+        if branch_type == "Choice":
+            branch.set("Requires", "w")
+        if page:
+            anchor = etree.SubElement(branch, qn("w:p"))
+            run = etree.SubElement(anchor, qn("w:r"))
+            shape = etree.SubElement(run, f"{{{NS_WPS}}}txbx")
+            branch = etree.SubElement(shape, qn("w:txbxContent"))
+        branch.append(doc.add_paragraph(text)._p)
+    if not page:
+        note_root = root.getparent()
+        assert note_root is not None
+        part = Part(
+            PackURI(f"/word/{story}s.xml"),
+            CT.WML_FOOTNOTES if story == "footnote" else CT.WML_ENDNOTES,
+            etree.tostring(note_root),
+            doc.part.package,
+        )
+        doc.part.relate_to(part, RT.FOOTNOTES if story == "footnote" else RT.ENDNOTES)
+    output = _convert_document_fixture_to_markdown(tmp_path, doc, request_id=story)
+    assert output.count("preferred") == 1 and "discarded" not in output

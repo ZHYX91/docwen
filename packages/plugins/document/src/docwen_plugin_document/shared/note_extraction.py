@@ -14,6 +14,7 @@ from docwen_core.docx_bookmarks import build_docx_bookmark_inventory, prove_book
 from docwen_core.docx_package_parts import DocxPackageParts, DocxPartError
 from docwen_core.docx_parsing.format_features import DocxMarkdownSyntaxConfig, StyleDetectorConfig
 from docwen_core.docx_parsing.xml_ns import NS_W
+from docwen_plugin_document.shared.block_content import block_children, unsupported_alternate
 from docwen_plugin_document.shared.markdown_runs import (
     _run_is_hidden,
     render_paragraph_runs,
@@ -87,6 +88,12 @@ def _extract_notes_with_status(
     notes: dict[int, str] = {}
     projection_loss = False
 
+    def missing_branch(element: Any) -> None:
+        nonlocal projection_loss
+        projection_loss = True
+        if diagnostics is not None:
+            diagnostics.append(unsupported_alternate(element, source_part))
+
     def render_image(element: Any, after: list[str]) -> str:
         nonlocal projection_loss
         if image_renderer is not None and part is not None:
@@ -109,9 +116,14 @@ def _extract_notes_with_status(
             continue
         if _is_system_note(note_elem, w_ns):
             continue
+        blocks = tuple(block_children(note_elem, missing_branch, paragraphs_only=True))
         # Only paragraphs are projected as note blocks. Report unhandled
         # containers even when neighbouring text makes the definition nonempty.
-        for embed in note_elem.iter(f"{{{w_ns}}}tbl", f"{{{w_ns}}}object", f"{{{w_ns}}}txbxContent"):
+        for embed in (
+            element
+            for block in blocks
+            for element in block.iter(f"{{{w_ns}}}tbl", f"{{{w_ns}}}object", f"{{{w_ns}}}txbxContent")
+        ):
             if any(
                 ancestor.tag in {f"{{{w_ns}}}del", f"{{{w_ns}}}moveFrom"}
                 or (ancestor.tag == f"{{{w_ns}}}r" and _run_is_hidden(ancestor, doc))
@@ -139,12 +151,14 @@ def _extract_notes_with_status(
             math_renderer=math_renderer,
             source_part=source_part,
             image_renderer=render_image,
+            blocks=blocks,
         )
         # A present empty definition is not unreadable and has lost no text.
         # Do not conflate it with an unsupported nontext-only note payload.
         nontext_payload = any(
             etree.QName(node).localname in {"drawing", "pict", "object", "tbl", "sym", "oMath", "oMathPara"}
-            for node in note_elem.iter()
+            for block in blocks
+            for node in block.iter()
             if isinstance(node.tag, str)
             and not any(
                 ancestor.tag in {f"{{{w_ns}}}del", f"{{{w_ns}}}moveFrom"}
@@ -198,6 +212,7 @@ def _extract_note_content(
     math_renderer: Callable[[Any, str], str] | None = None,
     source_part: str | None = None,
     image_renderer: Callable[[Any, list[str]], str] | None = None,
+    blocks: tuple[Any, ...] | None = None,
 ) -> str:
     """Read notes in XML order through the body text and formula renderer."""
 
@@ -210,7 +225,7 @@ def _extract_note_content(
         return extract_formula_from_element(element)
 
     para_texts: list[str] = []
-    for child in elem:
+    for child in blocks if blocks is not None else block_children(elem, paragraphs_only=True):
         tag = child.tag.split("}")[-1] if "}" in (child.tag or "") else (child.tag or "")
         if tag != "p":
             continue
