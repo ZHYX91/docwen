@@ -6,11 +6,13 @@ import re
 from array import array
 from bisect import bisect_left
 from string import punctuation
-from typing import Any
+from typing import Any, cast
 
 import mistune
 from mistune.list_parser import LIST_PATTERN
 from mistune.plugins import import_plugin
+from mistune.plugins.footnotes import md_footnotes_hook, parse_footnote_item
+from mistune.util import unikey
 
 from docwen_core.links import markdown_table_cell_ranges
 from docwen_core.markdown_projection import MarkdownProjection
@@ -30,6 +32,11 @@ def _lines(parent: MarkdownProjection, start: int, text: str) -> tuple[MarkdownP
         end = len(parent.text) if end < 0 else end + 1
         before = parent.text[pos:end]
         after = line.group()
+        # Note blocks are stripped by Mistune, but a final list child can
+        # still receive a generated newline. It has no authored coordinate.
+        added_lf = line.end() == len(text) and after.endswith("\n") and not before.endswith("\n")
+        if added_lf:
+            after = after[:-1]
         # List/quote markers and partial tab columns are confined to the
         # prefix. The remaining suffix must be identical on this exact line.
         if before != after:
@@ -40,6 +47,8 @@ def _lines(parent: MarkdownProjection, start: int, text: str) -> tuple[MarkdownP
             if replacement.strip():
                 raise ValueError("Unexpected container projection")
             edits.append((pos - start, end - start - tail, replacement))
+        if added_lf:
+            edits.append((end - start, end - start, "\n"))
         pos = end
     view = parent.view(start, pos)
     for edit in edits:
@@ -193,6 +202,11 @@ class _BlockParser(mistune.BlockParser):
         state.next_line = prior
         if not end:
             return end
+        if m.lastgroup == "ref_footnote":
+            # Mistune keeps the first definition and renders only used notes,
+            # in reference order, in a separate after-render pass.
+            key = unikey(m["footnote_key"])
+            state.env.setdefault("docwen_note_views", {}).setdefault(key, state.view.view(*m.span("footnote_text")))
         if len(state.tokens) > before:
             node = state.tokens[before]
             if node["type"] != "paragraph":
@@ -227,6 +241,44 @@ class _BlockParser(mistune.BlockParser):
                 continue
             _annotate(node, state.view, start, stop - int(text.endswith("\n")))
             node["_inline_view"] = state.view.view(start, stop)
+
+
+class _NoteBlocks:
+    """Adapt Mistune's isolated, already de-indented note to our block state."""
+
+    def __init__(self, block: mistune.BlockParser, view: MarkdownProjection):
+        self.block = block
+        self.view = view
+
+    def parse(self, state: mistune.BlockState) -> None:
+        child = _State()
+        child.process(state.src)
+        child.view, _ = _lines(self.view, 0, state.src)
+        self.block.parse(child)
+        state.tokens = child.tokens
+
+
+def _render_notes(md, result, state):
+    keys = state.env.get("footnotes")
+    if not keys:
+        return result
+    items = []
+    for index, key in enumerate(keys, 1):
+        raw = state.env["docwen_note_views"][key]
+        start = len(raw.text) - len(raw.text.lstrip())
+        view = raw.view(start, start + len(raw.text.strip()))
+        # Let the plugin own indentation and the single-paragraph shortcut.
+        # Its multiline path calls only block.parse on a fresh BlockState.
+        block = cast(mistune.BlockParser, _NoteBlocks(md.block, view))
+        item = parse_footnote_item(block, key, index, state)
+        children = item["children"]
+        if len(children) == 1 and children[0].get("text") == view.text:
+            children[0]["_inline_view"] = view
+            _annotate(children[0], view, 0, len(view.text))
+        items.append(item)
+    notes = mistune.BlockState(parent=state)
+    notes.tokens = [{"type": "footnotes", "children": items}]
+    return result + md.render_state(notes)
 
 
 class _Markdown(mistune.Markdown):
@@ -297,4 +349,6 @@ def source_parser(plugins: list[Any], projection: MarkdownProjection) -> mistune
         state.view = projection if projection.text == state.src else _ParserInput(projection, state.src)
 
     md.before_parse_hooks.append(normalize)
+    if md_footnotes_hook in md.after_render_hooks:
+        md.after_render_hooks[md.after_render_hooks.index(md_footnotes_hook)] = _render_notes
     return md

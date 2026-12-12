@@ -14,6 +14,10 @@ pytestmark = pytest.mark.contract
 @pytest.mark.parametrize(
     "body",
     [
+        "X[^a]\n\n[^a]: [go][l]\n\n[l]: #title",
+        "a[^2] b[^1] c[^2]\n\n[^1]: [go][]\n[^2]: [go]\n\n[go]: #title",
+        "a[^1]\n\n[^1]: first\n\n    > [go][l]\n\n[l]: #title",
+        "a[^1]\r\n\r\n[^1]: first\r\n    - body\r\n    - [go]\r\n\r\n[go]: #target",
         "-\n  next",
         "1.\n   next\n2. ok",
         "- \n  - child\n- next",

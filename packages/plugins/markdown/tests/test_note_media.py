@@ -108,3 +108,61 @@ def test_callout_note_keeps_label_and_linked_image(tmp_path, label, kind):
         visible = "".join(note.itertext())
         assert "Warning: Check" in visible
         assert "and $x$" in visible
+
+
+@pytest.mark.parametrize("reference", ["[go][l]", "[go][]", "[go]"])
+@pytest.mark.parametrize("label,part", [("a", "footnotes"), ("endnote:a", "endnotes")])
+def test_note_reference_binds_heading_in_its_own_segment(tmp_path, monkeypatch, reference, label, part):
+    from docwen_core.models.semantic_document import SemanticMarkdownSource
+    from docwen_plugin_markdown.navigation_links import DocxNavigationLinks
+
+    key = "l" if reference == "[go][l]" else "go"
+    segments = [
+        f"# title\n\nX[^{label}]\n\n[^{label}]: {reference}\n\n[{key}]: #title",
+        f"# second\r\n\r\n😀[^{label}]\r\n\r\n[^{label}]: same\r\n\r\n  > **{reference}**\r\n\r\n[{key}]: #second",
+    ]
+    captured = []
+    anchor = DocxNavigationLinks._anchor
+
+    def record(self, target, mode, fallback, original, origin):
+        captured.append((target, original, origin))
+        return anchor(self, target, mode, fallback, original, origin)
+
+    monkeypatch.setattr(DocxNavigationLinks, "_anchor", record)
+    result = _convert(
+        tmp_path, _template(), segments, [], config={"conversion.markdown_extensions.input": {"typed_endnotes": True}}
+    )
+    assert result.success, result.error
+    assert not any(d.code == "MD2DOCX-NOTE-LINK-FALLBACK" for d in result.diagnostics)
+    source = "\n\n".join(segments)
+    assert [(target, text) for target, text, _ in captured] == [("#title", reference), ("#second", reference)]
+    for i, (target, _, origin) in enumerate(captured):
+        assert isinstance(origin, SemanticMarkdownSource)
+        base = 0 if i == 0 else len(segments[0]) + 2
+        assert origin.start == base + segments[i].index(reference)
+        assert source[origin.start : origin.end] == reference
+        assert source[origin.definition_start : origin.definition_end] == f"[{key}]: {target}"
+    with ZipFile(result.artifacts[0].staging_path) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+        notes = etree.fromstring(package.read(f"word/{part}.xml"))
+        anchors = [link.attrib[qn("w:anchor")] for link in notes.iter(qn("w:hyperlink"))]
+        bookmarks = [b.attrib[qn("w:name")] for b in document.iter(qn("w:bookmarkStart"))]
+        assert len(set(anchors)) == 2 and anchors == [name for name in bookmarks if name.startswith("DWNav_")]
+
+
+def test_unresolved_note_reference_does_not_use_another_segments_heading(tmp_path):
+    segments = [
+        "# title\n\nText[^a]\n\n[^a]: [go][l]\n\n[l]: #title",
+        "😀[^a]\r\n\r\n[^a]: [go][l]\r\n\r\n[l]: #title",
+    ]
+    result = _convert(tmp_path, _template(), segments, [])
+    assert result.success, result.error
+    [warning] = [d for d in result.diagnostics if d.code == "docwen.markdown.navigation.unresolved"]
+    source = "\n\n".join(segments)
+    assert warning.range and warning.range.start == source.rindex("[go][l]")
+    assert source[warning.range.start : warning.range.end] == "[go][l]"
+    [definition] = warning.related_ranges
+    assert definition.start == source.rindex("[l]: #title") and definition.end == len(source)
+    with ZipFile(result.artifacts[0].staging_path) as package:
+        notes = etree.fromstring(package.read("word/footnotes.xml"))
+        assert len(list(notes.iter(qn("w:hyperlink")))) == 1
