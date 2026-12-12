@@ -4,7 +4,7 @@ import { fault, MachineError, type CloseReport } from "./session-errors.js";
 import type { JsonObject, Owner, SessionOptions } from "./types.js";
 
 // An operation can lose the race. Always observe its eventual rejection and detach the timer/listener.
-export function bounded<T>(operation: Promise<T>, ms: number, phase: string, signal?: AbortSignal): Promise<T> {
+export function bounded<T>(operation: () => Promise<T>, ms: number, phase: string, signal?: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const abort = () => finish(() => reject(signal!.reason));
     const timer = setTimeout(() => finish(() => reject(new MachineError("timeout", phase, phase + "_timeout"))),
@@ -14,9 +14,13 @@ export function bounded<T>(operation: Promise<T>, ms: number, phase: string, sig
       signal?.removeEventListener("abort", abort);
       done();
     }
-    operation.then(value => finish(() => resolve(value)), error => finish(() => reject(error)));
     signal?.addEventListener("abort", abort, { once: true });
-    if (signal?.aborted) abort();
+    if (signal?.aborted) return abort();
+    try {
+      operation().then(value => finish(() => resolve(value)), error => finish(() => reject(error)));
+    } catch (error) {
+      finish(() => reject(error));
+    }
   });
 }
 
@@ -154,7 +158,7 @@ export class Transport {
       if (!normal.signal.aborted) await this.confirm(normal.signal);
     };
     try {
-      await bounded(shutdown(), this.options.closeTimeoutMs, "close");
+      await bounded(shutdown, this.options.closeTimeoutMs, "close");
     } catch (error) {
       normal.abort();
       if (error !== this.writeFailure) this.report(fault(error, "close", "transport"));
@@ -169,7 +173,7 @@ export class Transport {
         if (!forced.signal.aborted) await this.confirm(forced.signal);
       };
       try {
-        await bounded(Promise.all([terminate(), drain]), this.options.terminateTimeoutMs, "terminate");
+        await bounded(() => Promise.all([terminate(), drain]), this.options.terminateTimeoutMs, "terminate");
       } catch (failure) {
         this.report(fault(failure, "terminate", "ownership"));
       } finally {

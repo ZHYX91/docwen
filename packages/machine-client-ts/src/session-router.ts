@@ -206,7 +206,7 @@ export class Router {
       await task.done.promise.catch(() => {});
       await task.cancel;
     };
-    await bounded(Promise.race([wait(), this.interrupted.promise]), this.options.cancelGraceMs, "cancel");
+    await bounded(() => Promise.race([wait(), this.interrupted.promise]), this.options.cancelGraceMs, "cancel");
   }
 
   dispose() {

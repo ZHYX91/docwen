@@ -599,3 +599,27 @@ for (const [error, category] of [
       { category, phase: "work", code: category === "host" ? "host_error" : error.code });
   });
 }
+
+for (const phase of ["work", "task/plan"]) {
+  test("synchronous callback time consumes the " + phase + " budget", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const p = peer();
+    const waiting = Promise.withResolvers();
+    const late = Promise.withResolvers();
+    const prefix = () => {
+      t.mock.timers.tick(120);
+      waiting.resolve();
+      return late.promise;
+    };
+    Object.assign(p.options, { now: () => 0, deadline: phase === "work" ? 180 : 900, queryTimeoutMs: 180 });
+    p.stage.checkEmpty = prefix;
+    const result = withMachine(p.options, phase === "work" ? prefix : session => plan(session, p.stage));
+    const checked = assert.rejects(result, { category: "timeout", phase });
+    await waiting.promise;
+    t.mock.timers.tick(60);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(p.events.includes("end"));
+    late.reject(Error("late rejection"));
+    await checked;
+  });
+}

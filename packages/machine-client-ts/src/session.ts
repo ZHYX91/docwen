@@ -96,7 +96,7 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
         const timeout = name === "task/execute" ? timerLimit : options.queryTimeoutMs;
         operationDeadline = options.now() + timeout;
         const ms = Math.min(remaining(), timeout);
-        const value = await bounded(run(), ms, name, signal);
+        const value = await bounded(run, ms, name, signal);
         check();
         return value;
       } catch (error) {
@@ -122,12 +122,12 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
     const rpc = router = new Router(owner, options, check, fail);
     phase = "ready";
     void owner.ready.catch(() => {});
-    await bounded(owner.ready, remaining(), phase, signal);
+    await bounded(() => owner.ready, remaining(), phase, signal);
     check();
     phase = "initialize";
     operationDeadline = options.now() + options.queryTimeoutMs;
     const helloMs = Math.min(remaining(), options.queryTimeoutMs);
-    const hello = await bounded(rpc.call("initialize", {
+    const hello = await bounded(() => rpc.call("initialize", {
       protocol: { name: "docwen.machine", major: 2, minor: options.view === "2.0" ? 0 : 1 },
       client, features: { progress: true, cancellation: true },
     }), helloMs, phase, signal);
@@ -220,7 +220,7 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
     };
     phase = "work";
     const workMs = remaining();
-    const value = await bounded(track(() => work(Object.freeze(session))), workMs, phase, signal);
+    const value = await bounded(() => track(() => work(Object.freeze(session))), workMs, phase, signal);
     check();
     if (busy) throw new MachineError("host", phase, "unfinished_operation");
     return value;
