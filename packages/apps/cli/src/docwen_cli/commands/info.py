@@ -9,6 +9,7 @@ from typing import Any
 
 from docwen_cli.exit_codes import ExitCode
 from docwen_cli.gui_control_port import GUI_SETTINGS_SECTIONS
+from docwen_cli.i18n import cli_t
 from docwen_cli.parser import get_common_parser
 from docwen_cli.presenters.json_presenter import JsonPresenter
 from docwen_cli.protocol import PROTOCOL_VERSION
@@ -95,12 +96,12 @@ def execute_info(args: argparse.Namespace, controller: Any | None = None) -> int
     if getattr(args, "json", False):
         JsonPresenter(include_timing=getattr(args, "timing", False)).present_data("info", data)
     else:
-        print(f"DocWen {PRODUCT_VERSION}")
-        print(f"CLI protocol: {PROTOCOL_VERSION}")
-        print(f"Platform: {data['platform']['system']} {data['platform']['machine']}")
+        print(f"{cli_t('common.app_name')} {PRODUCT_VERSION}")
+        print(f"{cli_t('cli.messages.protocol')}: {PROTOCOL_VERSION}")
+        print(f"{cli_t('cli.messages.platform')}: {data['platform']['system']} {data['platform']['machine']}")
         unavailable = [item["id"] for item in data["capabilities"] if not item["available"]]
         if unavailable and not getattr(args, "quiet", False):
-            print(f"Unavailable: {', '.join(unavailable)}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.unavailable')}: {', '.join(unavailable)}", file=sys.stderr)
     return int(ExitCode.OK)
 
 
@@ -110,5 +111,5 @@ def register_info_parser(subparsers: Any) -> argparse.ArgumentParser:
     return subparsers.add_parser(
         "info",
         parents=[get_common_parser()],
-        help="Show product, protocol, platform, and capability information.",
+        help=cli_t("cli.help.info"),
     )

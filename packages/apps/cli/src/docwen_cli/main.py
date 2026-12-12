@@ -418,7 +418,7 @@ def main(
                 hint="Shorten the path before retrying.",
             )
         else:
-            print(f"Error: {path_issue.message}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {path_issue.message}", file=sys.stderr)
         return int(ExitCode.INVALID_INPUT)
 
     _init_command_table()
@@ -448,7 +448,7 @@ def main(
             p = JsonPresenter()
             p.present_error(public_cmd, "--jobs 必须 >= 1", error_code="invalid_input")
         else:
-            print("错误: --jobs 必须 >= 1", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: --jobs >= 1", file=sys.stderr)
         return int(ExitCode.INVALID_INPUT)
 
     owned_controller = False
@@ -495,7 +495,7 @@ def main(
                 details={"interrupted": True},
             )
         else:
-            print(f"错误: {FAILURE_LABELS[FailureCategory.USER_INTERRUPT]}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {cli_t('cli.messages.program_interrupted')}", file=sys.stderr)
         return int(ExitCode.CANCELLED)
 
     except NetworkAccessBlockedError as exc:
@@ -536,7 +536,7 @@ def _handle_bootstrap_error(cmd: str, args: argparse.Namespace, exc: Exception) 
         p = JsonPresenter()
         p.present_error(cmd, msg, error_code="dependency_missing")
     else:
-        print(f"错误: {msg}", file=sys.stderr)
+        print(f"{cli_t('cli.messages.error_prefix')}: {cli_t('cli.messages.initialization')}: {exc}", file=sys.stderr)
     return int(ExitCode.DEPENDENCY_MISSING)
 
 
@@ -552,7 +552,7 @@ def _handle_network_access_blocked(
 
         JsonPresenter().present_error(cmd, str(exc), error_code=exc.code)
     else:
-        print(f"错误: {exc}", file=sys.stderr)
+        print(f"{cli_t('cli.messages.error_prefix')}: {exc}", file=sys.stderr)
     return int(exit_code_from_error_code(exc.code))
 
 
@@ -567,7 +567,7 @@ def _handle_docwen_error(cmd: str, args: argparse.Namespace, exc: DocWenError) -
         p = JsonPresenter()
         p.present_error(cmd, msg, error_code=code)
     else:
-        print(f"错误: {msg}", file=sys.stderr)
+        print(f"{cli_t('cli.messages.error_prefix')}: {msg}", file=sys.stderr)
 
     return int(exit_code_from_error_code(code))
 
@@ -589,7 +589,7 @@ def _handle_value_error(
         p = JsonPresenter()
         p.present_error(cmd, full_msg, error_code="invalid_input")
     else:
-        print(f"错误: {full_msg}", file=sys.stderr)
+        print(full_msg, file=sys.stderr)
 
     return int(ExitCode.INVALID_INPUT)
 
@@ -611,7 +611,7 @@ def _handle_unknown_error(
             details={"exception_type": type(exc).__name__},
         )
     else:
-        print("程序内部出错，请查看本地日志。", file=sys.stderr)
+        print(cli_t("cli.messages.internal_error"), file=sys.stderr)
 
     return int(ExitCode.INTERNAL_ERROR)
 

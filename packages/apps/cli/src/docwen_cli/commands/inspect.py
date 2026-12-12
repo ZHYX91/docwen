@@ -13,7 +13,7 @@ from docwen_cli.capabilities import runtime_route_catalog
 from docwen_cli.commands.execution_routes import STATIC_EXECUTION_ROUTES
 from docwen_cli.exit_codes import ExitCode
 from docwen_cli.file_admission_i18n import render_file_inspection_message
-from docwen_cli.i18n import cli_t
+from docwen_cli.i18n import cli_t, get_cli_locale
 from docwen_cli.parser import get_common_parser
 from docwen_core.detection import inspect_file
 from docwen_core.models.file_inspection import FileInspection
@@ -37,18 +37,22 @@ def execute_inspect(args: argparse.Namespace, controller: Any = None) -> int:
     """
     file_path = getattr(args, "file", "")
     if not file_path:
-        return _print_inspect_error(args, "未指定文件")
+        return _print_inspect_error(args, cli_t("cli.messages.no_file"))
 
     abs_path = os.path.abspath(file_path)
     if not os.path.exists(abs_path):
-        return _print_inspect_error(args, f"文件不存在: {file_path}", error_code="file_not_found")
+        return _print_inspect_error(
+            args, f"{cli_t('cli.messages.missing_file')}: {file_path}", error_code="file_not_found"
+        )
 
     try:
         inspect_data = build_inspection_data(controller, inspect_file(abs_path))
     except FileNotFoundError:
-        return _print_inspect_error(args, f"文件不存在: {file_path}", error_code="file_not_found")
+        return _print_inspect_error(
+            args, f"{cli_t('cli.messages.missing_file')}: {file_path}", error_code="file_not_found"
+        )
     except OSError as exc:
-        return _print_inspect_error(args, f"无法读取文件: {exc}")
+        return _print_inspect_error(args, f"{cli_t('cli.messages.read_error')}: {exc}")
 
     json_mode = bool(getattr(args, "json", False))
     if json_mode:
@@ -96,22 +100,23 @@ def build_inspection_data(controller: Any, inspection: FileInspection) -> dict[s
 
 
 def _print_inspection_text(inspect_data: dict[str, Any]) -> None:
-    print(f"文件：{inspect_data['file_path']}")
-    print(f"扩展名类别：{inspect_data['declared_category']}")
-    print(f"扩展名格式：{inspect_data['declared_format']}")
-    print(f"实际类别：{inspect_data['detected_category']}")
-    print(f"实际格式：{inspect_data['detected_format']}")
-    print(f"工作流类别：{inspect_data['workflow_category']}")
-    print(f"检测方式：{inspect_data['detection_method']}")
-    print(f"置信度：{inspect_data['confidence']}")
-    print(f"格式关系：{inspect_data['relation']}")
-    print(f"准入决定：{inspect_data['decision']}")
+    sep = "：" if get_cli_locale() in {"zh_CN", "zh_TW", "ja_JP"} else ": "
+    print(f"{cli_t('cli.messages.file')}{sep}{inspect_data['file_path']}")
+    print(f"{cli_t('cli.messages.declared_category')}{sep}{inspect_data['declared_category']}")
+    print(f"{cli_t('cli.messages.declared_format')}{sep}{inspect_data['declared_format']}")
+    print(f"{cli_t('cli.messages.actual_category')}{sep}{inspect_data['detected_category']}")
+    print(f"{cli_t('cli.messages.actual_format')}{sep}{inspect_data['detected_format']}")
+    print(f"{cli_t('cli.messages.workflow')}{sep}{inspect_data['workflow_category']}")
+    print(f"{cli_t('cli.messages.method')}{sep}{inspect_data['detection_method']}")
+    print(f"{cli_t('cli.messages.confidence')}{sep}{inspect_data['confidence']}")
+    print(f"{cli_t('cli.messages.relation')}{sep}{inspect_data['relation']}")
+    print(f"{cli_t('cli.messages.admission')}{sep}{inspect_data['decision']}")
     primary_code = str(inspect_data["warning_code"] or inspect_data["reason_code"])
     if inspect_data["warning_code"]:
         print(f"⚠ [{inspect_data['warning_code']}] {render_file_inspection_message(_InspectionView(inspect_data))}")
     elif inspect_data["reason_code"]:
         print(
-            f"阻断原因：[{inspect_data['reason_code']}] "
+            f"{cli_t('cli.messages.blocked')}{sep}[{inspect_data['reason_code']}] "
             f"{render_file_inspection_message(_InspectionView(inspect_data), prefer_reason=True)}"
         )
     for warning in inspect_data["warnings"]:
@@ -120,13 +125,13 @@ def _print_inspection_text(inspect_data: dict[str, Any]) -> None:
             continue
         message = str(warning.get("message", "")).strip()
         label = f"[{code}] " if code else ""
-        print(f"WARNING: {label}{message}")
+        print(f"{cli_t('cli.result.warning')}: {label}{message}")
     supported_actions_discovery = inspect_data["supported_actions_discovery"]
     if supported_actions_discovery["state"] == "unavailable":
         error = supported_actions_discovery["error"]
         if isinstance(error, dict):
-            print(f"操作发现不可用：[{error['code']}] {error['message']}")
-    print(f"支持的操作：{', '.join(inspect_data['supported_actions'])}")
+            print(f"{cli_t('cli.messages.discovery_failed')}{sep}[{error['code']}] {error['message']}")
+    print(f"{cli_t('cli.messages.supported')}{sep}{', '.join(inspect_data['supported_actions'])}")
 
 
 class _InspectionView:
@@ -189,5 +194,5 @@ def _print_inspect_error(args: argparse.Namespace, message: str, *, error_code: 
         presenter = JsonPresenter()
         presenter.present_error("inspect", message, error_code=error_code)
     else:
-        print(f"错误: {message}", file=sys.stderr)
+        print(f"{cli_t('cli.messages.error_prefix')}: {message}", file=sys.stderr)
     return int(ExitCode.INVALID_INPUT)

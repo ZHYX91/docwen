@@ -58,6 +58,10 @@ class CliArgumentParser(argparse.ArgumentParser):
         # so reject unstable prefixes and keep pre-parsing consistent.
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
+        self._positionals.title = cli_t("cli.help.positional")
+        self._optionals.title = cli_t("cli.help.options")
+        if self.add_help:
+            self._option_string_actions["--help"].help = cli_t("cli.help.show_help")
 
     def error(self, message: str) -> None:
         """Raise a typed error instead of printing and exiting from argparse."""

@@ -136,3 +136,35 @@ def test_batch_help_and_stop_messages_follow_locale(locale, capsys):
     assert catalog["result"]["summary"].format(total=4, success=0, failed=4) in output.out
     for key in ("previous_failure", "timeout", "interrupted", "unconfirmed"):
         assert catalog["result"][key] in output.err
+
+
+@pytest.mark.parametrize("locale", get_available_locale_codes())
+def test_non_execution_help_and_inspection_use_the_same_locale(locale, capsys, tmp_path):
+    with (ROOT / "i18n" / "locales" / f"{locale}.toml").open("rb") as stream:
+        catalog = tomllib.load(stream)["cli"]
+    assert main(["--lang", locale, "--help"]) == 0
+    output = " ".join(capsys.readouterr().out.split())
+    for key in ("show_help", "info", "resources", "schema", "gui", "serve", "options", "positional"):
+        assert " ".join(catalog["help"][key].split()) in output
+
+    from docwen_cli.commands.inspect import execute_inspect
+
+    source = tmp_path / "example.md"
+    source.write_text("# Title", encoding="utf-8")
+    assert execute_inspect(Namespace(file=str(source))) == 0
+    inspected = capsys.readouterr().out
+    for key in ("actual_format", "actual_category", "relation", "supported", "admission"):
+        assert catalog["messages"][key] in inspected
+    assert execute_inspect(Namespace(file=str(tmp_path / "missing.txt"))) == 2
+    assert catalog["messages"]["missing_file"] in capsys.readouterr().err
+
+
+def test_localized_gui_failure_keeps_json_protocol(capsys):
+    import json
+
+    assert main(["gui", "status", "--lang", "de_DE"]) != 0
+    assert "GUI-Steuerung in dieser CLI nicht verfügbar" in capsys.readouterr().err
+    assert main(["gui", "status", "--lang", "de_DE", "--json"]) != 0
+    output = capsys.readouterr()
+    assert not output.err
+    assert json.loads(output.out)["error"]["code"] == "capability_unavailable"

@@ -316,10 +316,29 @@ def test_doctor_temp_failure_is_typed_path_free_and_nonzero(
 
 
 @pytest.mark.parametrize(
-    ("locale", "title"),
-    [("zh_CN", "DocWen · 博文简记 — 环境诊断"), ("zh_TW", "DocWen · 博文簡記 — 環境診斷")],
+    ("locale", "title", "checks", "success", "capabilities", "available"),
+    [
+        ("zh_CN", "DocWen · 博文简记 — 环境诊断", "基础检查", "基础检查通过", "运行时能力", "1/1 可用"),
+        ("zh_TW", "DocWen · 博文簡記 — 環境診斷", "基本檢查", "基本檢查通過", "執行環境功能", "1/1 可用"),
+        (
+            "en_US",
+            "DocWen — Run diagnostics",
+            "Basic checks",
+            "Basic checks passed",
+            "Runtime capabilities",
+            "1/1 available",
+        ),
+    ],
 )
-def test_doctor_text_reports_runtime_counts(capsys: pytest.CaptureFixture[str], locale: str, title: str) -> None:
+def test_doctor_text_reports_runtime_counts(
+    capsys: pytest.CaptureFixture[str],
+    locale: str,
+    title: str,
+    checks: str,
+    success: str,
+    capabilities: str,
+    available: str,
+) -> None:
     from docwen_cli.commands.doctor import execute_doctor
     from docwen_cli.i18n import get_cli_locale, init_cli_locale
 
@@ -333,10 +352,10 @@ def test_doctor_text_reports_runtime_counts(capsys: pytest.CaptureFixture[str], 
 
     assert exit_code == 0
     assert output.startswith(title + "\n")
-    assert "── 基础检查 ──" in output
-    assert "✓ 基础检查通过" in output
-    assert "── 运行时能力 ──" in output
-    assert "1/1 可用" in output
+    assert f"── {checks} ──" in output
+    assert f"✓ {success}" in output
+    assert f"── {capabilities} ──" in output
+    assert available in output
 
 
 def test_main_doctor_without_runtime_is_typed_failure(capsys: pytest.CaptureFixture[str]) -> None:

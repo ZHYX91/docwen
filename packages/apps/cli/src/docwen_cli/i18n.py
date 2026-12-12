@@ -64,10 +64,6 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh_CN": "校对 DOCX、Markdown 或旧版 Word 文件，保留原文。",
         "en_US": "Check DOCX, Markdown or legacy Word files without modifying them.",
     },
-    "cli.actions.inspect": {
-        "zh_CN": "文件信息查询",
-        "en_US": "File information inspection",
-    },
     # Help texts
     "cli.help.files": {
         "zh_CN": "输入文件路径（支持通配符）",
@@ -76,54 +72,6 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
     "cli.help.template": {
         "zh_CN": "模板资源 ID（来自 resources list templates）；请使用返回的 ID，不要填写显示名称、文件名或路径",
         "en_US": "Template resource ID from resources list templates; use the returned ID instead of a display name, filename, or path",
-    },
-    "cli.help.check_punct": {
-        "zh_CN": "检测项: punct(标点), typo(错别字), symbol(符号), sensitive(敏感词), all, none",
-        "en_US": "Check items: punct, typo, symbol, sensitive, all, none",
-    },
-    "cli.help.extract_img": {
-        "zh_CN": "从文档中提取图片（仅 --to md）",
-        "en_US": "Extract images from document (--to md only)",
-    },
-    "cli.help.ocr": {
-        "zh_CN": "对图片启用 OCR 文本识别（仅 --to md）",
-        "en_US": "Enable OCR for images (--to md only)",
-    },
-    "cli.help.ocr_language": {
-        "zh_CN": "OCR 识别语言 (auto/chinese/chinese_cht/english/japanese/korean/latin/cyrillic)（需 --ocr）",
-        "en_US": "OCR recognition language (auto/chinese/chinese_cht/english/japanese/korean/latin/cyrillic) (requires --ocr)",
-    },
-    "cli.help.image_mode": {
-        "zh_CN": "图片导出模式 (file/base64/embed/omit)（仅 --to md）",
-        "en_US": "Image export mode (file/base64/embed/omit) (--to md only)",
-    },
-    "cli.help.image_link_style": {
-        "zh_CN": "Markdown 图片链接样式 (wiki_embed/wiki_link/markdown_embed/markdown_link)（仅 --to md）",
-        "en_US": "Markdown image link style (wiki_embed/wiki_link/markdown_embed/markdown_link) (--to md only)",
-    },
-    "cli.help.table_merge_strategy": {
-        "zh_CN": "Markdown 合并单元格导出策略 (fill/empty/marker)（仅 --to md）",
-        "en_US": "Markdown merged-cell export strategy (fill/empty/marker) (--to md only)",
-    },
-    "cli.help.ocr_placement": {
-        "zh_CN": "OCR 文本放置位置 (image_md/main_md)（需 --ocr）",
-        "en_US": "OCR text placement (image_md/main_md) (requires --ocr)",
-    },
-    "cli.help.list_optimizations": {
-        "zh_CN": "列出可用优化方案及适用范围",
-        "en_US": "List available optimizations and where they apply",
-    },
-    "cli.help.clean_numbering": {
-        "zh_CN": "清理 MD 小标题序号: default/remove/keep",
-        "en_US": "Clean MD heading numbering: default/remove/keep",
-    },
-    "cli.help.add_numbering": {
-        "zh_CN": "为 MD 小标题添加序号（指定方案 ID）",
-        "en_US": "Add numbering to MD headings (scheme ID)",
-    },
-    "cli.help.heading_merge_mode": {
-        "zh_CN": "标题与正文合并模式 (punct_required/always/never)（仅 --to docx）",
-        "en_US": "Heading merge mode (punct_required/always/never) (--to docx only)",
     },
     "cli.help.dry_run": {
         "zh_CN": "仅检查，不生成输出。",
@@ -159,14 +107,6 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh_CN": "在 JSON 中包含每个文件的耗时。",
         "en_US": "Include per-file timing in JSON output.",
     },
-    "cli.help.batch": {
-        "zh_CN": "强制批处理模式",
-        "en_US": "Force batch processing mode",
-    },
-    "cli.help.yes": {
-        "zh_CN": "跳过所有确认提示",
-        "en_US": "Skip all confirmation prompts",
-    },
     "cli.help.continue_on_error": {
         "zh_CN": "出错后继续处理其余文件。",
         "en_US": "Continue processing other files after errors.",
@@ -179,49 +119,9 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh_CN": "检查文件实际类型、格式和可用操作",
         "en_US": "Inspect the file type, format, and available operations",
     },
-    "cli.help.list": {
-        "zh_CN": "列出可用资源",
-        "en_US": "List available resources",
-    },
-    "cli.help.list_actions": {
-        "zh_CN": "列出支持的操作",
-        "en_US": "List supported actions",
-    },
-    "cli.help.list_formats": {
-        "zh_CN": "列出可用目标格式",
-        "en_US": "List available target formats",
-    },
-    "cli.help.list_templates": {
-        "zh_CN": "列出模板",
-        "en_US": "List templates",
-    },
-    "cli.help.list_numbering_schemes": {
-        "zh_CN": "列出编号方案",
-        "en_US": "List numbering schemes",
-    },
-    "cli.help.show_template": {
-        "zh_CN": "查看模板详情",
-        "en_US": "Show template details",
-    },
-    "cli.help.show_numbering_scheme": {
-        "zh_CN": "查看序号方案详情",
-        "en_US": "Show numbering scheme details",
-    },
-    "cli.help.scope": {
-        "zh_CN": "过滤范围",
-        "en_US": "Filter scope",
-    },
-    "cli.help.format_source": {
-        "zh_CN": "按源类别过滤",
-        "en_US": "Filter by source category",
-    },
     "cli.help.schema": {
-        "zh_CN": "导出机器可读参数协议",
-        "en_US": "Export machine-readable parameter contract",
-    },
-    "cli.help.schema_convert": {
-        "zh_CN": "导出 convert 命令参数协议",
-        "en_US": "Export convert command parameter contract",
+        "zh_CN": "从当前解析器导出命令架构。",
+        "en_US": "Export a command schema from the active parser.",
     },
     "cli.help.doctor": {
         "zh_CN": "环境诊断",
@@ -235,22 +135,6 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
     "cli.help.settings_reset": {
         "zh_CN": "还原设置为默认值",
         "en_US": "Reset settings to defaults",
-    },
-    "cli.help.settings_reset_tab": {
-        "zh_CN": "仅还原指定选项卡的设置",
-        "en_US": "Reset only the specified tab",
-    },
-    "cli.help.output": {
-        "zh_CN": "输出目录",
-        "en_US": "Output directory",
-    },
-    "cli.help.target": {
-        "zh_CN": "目标格式（docx/xlsx 等）",
-        "en_US": "Target format (docx/xlsx etc.)",
-    },
-    "cli.help.scheme_id": {
-        "zh_CN": "序号方案 ID",
-        "en_US": "Numbering scheme ID",
     },
     # Messages
     "cli.messages.error_prefix": {
@@ -274,7 +158,7 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "en_US": "Program interrupted by user",
     },
     # Config reset messages are duplicated here intentionally.  Locale TOML
-    # files provide the full 11-locale catalogue; this table is the documented
+    # files provide the full 12-locale catalogue; this table is the documented
     # zh/en fallback when the runtime package or locale directory is missing.
     "cli.messages.cancelled": {
         "zh_CN": "操作已取消",
@@ -476,6 +360,214 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh_CN": "用 {inspect} 查看文件支持的操作，用 {list} 查看优化方案。",
         "en_US": "Use {inspect} for supported operations and {list} for optimizations.",
     },
+    "cli.help.info": {
+        "zh_CN": "显示产品、协议、平台和功能信息。",
+        "en_US": "Show product, protocol, platform and capability information.",
+    },
+    "cli.help.resources": {
+        "zh_CN": "列出或查看 DocWen 资源。",
+        "en_US": "List or inspect DocWen resources.",
+    },
+    "cli.help.gui": {
+        "zh_CN": "控制 DocWen 图形界面。",
+        "en_US": "Control the DocWen GUI.",
+    },
+    "cli.help.serve": {
+        "zh_CN": "通过标准输入输出运行 DocWen Machine Protocol v2。",
+        "en_US": "Run DocWen Machine Protocol v2 over stdio.",
+    },
+    "cli.help.stdio": {
+        "zh_CN": "使用 Content-Length 分帧传输标准输入输出。",
+        "en_US": "Use Content-Length framed stdin/stdout transport.",
+    },
+    "cli.help.managed": {
+        "zh_CN": "使用 Windows CLI 作业监控程序。",
+        "en_US": "Use the Windows CLI Job supervisor.",
+    },
+    "cli.help.parent_pid": {
+        "zh_CN": "调用进程退出时终止受管工作进程。",
+        "en_US": "Stop the managed worker when its caller exits.",
+    },
+    "cli.help.confirm_reset": {
+        "zh_CN": "确认重置，原设置将丢失。",
+        "en_US": "Confirm reset. Existing settings will be lost.",
+    },
+    "cli.help.show_help": {
+        "zh_CN": "显示帮助并退出。",
+        "en_US": "Show this help message and exit.",
+    },
+    "cli.help.positional": {
+        "zh_CN": "位置参数",
+        "en_US": "Positional arguments",
+    },
+    "cli.help.options": {
+        "zh_CN": "选项",
+        "en_US": "Options",
+    },
+    "cli.messages.file": {
+        "zh_CN": "文件",
+        "en_US": "File",
+    },
+    "cli.messages.declared_category": {
+        "zh_CN": "扩展名类别",
+        "en_US": "Extension category",
+    },
+    "cli.messages.declared_format": {
+        "zh_CN": "扩展名格式",
+        "en_US": "Extension format",
+    },
+    "cli.messages.actual_category": {
+        "zh_CN": "实际类别",
+        "en_US": "Actual category",
+    },
+    "cli.messages.actual_format": {
+        "zh_CN": "实际格式",
+        "en_US": "Actual format",
+    },
+    "cli.messages.method": {
+        "zh_CN": "检测方式",
+        "en_US": "Detection method",
+    },
+    "cli.messages.confidence": {
+        "zh_CN": "置信度",
+        "en_US": "Confidence",
+    },
+    "cli.messages.relation": {
+        "zh_CN": "格式关系",
+        "en_US": "Format relationship",
+    },
+    "cli.messages.blocked": {
+        "zh_CN": "阻断原因",
+        "en_US": "Reason blocked",
+    },
+    "cli.messages.discovery_failed": {
+        "zh_CN": "操作发现不可用",
+        "en_US": "Cannot list actions",
+    },
+    "cli.messages.supported": {
+        "zh_CN": "支持的操作",
+        "en_US": "Supported actions",
+    },
+    "cli.messages.no_file": {
+        "zh_CN": "未指定文件",
+        "en_US": "No file specified",
+    },
+    "cli.messages.missing_file": {
+        "zh_CN": "文件不存在",
+        "en_US": "File not found",
+    },
+    "cli.messages.read_error": {
+        "zh_CN": "无法读取文件",
+        "en_US": "Cannot read file",
+    },
+    "cli.messages.protocol": {
+        "zh_CN": "CLI 协议",
+        "en_US": "CLI protocol",
+    },
+    "cli.messages.platform": {
+        "zh_CN": "平台",
+        "en_US": "Platform",
+    },
+    "cli.messages.unavailable": {
+        "zh_CN": "不可用",
+        "en_US": "Unavailable",
+    },
+    "cli.messages.running": {
+        "zh_CN": "运行中",
+        "en_US": "running",
+    },
+    "cli.messages.stopped": {
+        "zh_CN": "已停止",
+        "en_US": "stopped",
+    },
+    "cli.messages.accepted": {
+        "zh_CN": "请求已受理",
+        "en_US": "accepted",
+    },
+    "cli.messages.resource_missing": {
+        "zh_CN": "未找到资源",
+        "en_US": "Resource not found",
+    },
+    "cli.messages.unknown_command": {
+        "zh_CN": "未知命令路径",
+        "en_US": "Unknown command path",
+    },
+    "cli.messages.configuration": {
+        "zh_CN": "配置",
+        "en_US": "Configuration",
+    },
+    "cli.messages.config_unavailable": {
+        "zh_CN": "配置服务不可用。",
+        "en_US": "Configuration service unavailable.",
+    },
+    "cli.messages.available": {
+        "zh_CN": "{count}/{total} 可用",
+        "en_US": "{count}/{total} available",
+    },
+    "cli.messages.capabilities": {
+        "zh_CN": "运行时能力",
+        "en_US": "Runtime capabilities",
+    },
+    "cli.messages.checks": {
+        "zh_CN": "基础检查",
+        "en_US": "Basic checks",
+    },
+    "cli.messages.checks_ok": {
+        "zh_CN": "基础检查通过",
+        "en_US": "Basic checks passed",
+    },
+    "cli.messages.checks_failed": {
+        "zh_CN": "基础检查失败",
+        "en_US": "Basic checks failed",
+    },
+    "cli.messages.guard": {
+        "zh_CN": "第三方依赖出站保护",
+        "en_US": "Dependency egress guard",
+    },
+    "cli.messages.external": {
+        "zh_CN": "外部进程",
+        "en_US": "External processes",
+    },
+    "cli.messages.routes": {
+        "zh_CN": "路由",
+        "en_US": "Routes",
+    },
+    "cli.messages.unsupported": {
+        "zh_CN": "完全不可用的输入",
+        "en_US": "Inputs with no available routes",
+    },
+    "cli.messages.temp_dir": {
+        "zh_CN": "临时目录",
+        "en_US": "Temporary directory",
+    },
+    "cli.messages.runtime_dir": {
+        "zh_CN": "运行时工作目录",
+        "en_US": "Runtime work directory",
+    },
+    "cli.messages.output_dir": {
+        "zh_CN": "所选输出目录",
+        "en_US": "Selected output directory",
+    },
+    "cli.messages.internal_error": {
+        "zh_CN": "程序内部出错，请查看本地日志。",
+        "en_US": "Internal error. Check the local logs.",
+    },
+    "cli.messages.initialization": {
+        "zh_CN": "初始化失败",
+        "en_US": "Initialization failed",
+    },
+    "cli.messages.gui_unavailable": {
+        "zh_CN": "当前命令行无法控制图形界面。",
+        "en_US": "GUI control is unavailable in this CLI.",
+    },
+    "cli.messages.absolute_path": {
+        "zh_CN": "请用绝对路径打开文件。",
+        "en_US": "Open the file using an absolute path.",
+    },
+    "cli.help.doctor_output_dir": {
+        "zh_CN": "检查所选输出目录能否安全保存文件",
+        "en_US": "Check whether the selected output folder supports safe saving",
+    },
     "common.error": {
         "zh_CN": "错误",
         "en_US": "Error",
@@ -524,7 +616,7 @@ def cli_t(key: str, default: str = "", **fmt_kwargs: Any) -> str:
     translation table when the runtime is not available.
 
     Args:
-        key: Translation key (e.g. ``"cli.help.target"``).
+        key: Translation key (e.g. ``"cli.help.template"``).
         default: Fallback when key or locale is missing.
         **fmt_kwargs: Format values for string interpolation.
 

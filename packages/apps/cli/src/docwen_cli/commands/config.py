@@ -59,7 +59,7 @@ def _register_reset_parser(sub: Any) -> None:
         help=cli_t("cli.help.settings_reset"),
     )
     sp.add_argument("group", choices=[*_TABS, "all"], metavar="GROUP")
-    sp.add_argument("--yes", "-y", action="store_true", required=True, help="Confirm the destructive reset.")
+    sp.add_argument("--yes", "-y", action="store_true", required=True, help=cli_t("cli.help.confirm_reset"))
 
 
 def execute_config(args: argparse.Namespace, controller: Any = None) -> int:
@@ -120,7 +120,7 @@ def _execute_reset(args: argparse.Namespace, controller: Any = None) -> int:
                 error_code="config_unavailable",
             )
         elif not quiet:
-            print(message, file=sys.stderr)
+            print(cli_t("cli.messages.config_unavailable"), file=sys.stderr)
         return int(ExitCode.UNAVAILABLE)
 
     if tab is not None:

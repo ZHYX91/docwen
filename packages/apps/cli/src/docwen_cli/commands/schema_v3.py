@@ -8,6 +8,7 @@ from typing import Any
 
 from docwen_application.postprocessing import PROOFREAD_DOCUMENT_TARGETS
 from docwen_cli.exit_codes import ExitCode
+from docwen_cli.i18n import cli_t
 from docwen_cli.parser import get_common_parser
 from docwen_cli.presenters.json_presenter import JsonPresenter
 
@@ -73,11 +74,11 @@ def execute_schema_v3(args: argparse.Namespace, controller: Any | None = None) -
         parser, command = _resolve_parser(root, path)
     except KeyError:
         requested = " ".join(path)
-        message = f"Unknown command path: {requested}"
+        message = f"{cli_t('cli.messages.unknown_command')}: {requested}"
         if getattr(args, "json", False):
             JsonPresenter().present_error("schema", message, error_code="resource_not_found")
         else:
-            print(f"Error: {message}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {message}", file=sys.stderr)
         return int(ExitCode.NOT_FOUND)
 
     data = _parser_schema(parser, command)
@@ -92,7 +93,7 @@ def register_schema_v3_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser = subparsers.add_parser(
         "schema",
         parents=[get_common_parser()],
-        help="Export a command schema derived from the active parser.",
+        help=cli_t("cli.help.schema"),
     )
     parser.add_argument("schema_path", nargs="*", metavar="COMMAND_PATH")
     return parser

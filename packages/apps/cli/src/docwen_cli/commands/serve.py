@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
+from docwen_cli.i18n import cli_t
 from docwen_cli.parser import get_common_parser
 
 
@@ -12,17 +13,17 @@ def register_serve_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser(
         "serve",
         parents=[get_common_parser()],
-        help="Run DocWen Machine Protocol v2.",
-        description="Run DocWen Machine Protocol v2 over framed stdio.",
+        help=cli_t("cli.help.serve"),
+        description=cli_t("cli.help.serve"),
     )
     parser.add_argument(
         "--stdio",
         action="store_true",
         required=True,
-        help="Use Content-Length framed stdin/stdout transport.",
+        help=cli_t("cli.help.stdio"),
     )
-    parser.add_argument("--managed", action="store_true", help="Use the Windows CLI Job supervisor.")
-    parser.add_argument("--parent-pid", type=int, help="Keep the managed worker within this caller's lifetime.")
+    parser.add_argument("--managed", action="store_true", help=cli_t("cli.help.managed"))
+    parser.add_argument("--parent-pid", type=int, help=cli_t("cli.help.parent_pid"))
     parser.set_defaults(command_path="serve")
 
 
