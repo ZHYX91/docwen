@@ -214,10 +214,71 @@ function labelEnd(token: string, start: number): number {
   throw new MarkdownError("invalid_markdown_analysis");
 }
 
-// Only consume quote markers opened by the physical first line. Extra > are label text.
 const containers = /^[ \t>]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t][ \t>]*)*/u;
+const quote = /^ {0,3}>[ \t]?/u;
+const list = /^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])([ \t]+|$)/u;
+const fence = /^ {0,3}(?:~{3,}|`{3,}(?!`)[^`]*$)/u;
+const blank = /^[ \t\v\f]*$/u;
+type Container = ({ indent: number } | { explicit: boolean }) & { afterBlank?: boolean };
 
-function referenceKey(label: string, prefix: string): string {
+function columns(text: string, limit = Infinity): { width: number; end: number } {
+  let width = 0, end = 0;
+  while (end < text.length && width < limit) {
+    const char = text[end]!;
+    if (limit !== Infinity && char !== " " && char !== "\t") break;
+    width += char === "\t" ? 4 - width % 4 : 1;
+    end++;
+  }
+  return { width, end };
+}
+
+function continuation(text: string, owner: Container): number {
+  if ("explicit" in owner) return quote.exec(text)?.[0].length ?? 0;
+  const { width, end } = columns(text, owner.indent);
+  return width >= owner.indent ? end : 0;
+}
+
+// Track only the container prefixes needed by multiline references. A lazy
+// line keeps its previous owners without opening additional ones.
+function lineOwners(line: string, previous: Container[]): Container[] {
+  const active: Container[] = [];
+  let lazy = false;
+  for (const owner of previous) {
+    const consumed = continuation(line, owner);
+    if (!consumed) {
+      if (blank.test(line)) {
+        if ("explicit" in owner) break;
+        active.push({ ...owner, afterBlank: true });
+        continue;
+      }
+      if (owner.afterBlank || fence.test(line) || list.test(line) ||
+          /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/u.test(line) ||
+          ("explicit" in owner ? owner.explicit : quote.test(line) || /^ {0,3}#{1,6}(?:[ \t]|$)/u.test(line))) break;
+      lazy = true;
+    }
+    line = line.slice(consumed);
+    active.push({ ...owner, afterBlank: blank.test(line) });
+  }
+  if (blank.test(line)) return active;
+  while (!lazy && active.length < 20) {
+    const marker = quote.exec(line);
+    if (marker) {
+      line = line.slice(marker[0].length);
+      active.push({ explicit: blank.test(line) || fence.test(line) || columns(line, 4).width >= 4 });
+      continue;
+    }
+    const item = list.exec(line);
+    if (!item) break;
+    const padding = item[1]!;
+    const prefix = columns(padding).width > 4 ? item[0].slice(0, item[0].length - padding.length + 1) : item[0];
+    active.push({ indent: columns(prefix).width + Number(!padding) });
+    line = line.slice(prefix.length);
+  }
+  return active;
+}
+
+function referenceKey(label: string, prefix = ""): string {
+  // Definitions include their actual opening markers, even beneath indented lists.
   const depth = prefix.split(">").length - 1;
   const logical = depth ? label.replace(/(\r\n?|\n)([ \t>]*)/gu, (_, newline: string, indent: string) => {
     let end = 0;
@@ -231,11 +292,32 @@ function referenceKey(label: string, prefix: string): string {
   return logical.replace(coreSpaces, " ").replace(/^ | $/gu, "").toLowerCase().toUpperCase();
 }
 
-function markPrefix(text: string, start: number, label: string): string {
-  if (!/[\r\n]/u.test(label)) return "";
-  let line = start;
-  while (line > 0 && text[line - 1] !== "\n" && text[line - 1] !== "\r") line--;
-  return containers.exec(text.slice(line, start))![0];
+function referenceReader(text: string, parts: readonly VerifiedText[]) {
+  // Marks are validated in source order. Scan each physical line at most once,
+  // resetting at verified segment boundaries in UTF-16 coordinates.
+  let index = 0, start = 0, cursor = 0;
+  const lengths = parts.map(part => part.text.length);
+  let owners: Container[] = [];
+  const newline = /\r\n?|\n/gu;
+  return (position: number, label: string) => {
+    if (!/[\r\n]/u.test(label) || !label.includes(">")) return referenceKey(label);
+    while (position >= start + lengths[index]!) {
+      start += lengths[index++]! + 2;
+      cursor = start;
+      owners = [];
+    }
+    while (cursor <= position) {
+      newline.lastIndex = cursor;
+      const end = newline.exec(text);
+      owners = lineOwners(text.slice(cursor, end?.index), owners);
+      cursor = end ? newline.lastIndex : text.length;
+    }
+    const logical = label.replace(/(\r\n?|\n)([ \t>]*)/gu, (_, eol: string, indent: string) => {
+      for (const owner of owners) indent = indent.slice(continuation(indent, owner));
+      return eol + indent;
+    });
+    return referenceKey(logical);
+  };
 }
 
 function checkDestination(text: string, destination: Span, outer: Span, close?: number): string {
@@ -272,7 +354,10 @@ function checkDestination(text: string, destination: Span, outer: Span, close?: 
 }
 
 // Check the claimed slices. Markdown destination escaping and entities belong to Core.
-function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, destination: Span, labels: ReadonlyMap<number, string>, checked: Set<number>): string {
+function validateToken(
+  text: string, item: MarkdownResourceRequest, mark: Span, destination: Span,
+  labels: ReadonlyMap<number, string>, checked: Set<number>, readReference: ReturnType<typeof referenceReader>,
+): string {
   const token = text.slice(mark.start, mark.end);
   requireThat(!escaped(text, mark.start));
   if (item.syntax === "wiki") {
@@ -307,7 +392,7 @@ function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, 
         requireThat(suffix.startsWith("[") && suffix.length > 2 && labelEnd(suffix, 0) === suffix.length - 1);
       }
       const label = item.syntax === "full" ? suffix.slice(1, -1) : token.slice(2, close);
-      requireThat(referenceKey(label, markPrefix(text, mark.start, label)) === labels.get(destination.start));
+      requireThat(readReference(mark.start, label) === labels.get(destination.start));
     }
     // Uses of the same definition already have identical ranges and targets.
     if (item.definition_range) {
@@ -333,7 +418,8 @@ export async function parseMarkdownAnalysis(
   signal?.throwIfAborted();
   requireThat(isBytes(bytes));
   requireThat(bytes.byteLength <= MARKDOWN_ANALYSIS_LIMIT_BYTES, "markdown_analysis_limit");
-  const parts = sourceSegments(source, options.parts);
+  const snapshots = options.parts ?? [source];
+  const parts = sourceSegments(source, snapshots);
   requireThat(source.size_bytes <= MARKDOWN_SOURCE_LIMIT_BYTES, "markdown_analysis_limit");
   const snapshot = new Uint8Array(bytes);
   let parsed: ReturnType<typeof readAnalysis>;
@@ -345,8 +431,9 @@ export async function parseMarkdownAnalysis(
   }
   const { report, ranges, labels } = parsed;
   const checked = new Set<number>();
+  const readReference = referenceReader(source.text, snapshots);
   for (const [i, request] of report.requests.entries()) {
-    const token = validateToken(source.text, request, ranges[2 * i]!, ranges[2 * i + 1]!, labels, checked);
+    const token = validateToken(source.text, request, ranges[2 * i]!, ranges[2 * i + 1]!, labels, checked, readReference);
     const hash = await sha256(encoder.encode(token));
     signal?.throwIfAborted();
     requireThat(hash === request.token_sha256, "markdown_source_mismatch");

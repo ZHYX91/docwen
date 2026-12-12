@@ -373,6 +373,53 @@ for (const [syntax, mark] of [["full", "![x][Some  P]"], ["shortcut", "![Some P]
   });
 }
 
+for (const eol of ["\n", "\r\n"]) {
+  test("reference labels inherit lazy quote containers " + JSON.stringify(eol), async () => {
+    // Core reference_image_source strips physical container prefixes, not literal > characters.
+    for (const [intro, body, label, syntax] of [
+      ["> a\n", "a\n> b", "a b", "full"],
+      ["> a\n", "a\n> b", "a b", "shortcut"],
+      ["> a\n", "a\n> b", "a b", "collapsed"],
+      ["> a\nx\ny\n", "a\nb\n> c", "a b c", "full"],
+      ["> > start\n> ", "a\n> > b", "a b", "full"],
+      ["- > a\n", "a\n  > b", "a b", "full"],
+      ["> - a\n", "a\n>   b", "a b", "full"],
+      ["> - > a\n", "a\n>   > b", "a b", "full"],
+      ["- item\n  - inner\n\n    > a\n", "a\n    > b", "a b", "full"],
+      ["> a\n", "a\n    > b", "a > b", "full"],
+      ["> a\n", "a\n>     > b", "a > b", "full"],
+    ]) {
+      const prefix = intro.replaceAll("\n", eol);
+      const mark = ((syntax === "full" ? "![p][" : "![") + body + "]" + (syntax === "collapsed" ? "[]" : ""))
+        .replaceAll("\n", eol);
+      for (const candidate of [label, label === "a > b" ? "a b" : "a > b"]) {
+        const definition = "[" + candidate + "]: a.png";
+        const text = prefix + mark + eol + eol + definition;
+        const { report, parse } = await example([text]);
+        report.requests = [{
+          id: "r1", segment_id: "s1", kind: "image", syntax, token_sha256: sha256(mark),
+          range: span(prefix.length, prefix.length + mark.length), target_range: span(text.length - 5, text.length),
+          target: "a.png", definition_range: span(text.length - definition.length, text.length),
+        }];
+        if (candidate === label) assert.equal((await parse()).requests[0].target, "a.png");
+        else await assert.rejects(parse(), MarkdownError);
+      }
+    }
+  });
+}
+
+test("quote context restarts per segment without changing scalar offsets", async () => {
+  const first = "![p][a\n> b]", second = "![p][a\n    > b]";
+  const { report, parse } = await example(["😀", "> a\n" + first + "\n\n[a b]: a.png", second + "\n\n[a > b]: b.png"]);
+  report.requests = [
+    { id: "r1", segment_id: "s2", kind: "image", syntax: "full", token_sha256: sha256(first),
+      range: span(7, 18), target_range: span(27, 32), target: "a.png", definition_range: span(20, 32) },
+    { id: "r2", segment_id: "s3", kind: "image", syntax: "full", token_sha256: sha256(second),
+      range: span(34, 49), target_range: span(60, 65), target: "b.png", definition_range: span(51, 65) },
+  ];
+  assert.deepEqual((await parse()).requests.map(item => item.target), ["a.png", "b.png"]);
+});
+
 test("a shared definition compares escaped brackets and quoted continuation lines", async () => {
   const mark = "![x][A\\] B]";
   const definition = "> [a\\]\r\n> b]: <pic.png>";
