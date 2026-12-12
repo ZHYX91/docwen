@@ -784,6 +784,22 @@ def _pending_apply_targets(workspace: Path) -> Iterator[tuple[Path, Path]]:
                 yield path, _absolute(Path(target))
 
 
+def _overlaps_pending(target: Path, pending: Path) -> bool:
+    # Compare path components without resolving (possibly absent) recovery evidence.
+    return target.is_relative_to(pending) or pending.is_relative_to(target)
+
+
+def _assert_no_pending_apply(
+    workspace: Path, targets: Sequence[Path], *, reason: str = "previous_apply_outcome_unconfirmed_review_journal"
+) -> None:
+    if not targets:
+        return
+    candidates = tuple(_absolute(target) for target in targets)
+    for progress, pending in _pending_apply_targets(workspace):
+        if any(_overlaps_pending(target, pending) for target in candidates):
+            raise HousekeepingError(f"{reason}:{progress}")
+
+
 def _automatic_lease_candidates(
     *,
     workspace: Path,
@@ -794,7 +810,7 @@ def _automatic_lease_candidates(
     discovered: list[tuple[Path, dict[str, Any], Path]] = []
     skipped: list[dict[str, str]] = []
     try:
-        pending_targets = {os.path.normcase(str(target)) for _, target in _pending_apply_targets(workspace)}
+        pending_targets = {target for _, target in _pending_apply_targets(workspace)}
     except (OSError, ValueError, KeyError, TypeError) as error:
         # A prior refusal cannot be ruled out when the inventory is incomplete.
         return [], [{"path": str(_diagnostics_root(workspace)), "reason": f"unreadable_apply_progress:{error}"}]
@@ -827,7 +843,7 @@ def _automatic_lease_candidates(
 
     entries: list[dict[str, Any]] = []
     for leased_root, payload, managed_root in discovered:
-        if os.path.normcase(str(leased_root)) in pending_targets:
+        if any(_overlaps_pending(leased_root, pending) for pending in pending_targets):
             skipped.append({"path": str(leased_root), "reason": "previous_apply_outcome_unconfirmed"})
             continue
         if _lease_process_alive(payload):
@@ -938,6 +954,7 @@ def create_plan(
     if explicit_targets or clean_dependency_targets:
         if explicit_targets and (reason is None or not reason.strip()):
             raise HousekeepingError("explicit_target_reason_required")
+        _assert_no_pending_apply(workspace, (*explicit_targets, *clean_dependency_targets))
         entries.extend(
             _entry_for_target(target, workspace=workspace, reason=str(reason), clean_dependencies=False)
             for target in explicit_targets
@@ -1163,9 +1180,7 @@ def _publication_recovery(target: Path, receipt: Path) -> None:
             continue
         raise HousekeepingError(f"publication_candidate_still_owned:{marker}")
     # A previous interrupted apply may be under another plan name.
-    for progress, pending in _pending_apply_targets(workspace):
-        if pending == target:
-            raise HousekeepingError(f"publication_recovery_pending:{progress}")
+    _assert_no_pending_apply(workspace, (target,), reason="publication_recovery_pending")
 
 
 def _publication_receipt(receipt: Path) -> tuple[bytes, dict[str, int]]:
@@ -1438,6 +1453,12 @@ def _apply_with_journal(
     remaining = entries[len(completed) :]
     if journal.payload.get("pending") is not None:
         raise HousekeepingError(f"previous_apply_outcome_unconfirmed_review_journal:{journal.path}")
+    # A different plan may have failed since this plan was saved. Check all
+    # outstanding targets under exclusive_apply before the first mutation.
+    # Published candidates already perform this check under their native guard.
+    _assert_no_pending_apply(
+        workspace, [Path(entry["path"]) for entry in remaining if entry["source"] != "published-candidate"]
+    )
     for index, entry in enumerate(remaining, start=len(completed) + 1):
         if not isinstance(entry, dict):
             raise HousekeepingError("plan_entry_must_be_object")
