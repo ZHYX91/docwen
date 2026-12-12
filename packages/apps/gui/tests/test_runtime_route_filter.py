@@ -148,3 +148,31 @@ def test_composed_gongwen_action_fails_closed_when_preconversion_is_unavailable(
     )
 
     assert result.status == "empty"
+
+
+@pytest.mark.parametrize("source", ["doc", "odt"])
+@pytest.mark.parametrize("office", [False, True])
+def test_standard_document_conversion_requires_the_complete_chain(
+    monkeypatch: pytest.MonkeyPatch, source: str, office: bool
+) -> None:
+    from docwen_plugin_document.manifest import build_manifest
+    from docwen_runtime import capabilities
+
+    def gate_status(gate: str) -> dict[str, object]:
+        return {"id": gate, "available": office or gate != "external_office.word"}
+
+    monkeypatch.setattr(capabilities, "_gate_status", gate_status)
+    projection = capabilities.build_runtime_capability_projection([build_manifest()], egress_guard_status={})
+    controller = _Controller(projection)
+    legacy = RuntimeRouteSource(source, "document")
+    native = RuntimeRouteSource("docx", "document")
+    for sources in ((legacy,), (native, legacy, legacy)):
+        result = discover_runtime_route_choices(controller, sources=sources, operation="conversion")
+        assert result.status != "failed"
+        choice = result.get("md")
+        if office:
+            assert choice is not None
+            assert [route.source for route in choice.routes] == ["docx"] * len(sources)
+        else:
+            assert choice is None
+    assert discover_runtime_route_choices(controller, sources=(native,), operation="conversion").get("md")

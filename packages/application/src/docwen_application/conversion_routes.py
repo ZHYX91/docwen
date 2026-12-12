@@ -65,3 +65,31 @@ def resolve_conversion_route_plan(
         current_format = target
         current_category = FORMAT_CATEGORY.get(target, current_category)
     return ConversionRoutePlan(source_format, source_category, target_format, action_name, tuple(routes))
+
+
+def available_conversion_routes(
+    catalog: RuntimeCapabilityCatalog, source_format: str, source_category: str
+) -> tuple[RuntimeRoute, ...]:
+    """List executable final routes in source order, followed by composed-only targets."""
+    if not source_format or source_format == "unknown":
+        return ()
+    # A final action may exist only on the intermediate format (e.g. PDF split
+    # for XPS). Candidate signatures supply intent, never permission to run it.
+    direct = catalog.effective_routes(source_format, source_category)
+    if not direct:
+        return ()
+    signatures = dict.fromkeys(route.signature for route in (*direct, *catalog.routes_by_id.values()))
+    available: list[RuntimeRoute] = []
+    for _, action, target in signatures:
+        if target == "unknown":
+            continue
+        plan = resolve_conversion_route_plan(
+            catalog,
+            source_format=source_format,
+            source_category=source_category,
+            target_format=target,
+            action_name=action,
+        )
+        if plan is not None and plan.available:
+            available.append(plan.final_route)
+    return tuple(available)

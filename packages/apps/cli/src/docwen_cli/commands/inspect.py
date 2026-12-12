@@ -8,6 +8,7 @@ import sys
 from typing import Any
 
 from docwen_application.controller import CapabilityUnavailableError
+from docwen_application.conversion_routes import available_conversion_routes
 from docwen_cli.capabilities import runtime_route_catalog
 from docwen_cli.commands.execution_routes import STATIC_EXECUTION_ROUTES
 from docwen_cli.exit_codes import ExitCode
@@ -156,9 +157,7 @@ def _discover_supported_actions(
             continue
         public_paths_by_action.setdefault(route.action, []).append(public_path)
 
-    for route in catalog.effective_routes(detected_format, workflow_category):
-        if not route.available:
-            continue
+    for route in available_conversion_routes(catalog, detected_format, workflow_category):
         if route.operation == "conversion":
             commands.append("convert")
             continue

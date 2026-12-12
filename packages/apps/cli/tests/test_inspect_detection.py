@@ -575,6 +575,38 @@ class TestInspectSupportedActionsContract:
         assert "split_pdf" not in actions
         assert "new_manifest_action" not in actions
 
+    @pytest.mark.parametrize("source", ["doc", "odt"])
+    def test_category_conversion_requires_available_docx_bridge(self, source: str) -> None:
+        controller = _CapabilityController(
+            [
+                _source(source, "document", [_route("bridge", source=source, target="docx", available=False)]),
+                _source("document", "document", [_route("fallback", source="document", target="md")]),
+                _source("docx", "document", [_route("export", source="docx", target="md")]),
+            ]
+        )
+        assert _discover_supported_actions(controller, source, "document")[0] == ["inspect"]
+        assert _discover_supported_actions(controller, "docx", "document")[0] == ["inspect", "convert"]
+
+    @pytest.mark.parametrize("source", ["ofd", "xps"])
+    @pytest.mark.parametrize("available", [True, False])
+    def test_layout_actions_require_the_pdf_bridge(self, source: str, available: bool) -> None:
+        controller = _CapabilityController(
+            [
+                _source(source, "layout", [_route("bridge", source=source, target="pdf", available=available)]),
+                _source(
+                    "pdf",
+                    "layout",
+                    [
+                        _route("split", source="pdf", target="pdf", action="split_pdf"),
+                        _route("merge", source="pdf", target="pdf", action="merge_pdfs"),
+                    ],
+                ),
+            ]
+        )
+        actions, discovery = _discover_supported_actions(controller, source, "layout")
+        assert discovery["state"] == "available"
+        assert actions == (["inspect", "convert", "split pdf", "merge pdf"] if available else ["inspect"])
+
     def test_successful_empty_discovery_is_not_failure(self) -> None:
         actions, discovery = _discover_supported_actions(_CapabilityController([]), "pdf", "layout")
 

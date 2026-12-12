@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from docwen_application.controller import CapabilityUnavailableError
-from docwen_application.conversion_routes import resolve_conversion_route_plan
+from docwen_application.conversion_routes import available_conversion_routes, resolve_conversion_route_plan
 from docwen_application.runtime_capability_catalog import (
     RouteOperation,
     RuntimeCapabilityCatalog,
@@ -170,34 +170,20 @@ def discover_runtime_route_choices(
         return RuntimeRouteChoicesResult(status="empty", choices=())
 
     normalized_action = action_name.strip().lower()
-    per_source: list[dict[str, RuntimeRoute]] = []
-    for source in sources:
-        for source_id in loaded.catalog.source_ids_for(source.detected_format, source.source_category):
-            source_group = loaded.catalog.source(source_id)
-            if source_group is None:
-                continue
-            signatures: set[tuple[RouteOperation, str, str]] = set()
-            for candidate in source_group.routes:
-                if candidate.signature in signatures:
-                    error = CapabilityUnavailableError(
-                        f"Runtime capability discovery returned duplicate route signatures in source {source_id}."
-                    )
-                    return RuntimeRouteChoicesResult(status="failed", choices=(), error=error)
-                signatures.add(candidate.signature)
-        routes: dict[str, RuntimeRoute] = {}
-        for route in loaded.catalog.effective_routes(source.detected_format, source.source_category):
-            if not route.available or route.operation != operation or route.action_name != normalized_action:
-                continue
-            if route.target in routes:
-                error = CapabilityUnavailableError(
-                    "Runtime capability discovery returned ambiguous routes for "
-                    f"{source.detected_format or source.source_category} -> {route.target} "
-                    f"(action={normalized_action!r})."
-                )
-                return RuntimeRouteChoicesResult(status="failed", choices=(), error=error)
-            routes[route.target] = route
-        per_source.append(routes)
+    by_source: dict[RuntimeRouteSource, dict[str, RuntimeRoute]] = {}
+    for source in dict.fromkeys(sources):
+        try:
+            available = available_conversion_routes(loaded.catalog, source.detected_format, source.source_category)
+        except (CapabilityUnavailableError, ValueError) as exc:
+            error = exc if isinstance(exc, CapabilityUnavailableError) else CapabilityUnavailableError(str(exc))
+            return RuntimeRouteChoicesResult(status="failed", choices=(), error=error)
+        by_source[source] = {
+            route.target: route
+            for route in available
+            if route.operation == operation and route.action_name == normalized_action
+        }
 
+    per_source = [by_source[source] for source in sources]
     first_routes = per_source[0]
     common_targets = set(first_routes)
     for routes in per_source[1:]:

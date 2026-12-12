@@ -27,6 +27,27 @@ from ._main_window_projection_binding_support import (
 
 
 class TestRuntimeRequestBinding:
+    @pytest.mark.parametrize("source", ["doc", "odt"])
+    def test_missing_docx_bridge_blocks_standard_execution_before_build(self, window, monkeypatch, source):
+        projection = optimization_capability_projection()
+        document = next(group for group in projection["sources"] if group["id"] == "document")
+        document["routes"] = [route for route in document["routes"] if route["target"] != "docx" or route["action"]]
+        projection["counts"]["routes"] -= 1
+        projection["counts"]["available_routes"] -= 1
+        window._view_model._controller = SimpleNamespace(
+            has_runtime=True,
+            describe_runtime_capabilities=lambda: projection,
+            stop=lambda: None,
+        )
+        monkeypatch.setattr(window._requests, "file_context", lambda _path: (source, "document"))
+        monkeypatch.setattr(window._requests, "output_policy", lambda: pytest.fail("must reject before building"))
+        notices = []
+        monkeypatch.setattr(window._workflow, "_preflight_notice", lambda **notice: notices.append(notice["code"]))
+
+        window._workflow.single(file_path=f"input.{source}", target_format="md", action_name="", options={})
+
+        assert notices == ["ROUTE-NOT-AVAILABLE"]
+
     def test_batch_thread_setup_failure_reserves_batch_scope_and_rolls_back(
         self,
         window,
