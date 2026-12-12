@@ -205,3 +205,26 @@ test("literal percentages in Wiki names survive analysis unchanged", async () =>
     else assert.equal((await parse()).requests[0].target, target);
   }
 });
+
+for (const [mark, definition, target, valid] of [
+  ["![x](a.png 'b.png')", "", "b.png", false],
+  ["![x](dir/a.png)", "", "a.png", false],
+  ["![x](dir/a.png)", "", "dir/a", false],
+  ["![x][a]", "[a]: dir/a.png", "a.png", false],
+  ["![x][a]", "[a]: img.png 'other.png'", "other.png", false],
+  ["![x]( <dir/a.png> 'title')", "", "dir/a.png", true],
+  ["![x][a]", "> [a]:\r\n> <dir/a.png> 'title'", "dir/a.png", true],
+]) {
+  test("image destination boundaries: " + mark + definition + " -> " + target, async () => {
+    const text = mark + (definition ? "\n\n" + definition : "");
+    const { report, parse } = await example([text]);
+    const offset = text.lastIndexOf(target);
+    report.requests = [{
+      id: "r1", segment_id: "s1", kind: "image", syntax: definition ? "full" : "inline",
+      token_sha256: sha256(mark), range: span(0, mark.length), target, target_range: span(offset, offset + target.length),
+      ...(definition && { definition_range: span(mark.length + 2, text.length) }),
+    }];
+    if (valid) assert.equal((await parse()).requests[0].target, target);
+    else await assert.rejects(parse(), MarkdownError);
+  });
+}

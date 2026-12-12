@@ -1,4 +1,4 @@
-import { encodeJsonObject, FrameError, MAX_MESSAGE_BYTES, parseJsonObject } from "./json.js";
+import { encodeJsonObject, FrameError, hasRpcEnvelope, MAX_MESSAGE_BYTES, parseJsonObject } from "./json.js";
 import type { JsonObject } from "./types.js";
 
 export const MAX_HEADER_BYTES = 64;
@@ -61,7 +61,7 @@ export function containsMachineFrame(bytes: Uint8Array): boolean {
     // A raw CRLF CRLF header cannot occur inside JSON text. Avoid overlapping parses.
     if (!end || end > limit) return false;
     try {
-      return parseJsonObject(bytes.subarray(start, end)).jsonrpc === "2.0";
+      return hasRpcEnvelope(bytes.subarray(start, end));
     } catch (error) {
       if (!(error instanceof FrameError)) throw error;
       return false;

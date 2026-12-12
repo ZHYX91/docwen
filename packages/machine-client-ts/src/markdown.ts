@@ -127,6 +127,7 @@ function validateRequests(requests: readonly unknown[], parts: readonly SourceSe
   for (const [start, { end }] of definitions) occupied.push({ start, end });
   occupied.sort((a, b) => a.start - b.start);
   for (let i = 1; i < occupied.length; i++) requireThat(occupied[i - 1]!.end <= occupied[i]!.start);
+  for (const [start, { end, range }] of definitions) spans.push({ start, end }, range);
   return spans;
 }
 
@@ -149,6 +150,10 @@ function readAnalysis(
   requireThat(Array.isArray(data.requests));
   requireThat(data.requests.length <= 16384, "markdown_analysis_limit");
   const ranges = toUtf16Ranges(source, validateRequests(data.requests, parts));
+  // Each definition is checked once, even for many uses of the same image.
+  for (let i = data.requests.length * 2; i < ranges.length; i += 2) {
+    checkDestination(source.text, ranges[i + 1]!, ranges[i]!, false);
+  }
   return { report: data as Omit<MarkdownAnalysis, "analysis_sha256">, ranges };
 }
 
@@ -156,6 +161,34 @@ function escaped(text: string, offset: number): boolean {
   let i = offset;
   while (i && text[i - 1] === "\\") i--;
   return (offset - i) % 2 === 1;
+}
+
+// Check the source delimiters without resolving a URI, unescaping the
+// destination or substituting the optional title for the destination.
+function checkDestination(text: string, destination: Span, outer: Span, inline: boolean) {
+  const angle = text[destination.start - 1] === "<";
+  const start = destination.start - Number(angle);
+  const end = destination.end + Number(angle);
+  const limit = outer.end - Number(inline);
+  requireThat(start >= outer.start && end <= limit);
+  const prefix = text.slice(outer.start, start);
+  if (inline) {
+    requireThat(/\]\([ \t\r\n]*$/u.test(prefix));
+  } else {
+    // Reference destinations may continue on the next quoted line.
+    let separator = prefix.indexOf("]:");
+    while (separator >= 0 && escaped(prefix, separator)) separator = prefix.indexOf("]:", separator + 2);
+    requireThat(separator > 0 && /^[ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.test(prefix.slice(separator + 2)));
+  }
+  const raw = text.slice(destination.start, destination.end);
+  if (angle) requireThat(text[destination.end] === ">" && !/[<>\r\n]/u.test(raw));
+  else {
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i] === "\\" && !inline) i++;
+      else requireThat(!/[ \t\r\n]/u.test(raw[i]!));
+    }
+  }
+  requireThat(end === limit || /[ \t\r\n]/u.test(text[end]!));
 }
 
 // Check the claimed slices. Markdown destination escaping and entities belong to Core.
@@ -181,8 +214,8 @@ function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, 
   } else {
     requireThat(token.startsWith("![") && token.endsWith(item.syntax === "inline" ? ")" : "]"));
     if (item.syntax === "inline") {
-      requireThat(destination.start >= mark.start + 4 && destination.end < mark.end &&
-        token.slice(0, destination.start - mark.start).includes("]("));
+      requireThat(destination.start >= mark.start + 4 && destination.end < mark.end);
+      checkDestination(text, destination, mark, true);
     }
     if (item.syntax === "collapsed") requireThat(token.endsWith("][]"));
     if (item.syntax === "full") requireThat(token.includes("][") && !token.endsWith("][]"));

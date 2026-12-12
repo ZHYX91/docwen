@@ -178,3 +178,14 @@ for (const mode of ["ok", "truncated", "nonzero", "hang"]) {
     });
   });
 }
+
+test("stderr rejects complete RPC messages even when the ID exceeds JS integer precision", async () => {
+  const { owner, options, stderr } = setup();
+  const end = owner.endInput;
+  owner.endInput = async () => {
+    const body = '{"jsonrpc":"2.0","id":9007199254740992,"error":{"code":-32602,"message":"Invalid params"}}';
+    stderr.write("log Content-Length: " + Buffer.byteLength(body) + "\r\n\r\n" + body);
+    await end();
+  };
+  await assert.rejects(withMachine(options, async () => 42), { code: "stderr_frame" });
+});

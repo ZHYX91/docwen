@@ -55,6 +55,16 @@ const encoder = new TextEncoder();
 
 /** Decode a single UTF-8 object. Validate keys before inserting them at every depth. */
 export function parseJsonObject(bytes: Uint8Array): JsonObject {
+  return decodeObject(bytes, parseNumber);
+}
+
+// For stderr we only need the envelope. Never coerce a peer's large integer
+// into a rounded value or expose the placeholder to protocol consumers.
+export function hasRpcEnvelope(bytes: Uint8Array): boolean {
+  return decodeObject(bytes, () => null).jsonrpc === "2.0";
+}
+
+function decodeObject(bytes: Uint8Array, readNumber: (token: string) => number | null): JsonObject {
   if (bytes.length > MAX_MESSAGE_BYTES) throw new FrameError("frame_too_large");
   let text: string;
   try {
@@ -136,7 +146,7 @@ export function parseJsonObject(bytes: Uint8Array): JsonObject {
     const match = number.exec(text);
     if (!match) invalid();
     i = number.lastIndex;
-    return parseNumber(match[0]);
+    return readNumber(match[0]);
   }
 
   whitespace();
