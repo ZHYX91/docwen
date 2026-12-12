@@ -505,6 +505,37 @@ def test_execute_rejects_input_replaced_by_link_before_reading(
     assert service.cancel(task_id) == "already_terminal"
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_release_failure_preserves_terminal_result_and_primary_error(tmp_path: Path, changed: bool, caplog):
+    class BrokenRelease(_Controller):
+        def release_execution_cancellation(self, task_id: str, reservation: object) -> None:
+            super().release_execution_cancellation(task_id, reservation)
+            raise OSError("private cleanup detail")
+
+    source = tmp_path / "source.md"
+    source.write_text("before", encoding="utf-8")
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    controller = BrokenRelease()
+    service = ConversionService(controller, _Committer())
+    request = _request(source, staging)
+    task_id = service.accept(service.plan(request).plan_id, "task.cleanup")
+    if changed:
+        Path(request.inputs[0].path).write_text("{}", encoding="utf-8")
+        with pytest.raises(ConversionServiceError) as error:
+            service.execute_accepted(task_id)
+        assert error.value.code == "input_changed_after_plan"
+    else:
+        outcome = service.execute_accepted(task_id)
+        assert outcome.state == "completed"
+        assert outcome.bundle is not None
+        assert outcome.diagnostics[-1].code == "cancellation_release_failed"
+    assert controller.released == [task_id]
+    assert service.cancel(task_id) == "already_terminal"
+    assert "cancellation_release_failed" in caplog.text
+    assert "private cleanup detail" not in caplog.text
+
+
 @pytest.mark.parametrize("changed_index", [0, 1])
 def test_execute_rechecks_each_dual_input_after_acceptance(tmp_path: Path, changed_index: int) -> None:
     source = tmp_path / "source.md"

@@ -8,7 +8,7 @@ import sys
 import threading
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol
 from uuid import uuid4
@@ -46,6 +46,7 @@ from docwen_application.runtime_capability_catalog import RuntimeCapabilityCatal
 from docwen_core.detection import FileAdmissionError, FileAdmissionPathError
 from docwen_core.models import (
     ArtifactBundleValidationError,
+    ConversionDiagnostic,
     ConversionRequest,
     ConversionResult,
     validate_artifact_bundle_draft,
@@ -257,11 +258,29 @@ class ConversionService:
                     "runtime returned an unsupported result type",
                 )
             outcome = self._outcome_from_result(task, raw_result)
-            return outcome
         finally:
-            self._controller.release_execution_cancellation(task_id, task.reservation)
+            released = self._release_task(task_id, task.reservation)
+        if released:
+            return outcome
+        warning = ConversionDiagnostic(
+            level="warning",
+            code="cancellation_release_failed",
+            message="The task ended but its cancellation scope could not be released.",
+        )
+        return replace(outcome, diagnostics=(*outcome.diagnostics, warning))
+
+    def _release_task(self, task_id: str, reservation: object) -> bool:
+        """Retire task identity even when controller cleanup fails."""
+        try:
+            self._controller.release_execution_cancellation(task_id, reservation)
+        except Exception:
+            # Preserve the original exception or already committed bundle.
+            logger.warning("cancellation_release_failed")
+            return False
+        finally:
             with self._lock:
                 self._tasks[task_id] = None
+        return True
 
     def cancel(self, task_id: str) -> str:
         with self._lock:
