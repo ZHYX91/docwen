@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QListWidget, QListWidgetItem
@@ -48,7 +50,9 @@ def test_wrapped_status_stays_readable_as_batch_list_resizes(qapp, qtbot, locale
     def fits() -> None:
         # Measure the visible label at its actual wrapping width, rather
         # than merely checking the card's larger outer size hint.
+        assert not card._typography_layout_timer.isActive()
         assert card.width() == listing.viewport().width() - 2 * listing.spacing()
+        assert card.height() == item.sizeHint().height()
         assert badge.height() >= badge.heightForWidth(badge.width())
         parent = badge.parentWidget()
         assert parent is not None
@@ -108,8 +112,8 @@ def test_public_batch_rows_follow_viewport_resizing(qapp, qtbot, tmp_path, local
 
     try:
         added, rejected = view_model.add_files([str(source)])
-        assert added == [str(source)] and rejected == []
-        assert view_model.set_file_status(str(source), "failed", error_count=3)
+        assert [Path(path) for path in added] == [source] and rejected == []
+        assert view_model.set_file_status(added[0], "failed", error_count=3)
         widget.resize(900, 550)
         widget.show()
         qtbot.waitUntil(fits)
@@ -122,3 +126,55 @@ def test_public_batch_rows_follow_viewport_resizing(qapp, qtbot, tmp_path, local
         manager.apply_theme(previous_theme)
         set_locale(previous_locale)
         qapp.setLayoutDirection(previous_direction)
+
+
+def test_large_public_batch_resizes_without_recursive_layout(qapp, qtbot, tmp_path) -> None:
+    from docwen_gui.i18n import get_locale, set_locale
+
+    manager = ThemeManager.get_instance()
+    previous_locale = get_locale()
+    previous_theme = manager.get_current_theme()
+    previous_preset = manager.get_font_size_preset()
+    set_locale("de_DE")
+    manager.initialize(qapp, "light")
+    manager.apply_font_size_preset("large")
+    sources = [tmp_path / f"Quarterly-report-{index:03d}-2026.md" for index in range(500)]
+    for source in sources:
+        source.write_text(f"# Actual Markdown\n\n{source.stem}\n", encoding="utf-8")
+    view_model = BatchListViewModel()
+    widget = BatchList(view_model=view_model)
+    qtbot.addWidget(widget)
+
+    def fits() -> None:
+        cards = widget.findChildren(BatchEntryItemWidget)
+        assert len(cards) == len(sources)
+        listing = next(item for item in widget.findChildren(QListWidget) if item.isVisible())
+        expected_width = listing.viewport().width() - 2 * listing.spacing()
+        for card in cards:
+            assert card.width() == expected_width
+            badge = card.info_badge
+            assert badge.height() >= badge.heightForWidth(badge.width())
+            assert _t("components.file_drop.status.failed") in badge.text()
+
+    try:
+        widget.resize(1000, 700)
+        widget.show()
+        added, rejected = view_model.add_files([str(source) for source in sources])
+        assert [Path(path) for path in added] == sources and rejected == []
+        for path in added:
+            assert view_model.set_file_status(path, "failed", error_count=3)
+        qtbot.waitUntil(fits, timeout=10000)
+        # With a synchronous layout per changed item, resizing the next card
+        # re-enters its siblings until this real batch exceeds Python's stack.
+        # pytest-qt captures exceptions raised by the actual Qt callbacks.
+        for width in (600, 1000, 600):
+            widget.resize(width, 700)
+            qtbot.waitUntil(fits, timeout=10000)
+        widget.resize(900, 700)
+        view_model.clear_files()
+        qtbot.waitUntil(lambda: not widget.findChildren(BatchEntryItemWidget))
+    finally:
+        widget.close()
+        manager.apply_font_size_preset(previous_preset)
+        manager.apply_theme(previous_theme)
+        set_locale(previous_locale)

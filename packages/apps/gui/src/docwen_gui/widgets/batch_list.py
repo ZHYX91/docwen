@@ -901,12 +901,14 @@ class BatchEntryItemWidget(QWidget):
                 except RuntimeError:
                     return
                 if self._list_widget is not None:
-                    self._list_widget.doItemsLayout()
+                    # Resize callbacks update sibling cards too. Let Qt
+                    # coalesce their hints after this stack has unwound.
+                    self._list_widget.scheduleDelayedItemsLayout()
                 return
         try:
             self._list_item.setSizeHint(self.sizeHint())
             if self._list_widget is not None:
-                self._list_widget.doItemsLayout()
+                self._list_widget.scheduleDelayedItemsLayout()
         except RuntimeError:
             return
 
