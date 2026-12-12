@@ -28,6 +28,7 @@ from tools.run_lease import (
     PRODUCTION_BUILD_OWNER,
     PRODUCTION_OUTPUT_KIND,
     PRODUCTION_OUTPUT_LEASE,
+    STATES,
     manual_retention_observation,
     remove_owned_readonly_file,
 )
@@ -36,6 +37,7 @@ from tools.workspace_root import WORKSPACE_ROOT_ENV as _WORKSPACE_ROOT_ENV
 from tools.workspace_root import is_governed_workspace_root, registered_repositories, resolve_workspace_root
 
 LEASE_NAME = ".docwen-temp-lease.json"
+PRODUCTION_WORK_KIND = "production-build-work"
 PLAN_SCHEMA = "docwen.housekeeping-plan.v1"
 WORKSPACE_ROOT_ENV = _WORKSPACE_ROOT_ENV
 DEFAULT_FAILURE_TTL = timedelta(hours=72)
@@ -373,7 +375,14 @@ def _owned_dangling_link(path: Path, metadata: os.stat_result, lease: dict[str, 
     return {"target": str(target), "rawTarget": raw, "tag": tag, "dangling": True}
 
 
-def _nested_output_recovery(path: Path) -> bool:
+def _production_identity(lease: object) -> bool:
+    return isinstance(lease, dict) and (
+        lease.get("owner") == PRODUCTION_BUILD_OWNER
+        or lease.get("kind") in (PRODUCTION_WORK_KIND, PRODUCTION_OUTPUT_KIND)
+    )
+
+
+def _production_record(path: Path, *, recovery: bool = False) -> bool:
     """Recognize a production hold inside leased data, never grant authority from it."""
     metadata = os.lstat(_windows_extended_path(path))
     if _is_link_or_reparse(metadata) or not stat.S_ISREG(metadata.st_mode):
@@ -382,9 +391,10 @@ def _nested_output_recovery(path: Path) -> bool:
         try:
             record = json.load(stream)
         except (ValueError, RecursionError):
-            return False  # Nested QA fixtures are payload.
-    lease = record.get("lease") if isinstance(record, dict) else None
-    return isinstance(lease, dict) and lease.get("kind") == PRODUCTION_OUTPUT_KIND
+            # Existing QA fixtures include arbitrary text in recovery files.
+            # A partially written lease marker cannot exclude a running build.
+            return not recovery
+    return _production_identity(record.get("lease") if recovery and isinstance(record, dict) else record)
 
 
 def _snapshot_tree(root: Path) -> dict[str, Any]:
@@ -432,19 +442,24 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
     ):
         current_path = _logical_path(current)
         owned_run = next((owned_runs[parent] for parent in current_path.parents if parent in owned_runs), None)
-        # Ordinary nested temp markers can be test fixtures. A production
-        # output has its own lifetime even inside another leased directory.
-        names = directories + files
-        if PRODUCTION_OUTPUT_LEASE in names or (owned_run is None and LEASE_NAME in names):
+        # QA fixtures are payload, but a build's work and output retain independent ownership.
+        names = {os.path.normcase(name) for name in directories + files}
+        if PRODUCTION_OUTPUT_LEASE in names or (
+            LEASE_NAME in names and (owned_run is None or _production_record(current_path / LEASE_NAME))
+        ):
             if PRODUCTION_OUTPUT_LEASE in names and LEASE_NAME in names:
                 raise HousekeepingError(f"conflicting_lease_markers:{current_path}")
             marker = current_path / (PRODUCTION_OUTPUT_LEASE if PRODUCTION_OUTPUT_LEASE in names else LEASE_NAME)
             owned_run = _snapshot_lease(marker, root=absolute_root)
+            if _production_identity(owned_run):
+                _assert_no_pending_run_recovery(current_path)
             owned_runs[current_path] = owned_run
             lease_marker_paths.append(marker)
         # A failed cleanup can remove the marker before writing sibling evidence.
         for name in names:
-            if name.endswith(".recovery.json") and (owned_run is None or _nested_output_recovery(current_path / name)):
+            if name.endswith(".recovery.json") and (
+                owned_run is None or _production_record(current_path / name, recovery=True)
+            ):
                 raise HousekeepingError(f"pending_run_recovery:{current_path / name}")
         safe_directories: list[str] = []
         for name in sorted(directories):
@@ -558,16 +573,21 @@ def _snapshot_lease(marker: Path, *, root: Path) -> dict[str, Any]:
     owner = payload.get("owner")
     if not isinstance(owner, str) or not owner.startswith("docwen."):
         raise HousekeepingError(f"foreign_lease_owner:{marker}")
-    if marker.name == PRODUCTION_OUTPUT_LEASE:
+    is_output = marker.name == PRODUCTION_OUTPUT_LEASE
+    if is_output or _production_identity(payload):
+        expected_kind = PRODUCTION_OUTPUT_KIND if is_output else PRODUCTION_WORK_KIND
+        allowed_states = ("active", "retained-cleanup-failure") if is_output else STATES
         if (
             owner != PRODUCTION_BUILD_OWNER
-            or payload.get("kind") != PRODUCTION_OUTPUT_KIND
+            or payload.get("kind") != expected_kind
             or metadata.st_nlink != 1
             or type(payload.get("pid")) is not int
             or payload["pid"] <= 0
-            or payload.get("state") not in ("active", "retained-cleanup-failure")
+            or not isinstance(payload.get("state"), str)
+            or payload["state"] not in allowed_states
         ):
-            raise HousekeepingError(f"invalid_production_output_lease:{marker}")
+            role = "output" if is_output else "work"
+            raise HousekeepingError(f"invalid_production_{role}_lease:{marker}")
         _created_at(payload)
     lease_root = marker.parent.resolve(strict=True)
     if payload.get("root") != str(lease_root):
@@ -673,9 +693,18 @@ def _classify_target(
     if _is_within(absolute_target, repository_root):
         if not clean_dependencies or absolute_target.name not in DEPENDENCY_DIRECTORY_NAMES:
             raise HousekeepingError(f"repository_target_requires_clean_deps:{absolute_target}")
-        if absolute_target == repository_root:
-            raise HousekeepingError(f"repository_root_forbidden:{absolute_target}")
-        return "clean-deps", repository_root
+        repository = next((parent for parent in absolute_target.parents if parent.parent == repository_root), None)
+        if repository is None or repository not in registered_repositories(workspace):
+            raise HousekeepingError(f"unregistered_repository_dependency:{absolute_target}")
+        try:
+            git_metadata = (repository / ".git").lstat()
+        except FileNotFoundError as error:
+            raise HousekeepingError(f"repository_checkout_required:{repository}") from error
+        if _is_link_or_reparse(git_metadata) or not (
+            stat.S_ISDIR(git_metadata.st_mode) or stat.S_ISREG(git_metadata.st_mode)
+        ):
+            raise HousekeepingError(f"repository_checkout_required:{repository}")
+        return "clean-deps", repository
     for managed_root in _managed_roots(workspace):
         if _is_within(absolute_target, managed_root):
             if absolute_target == managed_root:
@@ -697,15 +726,25 @@ def _validate_target_chain(target: Path, *, boundary: Path) -> None:
         raise HousekeepingError(f"target_chain_linked_or_reparse:{target}")
     # A child-only snapshot cannot bind an ancestor's marker or recovery hold.
     for parent in target.parents:
-        if parent == boundary:
-            break
-        _assert_no_pending_run_recovery(parent)
+        if parent != boundary:
+            _assert_no_pending_run_recovery(parent)
         marker = parent / PRODUCTION_OUTPUT_LEASE
         try:
             marker.lstat()
         except FileNotFoundError:
-            continue
-        raise HousekeepingError(f"production_output_subtree:{target}:{marker}")
+            pass
+        else:
+            raise HousekeepingError(f"production_output_subtree:{target}:{marker}")
+        work_marker = parent / LEASE_NAME
+        try:
+            work_marker.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if _production_record(work_marker):
+                raise HousekeepingError(f"production_work_subtree:{target}:{work_marker}")
+        if parent == boundary:
+            break
 
 
 def _assert_no_pending_run_recovery(root: Path) -> None:
@@ -747,6 +786,9 @@ def _entry_for_target(
     for lease in identity["leases"]:
         if _lease_process_alive(lease):
             raise HousekeepingError(f"lease_process_alive:{absolute_target}:{lease.get('pid')}")
+    for lease in identity["leases"]:
+        if source == "lease-policy" and lease["kind"] == PRODUCTION_WORK_KIND and lease["path"] != LEASE_NAME:
+            raise HousekeepingError(f"nested_production_work_requires_review:{absolute_target}")
         if source == "lease-policy" and lease["kind"] == PRODUCTION_OUTPUT_KIND:
             raise HousekeepingError(f"production_output_requires_review:{absolute_target}")
     return {

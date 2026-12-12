@@ -75,6 +75,70 @@ def test_live_production_output_blocks_direct_parent_and_child_plans(tmp_path, m
     output.verify()
 
 
+@pytest.mark.parametrize("managed", ["temp", "build"])
+def test_production_work_is_protected_inside_nested_leases(tmp_path, managed, monkeypatch):
+    from scripts.release import build_production_candidate as production
+
+    _, workspace = _workspace(tmp_path.resolve())
+    outer = workspace / managed / "outer"
+    _lease(outer, created_at=datetime.now(UTC), state="completed-success")
+    work = production._BuildLease.create(outer / "work", kind="production-build-work")
+    inner = production._BuildLease.create(work.root / "stage" / "inner", kind="production-build-work")
+    source = inner.root / "source"
+    source.mkdir()
+    for target in (outer, work.root):
+        with pytest.raises(workspace_cleanup.HousekeepingError, match="lease_process_alive"):
+            workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[target], reason="test")
+    for target in (work.root / "stage", inner.root, source):
+        with pytest.raises(workspace_cleanup.HousekeepingError, match="production_work_subtree"):
+            workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[target], reason="test")
+    assert not workspace_cleanup.create_plan(workspace_root=workspace)["entries"]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(process_identity, "observe", lambda pid: process_identity.ProcessObservation(False))
+        automatic = workspace_cleanup.create_plan(workspace_root=workspace)
+        assert not automatic["entries"]
+        assert "nested_production_work_requires_review" in automatic["observations"]["skipped"][0]["reason"]
+        plan = workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[outer], reason="test")
+        (entry,) = plan["entries"]
+        assert {lease["path"] for lease in entry["identity"]["leases"]} == {
+            marker.relative_to(outer).as_posix()
+            for marker in (outer / workspace_cleanup.LEASE_NAME, work.marker, inner.marker)
+        }
+        workspace_cleanup._revalidate_entry(entry, workspace=workspace)
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="lease_process_alive"):
+        workspace_cleanup._revalidate_entry(entry, workspace=workspace)
+    work.verify()
+    inner.verify()
+
+
+def test_nested_work_marker_holds_unreadable_sibling_recovery(tmp_path):
+    from scripts.release import build_production_candidate as production
+
+    _, workspace = _workspace(tmp_path.resolve())
+    outer = workspace / "temp" / "outer"
+    _lease(outer, created_at=datetime.now(UTC), state="completed-success")
+    work = production._BuildLease.create(outer / "work", kind="production-build-work")
+    work.root.with_suffix(".recovery.json").write_text("unreconciled")
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="pending_run_recovery"):
+        workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[outer], reason="test")
+    work.verify()
+
+
+def test_child_plan_rechecks_production_work_marker_on_ancestor(tmp_path):
+    from tools.run_lease import lease_payload
+
+    _, workspace = _workspace(tmp_path.resolve())
+    work = workspace / "build" / "work"
+    child = work / "source" / "files"
+    child.mkdir(parents=True)
+    plan = workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[child], reason="test")
+    payload = lease_payload(work, owner=workspace_cleanup.PRODUCTION_BUILD_OWNER, kind="production-build-work")
+    (work / workspace_cleanup.LEASE_NAME).write_text(json.dumps(payload))
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="production_work_subtree"):
+        workspace_cleanup._revalidate_entry(plan["entries"][0], workspace=workspace)
+
+
 def test_production_lease_process_and_marker_identity_rechecked_before_retirement(tmp_path, monkeypatch):
     from scripts.release import build_production_candidate as production
 
@@ -114,19 +178,26 @@ def test_child_plan_cannot_bypass_lost_production_marker_recovery(tmp_path):
         workspace_cleanup._revalidate_entry(plan["entries"][0], workspace=workspace)
 
 
-def test_nested_production_recovery_holds_an_otherwise_eligible_outer_lease(tmp_path):
+@pytest.mark.parametrize("kind", ["production-build-work", "partial-production-output"])
+def test_nested_production_recovery_holds_an_otherwise_eligible_outer_lease(tmp_path, kind):
     from scripts.release import build_production_candidate as production
 
     _, workspace = _workspace(tmp_path.resolve())
     group = workspace / "build" / "outer"
     _lease(group, created_at=datetime.now(UTC), state="completed-success")
-    output = production._BuildLease.create(group / "output", kind="partial-production-output")
+    output = production._BuildLease.create(group / "nested" / "output", kind=kind)
+    child = output.root / "source"
+    child.mkdir()
     output.marker.unlink()
+    plan = workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[group], reason="test")
     output.record_recovery(
         OSError("build failure"), "cleanup-recording", outcome="retained-failure", recording_error=OSError("locked")
     )
+    for target in (group, output.root, child):
+        with pytest.raises(workspace_cleanup.HousekeepingError, match="pending_run_recovery"):
+            workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[target], reason="test")
     with pytest.raises(workspace_cleanup.HousekeepingError, match="pending_run_recovery"):
-        workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[group], reason="test")
+        workspace_cleanup._revalidate_entry(plan["entries"][0], workspace=workspace)
     assert not workspace_cleanup.create_plan(workspace_root=workspace)["entries"]
 
 
@@ -472,6 +543,12 @@ def test_protected_and_repository_targets_are_not_normal_housekeeping(tmp_path: 
             reason="forbidden",
         )
 
+    (repository / ".git").mkdir()
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="unregistered_repository_dependency"):
+        workspace_cleanup.create_plan(workspace_root=workspace, clean_dependency_targets=(dependency,))
+    (workspace / "workspace.json").write_text(
+        json.dumps({"schema": "docwen.workspace.v1", "repositories": ["repos/docwen"]})
+    )
     plan = workspace_cleanup.create_plan(
         workspace_root=workspace,
         clean_dependency_targets=(dependency,),
@@ -484,6 +561,35 @@ def test_protected_and_repository_targets_are_not_normal_housekeeping(tmp_path: 
             workspace_root=workspace,
             clean_dependency_targets=(repository / "src",),
         )
+
+
+def test_dependency_plans_bind_registered_checkout_and_recheck_membership(tmp_path: Path) -> None:
+    engineering = tmp_path.resolve()
+    core, openclaw, dsh = [engineering / "repos" / name for name in ("docwen", "docwen-openclaw", "docwen-dsh")]
+    for repository in (core, openclaw, dsh):
+        (repository / ".git").mkdir(parents=True)
+    workspace = workspace_root.initialize_workspace(engineering / "runtime", [core, openclaw])
+    valid = openclaw / "packages" / "app" / "node_modules"
+    foreign = dsh / "node_modules"
+    for path in (valid, foreign):
+        path.mkdir(parents=True)
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="unregistered_repository_dependency"):
+        workspace_cleanup.create_plan(workspace_root=workspace, clean_dependency_targets=[valid, foreign])
+    plan = workspace_cleanup.create_plan(workspace_root=workspace, clean_dependency_targets=[valid])
+    (entry,) = plan["entries"]
+    assert entry["allowedBoundary"] == str(openclaw)
+    workspace_cleanup._revalidate_entry(entry, workspace=workspace)
+    checkout_marker = openclaw / ".git"
+    checkout_marker.rename(openclaw / "missing-checkout")
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="repository_checkout_required"):
+        workspace_cleanup._revalidate_entry(entry, workspace=workspace)
+    (openclaw / "missing-checkout").rename(checkout_marker)
+    (workspace / "workspace.json").write_text(
+        json.dumps({"schema": "docwen.workspace.v2", "repositories": ["repos/docwen"]})
+    )
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="unregistered_repository_dependency"):
+        workspace_cleanup._revalidate_entry(entry, workspace=workspace)
+    assert valid.is_dir() and foreign.is_dir()
 
 
 def test_managed_dependency_requires_explicit_clean_deps_and_is_not_auto_planned(tmp_path: Path) -> None:
