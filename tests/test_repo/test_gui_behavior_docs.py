@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,10 @@ def test_gui_capabilities_point_to_current_automated_owners() -> None:
     batch = next(line for line in capabilities.splitlines() if line.startswith("| FEAT-GUI-017 |"))
 
     assert "main_window.py" in shortcut
-    assert "test_main_window_features.py" in shortcut
+    references = re.findall(r"\btest_[\w*]+\.py\b", shortcut)
+    assert any(reference.startswith("test_main_window_features") for reference in references)
+    for reference in references:
+        assert read_source_text(ROOT / "packages/apps/gui/tests" / reference)
     assert shortcut.endswith("| verified |")
     assert "batch_list" in batch
     assert "conversion_panel" in batch

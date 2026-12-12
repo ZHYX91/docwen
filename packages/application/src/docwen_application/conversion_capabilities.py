@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -22,8 +23,11 @@ from docwen_application.conversion_contracts import (
     IMAGES_MERGE_TO_TIFF_CAPABILITY_ID,
     JPEG_MEDIA_TYPE,
     JSON_MEDIA_TYPE,
+    MARKDOWN_ANALYZE_CAPABILITY_ID,
+    MARKDOWN_BOUND_TO_DOCX_CAPABILITY_ID,
     MARKDOWN_MEDIA_TYPE,
     MARKDOWN_NUMBERING_CAPABILITY_ID,
+    MARKDOWN_RESOURCE_REQUESTS_MEDIA_TYPE,
     MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID,
     MARKDOWN_TABLES_TO_CSV_CAPABILITY_ID,
     MARKDOWN_TO_DOCX_CAPABILITY_ID,
@@ -49,11 +53,13 @@ from docwen_application.conversion_contracts import (
     XLSX_TO_MARKDOWN_CAPABILITY_ID,
     XPS_MEDIA_TYPE,
     XPS_TO_MARKDOWN_CAPABILITY_ID,
+    ConversionServiceError,
     InputShape,
     InputSlot,
     OutputShape,
 )
 from docwen_core.docx_styles import SHIPPED_STYLE_LOCALES
+from docwen_core.export_semantics import resolve_ocr_placement
 from docwen_core.formats import (
     CATEGORY_DOCUMENT,
     CATEGORY_IMAGE,
@@ -63,11 +69,20 @@ from docwen_core.formats import (
     CATEGORY_SPREADSHEET,
 )
 from docwen_core.links.declared_resources import MARKDOWN_RESOURCE_BINDINGS_SCHEMA
+from docwen_core.markdown_analysis import (
+    BINDING_SCHEMA,
+    MAX_REQUESTS,
+    MAX_SEGMENTS,
+    MAX_SOURCE_BYTES,
+    MAX_TARGET_LENGTH,
+)
 from docwen_core.markdown_extensions import MARKDOWN_EXTENSIONS_OPTIONS_SCHEMA
 from docwen_core.models.resolved_numbering import (
     NUMBERING_EXPORT_PLAN_MEDIA_TYPE,
     RESOLVED_DOCUMENT_MEDIA_TYPE,
 )
+from docwen_core.options import TABLE_MERGE_MODES
+from docwen_core.page_selection import MAX_PDF_SPLIT_PAGES
 
 
 def _strict_options(properties: dict[str, Any], *, required: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -80,9 +95,18 @@ def _strict_options(properties: dict[str, Any], *, required: tuple[str, ...] = (
     }
 
 
-_PHYSICAL_PAGE_OCR_COMMON_PROPERTIES: dict[str, Any] = {
+# Shared by capability projection and request construction, in opposite directions.
+MARKDOWN_RESOURCE_OPTIONS = (
+    ("recognize_text", "to_md_enable_ocr"),
+    ("preserve_resources", "to_md_keep_images"),
+)
+_RESOURCE_DEFAULTS = {
     "recognize_text": {"type": "boolean", "default": False},
     "preserve_resources": {"type": "boolean", "default": True},
+}
+
+_PHYSICAL_PAGE_OCR_COMMON_PROPERTIES: dict[str, Any] = {
+    **_RESOURCE_DEFAULTS,
     "recognize_tables": {"type": "boolean"},
     "ocr_language": {
         "type": "string",
@@ -310,12 +334,12 @@ _DOCX_TO_MARKDOWN_OPTIONS = _strict_options(
             for key, value in _XLSX_TO_MARKDOWN_OPTIONS["properties"].items()
             if key not in {"to_md_enable_ocr", "to_md_keep_images"}
         },
-        "recognize_text": {"type": "boolean", "default": False},
-        "preserve_resources": {"type": "boolean", "default": True},
+        **_RESOURCE_DEFAULTS,
         "ocr_placement": {
             "type": "string",
             "enum": ["image_md", "main_md"],
             "default": "main_md",
+            "description": "Use main_md with Base64 images.",
         },
         # Omitted numbering options inherit the request's document settings.
         "remove_numbering": {"type": "boolean"},
@@ -382,8 +406,9 @@ _PDF_SPLIT_PARTITION_OPTIONS = _strict_options(
         "pages": {
             "type": "array",
             "minItems": 1,
+            "maxItems": MAX_PDF_SPLIT_PAGES,
             "uniqueItems": True,
-            "items": {"type": "integer", "minimum": 1},
+            "items": {"type": "integer", "minimum": 1, "maximum": MAX_PDF_SPLIT_PAGES},
         }
     },
     required=("pages",),
@@ -394,7 +419,7 @@ _XLSX_MERGE_TABLES_OPTIONS = _strict_options(
     {
         "merge_mode": {
             "type": "string",
-            "enum": ["row", "col", "cell"],
+            "enum": list(TABLE_MERGE_MODES),
             "default": "cell",
         },
         "offset_range": {
@@ -446,52 +471,13 @@ class CapabilityBinding:
     minimum_inputs: int = 1
     optimization_id: str | None = None
 
+    declared_inputs: InputShape | None = None
+    resolve_options: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]] | None = None
+
     @property
     def input_shape(self) -> InputShape:
-        if self.capability_id == MARKDOWN_TO_DOCX_CAPABILITY_ID:
-            return InputShape(
-                slots=(
-                    InputSlot(
-                        role="neutral_document",
-                        kind="document",
-                        media_types=(RESOLVED_DOCUMENT_MEDIA_TYPE,),
-                        min_items=1,
-                        max_items=1,
-                    ),
-                    InputSlot(
-                        role="numbering_export_plan",
-                        kind="resource",
-                        media_types=(NUMBERING_EXPORT_PLAN_MEDIA_TYPE,),
-                        min_items=1,
-                        max_items=1,
-                    ),
-                )
-            )
-        if self.capability_id == MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID:
-            return InputShape(
-                slots=(
-                    InputSlot(
-                        role="source",
-                        kind="document",
-                        media_types=(MARKDOWN_MEDIA_TYPE,),
-                        min_items=1,
-                        max_items=1,
-                    ),
-                    InputSlot(
-                        role="linked_resource",
-                        kind="resource",
-                        media_types=(
-                            PNG_MEDIA_TYPE,
-                            JPEG_MEDIA_TYPE,
-                            GIF_MEDIA_TYPE,
-                            BMP_MEDIA_TYPE,
-                            WEBP_MEDIA_TYPE,
-                        ),
-                        min_items=0,
-                        max_items=None,
-                    ),
-                )
-            )
+        if self.declared_inputs is not None:
+            return self.declared_inputs
         source_kind: Literal["document", "resource"] = (
             "document" if self.input_category in {CATEGORY_DOCUMENT, CATEGORY_MARKDOWN} else "resource"
         )
@@ -506,9 +492,52 @@ class CapabilityBinding:
         return InputShape(slots=(source,))
 
 
+def _resolve_markdown_export(provided: dict[str, Any], effective: dict[str, Any]) -> dict[str, Any]:
+    """Resolve inherited placement while rejecting conflicting caller choices."""
+    enabled = effective.get("recognize_text", effective.get("to_md_enable_ocr"))
+    if effective.get("recognize_tables") is True and not enabled:
+        raise ConversionServiceError(
+            "invalid_request",
+            "option_value_invalid",
+            "Table recognition requires text recognition.",
+            details={"option_key": "recognize_tables"},
+        )
+    if "ocr_placement" not in effective:
+        return effective
+    placement = resolve_ocr_placement(effective["image_mode"], effective["ocr_placement"])
+    if "ocr_placement" in provided and provided["ocr_placement"] != placement:
+        raise ConversionServiceError(
+            "invalid_request",
+            "option_value_invalid",
+            "Base64 images require OCR text in the primary Markdown document.",
+            details={"option_key": "ocr_placement"},
+        )
+    return {**effective, "ocr_placement": placement}
+
+
+_RESOLVED_INPUTS = InputShape(
+    slots=(
+        InputSlot("neutral_document", "document", (RESOLVED_DOCUMENT_MEDIA_TYPE,), 1, 1),
+        InputSlot("numbering_export_plan", "resource", (NUMBERING_EXPORT_PLAN_MEDIA_TYPE,), 1, 1),
+    )
+)
+_MARKDOWN_INPUTS = InputShape(
+    slots=(
+        InputSlot("source", "document", (MARKDOWN_MEDIA_TYPE,), 1, 1),
+        InputSlot(
+            "linked_resource",
+            "resource",
+            (PNG_MEDIA_TYPE, JPEG_MEDIA_TYPE, GIF_MEDIA_TYPE, BMP_MEDIA_TYPE, WEBP_MEDIA_TYPE),
+            0,
+        ),
+    )
+)
+
+
 CAPABILITY_BINDINGS = (
     CapabilityBinding(
         capability_id=MARKDOWN_TO_DOCX_CAPABILITY_ID,
+        declared_inputs=_RESOLVED_INPUTS,
         input_media_type=RESOLVED_DOCUMENT_MEDIA_TYPE,
         input_format="markdown",
         input_category=CATEGORY_MARKDOWN,
@@ -520,6 +549,7 @@ CAPABILITY_BINDINGS = (
     ),
     CapabilityBinding(
         capability_id=MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID,
+        declared_inputs=_MARKDOWN_INPUTS,
         input_media_type=MARKDOWN_MEDIA_TYPE,
         input_format="markdown",
         input_category=CATEGORY_MARKDOWN,
@@ -550,6 +580,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_DOCX_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
         limitations=_DOCUMENT_SEMANTICS_MACHINE_LIMITATIONS,
     ),
     CapabilityBinding(
@@ -563,6 +594,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_MARKUP_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
     ),
     CapabilityBinding(
         capability_id=ENEX_TO_MARKDOWN_CAPABILITY_ID,
@@ -575,6 +607,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_MARKUP_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
     ),
     CapabilityBinding(
         capability_id=PDF_TO_MARKDOWN_CAPABILITY_ID,
@@ -587,6 +620,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_PHYSICAL_PAGE_OCR_SHAPE,
         bundle_profile="physical_page_ocr",
         options_schema=_FIXED_LAYOUT_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
         limitations=_PHYSICAL_PAGE_OCR_LIMITATIONS,
     ),
     CapabilityBinding(
@@ -600,6 +634,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_PHYSICAL_PAGE_OCR_SHAPE,
         bundle_profile="physical_page_ocr",
         options_schema=_FIXED_LAYOUT_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
         limitations=_PHYSICAL_PAGE_OCR_LIMITATIONS,
     ),
     CapabilityBinding(
@@ -613,6 +648,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_PHYSICAL_PAGE_OCR_SHAPE,
         bundle_profile="physical_page_ocr",
         options_schema=_FIXED_LAYOUT_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
         limitations=_PHYSICAL_PAGE_OCR_LIMITATIONS,
     ),
     CapabilityBinding(
@@ -637,6 +673,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_XLSX_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
     ),
     CapabilityBinding(
         capability_id=PDF_TO_PNG_CAPABILITY_ID,
@@ -720,6 +757,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_PHYSICAL_PAGE_OCR_SHAPE,
         bundle_profile="physical_page_ocr",
         options_schema=_TIFF_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
         limitations=_PHYSICAL_PAGE_OCR_LIMITATIONS,
         dependency_ids=("python.pillow", "python.rapidocr"),
         project_runtime_limitations=False,
@@ -825,3 +863,88 @@ CAPABILITY_BINDINGS = (
 
 
 CAPABILITY_BY_ID = {binding.capability_id: binding for binding in CAPABILITY_BINDINGS}
+
+
+def _analysis_options(*, bound: bool) -> dict[str, Any]:
+    """Publish the closed Machine option vocabulary, without server-only snapshot metadata."""
+
+    def closed(**properties: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+
+    short_id = {"type": "string", "minLength": 1, "maxLength": 128}
+    digest = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    offset = {"type": "integer", "minimum": 0, "maximum": MAX_SOURCE_BYTES}
+    mandatory = ("markdown_extensions", "source_segments", "template_name")
+    properties = {
+        key: spec
+        for key, spec in _MARKDOWN_SOURCE_TO_DOCX_OPTIONS["properties"].items()
+        if key not in {"markdown_resource_bindings", "proofread"}
+    }
+    properties["markdown_extensions"] = closed(input=MARKDOWN_EXTENSIONS_OPTIONS_SCHEMA["properties"]["input"])
+    properties["source_segments"] = {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MAX_SEGMENTS,
+        "items": closed(id=short_id, range=closed(start=offset, end=offset), sha256=digest),
+    }
+    if bound:
+        mandatory += ("resource_bindings",)
+        properties["proofread"] = _MARKDOWN_SOURCE_TO_DOCX_OPTIONS["properties"]["proofread"]
+        # The wire vocabulary cannot express oneOf. The source-aware validator enforces
+        # the one legal alternative per occurrence, including order and complete coverage.
+        item = closed(
+            id=short_id,
+            input_id=short_id,
+            href={"type": "string", "minLength": 1, "maxLength": MAX_TARGET_LENGTH},
+            status={"type": "string", "const": "literal"},
+        )
+        item["required"] = ["id"]
+        properties["resource_bindings"] = closed(
+            schema={"type": "string", "const": BINDING_SCHEMA},
+            source=closed(
+                input_id=short_id,
+                sha256=digest,
+                encoding={"type": "string", "const": "utf-8"},
+                coordinate_system={"type": "string", "const": "unicode_code_point"},
+                offset_base={"type": "integer", "const": 0},
+                range_end={"type": "string", "const": "exclusive"},
+            ),
+            analysis_sha256=digest,
+            items={"type": "array", "maxItems": MAX_REQUESTS, "items": item},
+        )
+    return _strict_options(properties, required=mandatory)
+
+
+# Both operations use the Markdown writer's actual dependency chain. An injected
+# runtime must additionally implement the matching projection and writer.
+_SOURCE_DOCX = CAPABILITY_BY_ID[MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID]
+MARKDOWN_ANALYSIS_BINDINGS = (
+    CapabilityBinding(
+        capability_id=MARKDOWN_ANALYZE_CAPABILITY_ID,
+        operation="inspect",
+        input_media_type=MARKDOWN_MEDIA_TYPE,
+        input_format="markdown",
+        input_category=CATEGORY_MARKDOWN,
+        target_format="docx",
+        runtime_route_id=_SOURCE_DOCX.runtime_route_id,
+        output_media_type=MARKDOWN_RESOURCE_REQUESTS_MEDIA_TYPE,
+        options_schema=_analysis_options(bound=False),
+    ),
+    CapabilityBinding(
+        capability_id=MARKDOWN_BOUND_TO_DOCX_CAPABILITY_ID,
+        input_media_type=MARKDOWN_MEDIA_TYPE,
+        input_format="markdown",
+        input_category=CATEGORY_MARKDOWN,
+        target_format="docx",
+        runtime_route_id=_SOURCE_DOCX.runtime_route_id,
+        output_media_type=DOCX_MEDIA_TYPE,
+        declared_inputs=InputShape(
+            slots=(
+                _MARKDOWN_INPUTS.slots[0],
+                InputSlot("linked_resource", "resource", _MARKDOWN_INPUTS.slots[1].media_types, 0, 255),
+            )
+        ),
+        options_schema=_analysis_options(bound=True),
+        limitations=_DOCUMENT_SEMANTICS_MACHINE_LIMITATIONS,
+    ),
+)

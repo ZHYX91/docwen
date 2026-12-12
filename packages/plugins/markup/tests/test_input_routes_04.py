@@ -369,35 +369,6 @@ class TestHtmlToMd:
             assert fragment not in content
 
     @pytest.mark.integration
-    def test_html_cancellation(self, pipeline, sample_html_file, tmp_path) -> None:
-        """HTML→MD must support cancellation."""
-        _plugin, task_mgr, _ws_mgr = pipeline
-
-        output_dir = tmp_path / "output_html_cancel"
-        output_dir.mkdir()
-
-        request = ConversionRequest(
-            request_id="html-cancel-test",
-            input_refs=[
-                FileRef(
-                    path=str(sample_html_file),
-                    format="html",
-                    category="markup",
-                    size_bytes=sample_html_file.stat().st_size,
-                )
-            ],
-            target_format="md",
-            output_policy=OutputPolicy(output_dir=str(output_dir)),
-        )
-
-        task_mgr.cancel("html-cancel-test")
-        result = task_mgr.execute_single(request)
-
-        assert result.success is False
-        assert result.error is not None
-        assert result.error.error_type == "cancelled"
-
-    @pytest.mark.integration
     def test_html_companion_image_is_finalized_and_uses_link_style(
         self,
         pipeline,

@@ -70,6 +70,8 @@ class MarkdownInlineLink:
     target: str
     is_image: bool
     display_label: str | None = None
+    reference_label: str | None = None
+    reference_prefixes: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

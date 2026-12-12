@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from docwen_gui.path_identity import path_key
 
 from ._main_window_projection_binding_support import (
@@ -243,6 +245,30 @@ class TestRuntimeRequestBinding:
                 "options": {},
             }
         ]
+
+    def test_merge_pdf_uses_visible_mtime_order_until_reprojected(self, window, tmp_path, monkeypatch) -> None:
+        first, second = tmp_path / "a.pdf", tmp_path / "b.pdf"
+        for index, path in enumerate((first, second)):
+            path.write_bytes(b"%PDF-1.4\n")
+            os.utime(path, (1700000000, 1700000000 + index))
+        vm = window._batch_list_vm
+        paths, failed = vm.add_files([str(first), str(second)])
+        assert not failed and len(paths) == 2
+        vm.set_sort_state("mtime")
+        window._conversion_panel_vm.set_file_info("layout", "pdf", file_path=str(first), ui_mode="batch")
+        model = window._batch_list._tabs["layout"].projection
+        calls = []
+        monkeypatch.setattr(window._workflow, "aggregate", lambda **kwargs: calls.append(kwargs["file_paths"]))
+
+        os.utime(first, (1700000100, 1700000100))
+        assert list(model.rows) == paths
+        window._conversion_panel._merge_pdfs_button.click()
+        assert calls == [paths]
+
+        vm.set_sort_state("mtime")
+        assert list(model.rows) == paths[::-1]
+        window._conversion_panel._merge_pdfs_button.click()
+        assert calls == [paths, paths[::-1]]
 
     def test_conversion_panel_merge_tables_button_starts_aggregate_execution(
         self, window, tmp_path, monkeypatch

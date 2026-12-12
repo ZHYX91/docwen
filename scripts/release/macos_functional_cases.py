@@ -36,6 +36,13 @@ def identity(path: Path) -> dict[str, Any]:
     return {"bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
+def input_fingerprint(path: Path) -> tuple[int, int, int, dict[str, Any]]:
+    """Equal bytes alone must not hide replacement of an original document."""
+    require(path.is_file() and not path.is_symlink(), "plain input file required")
+    metadata = path.stat()
+    return metadata.st_dev, metadata.st_ino, metadata.st_mtime_ns, identity(path)
+
+
 def make_inputs(root: Path, repo: Path) -> dict[str, Path]:
     root.mkdir()
     inputs = {suffix: root / f"中文 sample.{suffix}" for suffix in ("md", "docx", "xlsx", "csv", "rtf", "pptx")}

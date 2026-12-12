@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
@@ -43,8 +44,15 @@ class YamlLinkProjection:
     """Only issued link tokens become hyperlinks; all other text stays literal."""
 
     def __init__(
-        self, source: str, config: LinkRuntimeConfig, *, declared_inputs: bool = False, navigation_links: Any = None
+        self,
+        source: str,
+        config: LinkRuntimeConfig,
+        *,
+        declared_inputs: bool = False,
+        navigation_links: Any = None,
+        bound_links: Callable[[str, Callable[[str, str], str]], str] | None = None,
     ) -> None:
+        self.bound_links = bound_links
         self.navigation_links = navigation_links
         self.source = source
         self.config = config
@@ -59,6 +67,9 @@ class YamlLinkProjection:
             return type(value)(self.project(item) for item in value)
         if not isinstance(value, str):
             return value
+        if self.bound_links is not None:
+            # Bound Wiki aliases already contain literal display text.
+            value = self.bound_links(value, self._issue_link)
         if self.declared_inputs:
             reject_declared_input_link_lookups(value, wiki_mode=self.config.non_embed_wiki_mode)
         return project_field_links(
@@ -83,9 +94,11 @@ class YamlLinkProjection:
         return self._link(label, target)
 
     def _link(self, label: str, target: str) -> str:
-        visible = plain_link_label(label)
+        return self._issue_link(plain_link_label(label) or label, target)
+
+    def _issue_link(self, visible: str, target: str) -> str:
         token = f"{self.prefix}N{len(self.links)}END"
-        self.links[token] = (visible or label, target)
+        self.links[token] = (visible, target)
         return token
 
     def plain(self, value: Any) -> Any:
@@ -132,14 +145,14 @@ class YamlLinkProjection:
                     label, target = self.links[token]
                     before = len(parent)
                     navigation = self.navigation_links.resolve(target) if self.navigation_links is not None else None
-                    if navigation is not None and navigation[0] is None:
-                        paragraph.add_run(navigation[1])
+                    if navigation is not None and navigation.anchor is None:
+                        paragraph.add_run(navigation.fallback_text)
                     else:
                         add_hyperlink(
                             paragraph,
                             target,
                             text=label,
-                            internal_anchor=navigation[0] if navigation is not None else None,
+                            internal_anchor=navigation.anchor if navigation is not None else None,
                             internal_target_hint=self.navigation_links.hints.get(target)
                             if self.navigation_links is not None
                             else None,

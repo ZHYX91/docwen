@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import replace
-from typing import Any
 
 from docwen_application.controller import CapabilityUnavailableError
-from docwen_application.conversion_capabilities import CAPABILITY_BINDINGS, CAPABILITY_BY_ID, CapabilityBinding
+from docwen_application.conversion_capabilities import (
+    CAPABILITY_BINDINGS,
+    CAPABILITY_BY_ID,
+    MARKDOWN_RESOURCE_OPTIONS,
+    CapabilityBinding,
+)
 from docwen_application.conversion_contracts import DOCX_TO_MARKDOWN_CAPABILITY_ID
 from docwen_application.conversion_routes import resolve_conversion_route_plan
 from docwen_application.optimization_catalog import OptimizationCatalog
@@ -19,7 +22,6 @@ _DOCUMENT_SOURCES = ("docx", "doc", "wps", "rtf", "odt")
 
 def composed_capability_bindings(
     catalog: OptimizationCatalog,
-    raw_routes: Mapping[str, dict[str, Any]],
 ) -> tuple[CapabilityBinding, ...]:
     """Bind supported Bundle shapes to real optimizer declarations.
 
@@ -50,8 +52,7 @@ def composed_capability_bindings(
             )
             if plan is None or not any(binding.route_id == plan.final_route.id for binding in resource.bindings):
                 continue
-            route = raw_routes[plan.final_route.id]
-            schema = route.get("options_schema")
+            schema = plan.final_route.options_schema
             if (
                 not isinstance(schema, dict)
                 or schema.get("type") != "object"
@@ -65,10 +66,7 @@ def composed_capability_bindings(
                 )
             options_schema = deepcopy(schema)
             properties = options_schema["properties"]
-            for internal, public in (
-                ("to_md_enable_ocr", "recognize_text"),
-                ("to_md_keep_images", "preserve_resources"),
-            ):
+            for public, internal in MARKDOWN_RESOURCE_OPTIONS:
                 if internal in properties:
                     if public in properties:
                         raise CapabilityUnavailableError(
@@ -88,6 +86,7 @@ def composed_capability_bindings(
                     input_media_type=get_media_type(source),
                     runtime_route_id=plan.final_route.id,
                     action_name=resource.action_name,
+                    # Keep the optimizer's declared keys and inherit the document export OCR rules.
                     options_schema=options_schema,
                     output_shape=replace(
                         base.output_shape, relation_types=(*base.output_shape.relation_types, "attachment_of")

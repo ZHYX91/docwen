@@ -4,6 +4,9 @@ title: "[Feature]: "
 labels:
   - enhancement
 body:
+  - type: markdown
+    attributes:
+      value: This form is public. Use the [private reporting form](https://github.com/ZHYX91/docwen/security/advisories/new) for sensitive matters.
   - type: textarea
     id: problem
     attributes:

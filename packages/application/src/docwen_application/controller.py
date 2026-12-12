@@ -704,6 +704,23 @@ class ApplicationController:
         if len(group_requests) != len(request.input_refs) or not group_requests:
             raise ValueError("document-group batch must align one frozen group to each parent source")
 
+        from docwen_application.postprocessing import validate_document_source_options
+
+        validate_document_source_options((ref.format for ref in request.input_refs), request.options)
+        for index, (parent_source, frozen_group) in enumerate(zip(request.input_refs, group_requests, strict=True)):
+            if index in frozen_invalid_indices:
+                continue
+            group_sources = [ref for ref in frozen_group.input_refs if ref.input_role in {"source", "neutral_document"}]
+            if (
+                len(group_sources) != 1
+                or group_sources[0].path != parent_source.path
+                or group_sources[0].format != parent_source.format
+                or frozen_group.target_format != request.target_format
+                or frozen_group.action_name != request.action_name
+                or frozen_group.options != request.options
+            ):
+                raise ValueError("document-group batch child does not match its parent source, route or options")
+
         parent_config = deepcopy(getattr(request, "config_snapshot", {}))
         if not parent_config and self._config_port is not None:
             captured = cast(object, self._config_port.snapshot())
@@ -734,21 +751,10 @@ class ApplicationController:
                     )
                     continue
 
-                group_sources = [
-                    ref for ref in frozen_group.input_refs if ref.input_role in {"source", "neutral_document"}
-                ]
-                if (
-                    len(group_sources) != 1
-                    or group_sources[0].path != parent_source.path
-                    or frozen_group.target_format != request.target_format
-                    or frozen_group.action_name != request.action_name
-                ):
-                    raise ValueError("document-group batch child does not match its parent source or route")
-
                 child = replace(
                     frozen_group,
                     request_id=task_id,
-                    options=deepcopy(request.options),
+                    options=deepcopy(frozen_group.options),
                     output_policy=request.output_policy.for_input(parent_source.path),
                     config_snapshot=deepcopy(request.config_snapshot),
                     manifest_context=None,
@@ -1013,6 +1019,7 @@ class ApplicationController:
                         staging_dir=str(staging_dir),
                         cancel=cancellation,
                         backend_priority=backend_priority,
+                        expected_source_sha256=ref.metadata.get("machine_input_sha256"),
                     )
                 cleanup_diagnostics = (
                     [

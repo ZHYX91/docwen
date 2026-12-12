@@ -7,8 +7,11 @@ JSON projection, schema identity, or wire representation.
 from __future__ import annotations
 
 import re
+import sys
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import Literal
+from types import MappingProxyType
+from typing import Literal, Never, cast, get_args
 from urllib.parse import urlsplit
 
 type SemanticLevel = Literal["info", "warning", "error"]
@@ -38,10 +41,49 @@ class SemanticDiagnostic:
 
 
 @dataclass(frozen=True, slots=True)
+class SemanticMarkdownSource:
+    """Half-open scalar offsets into the original snapshot, before text transforms."""
+
+    input_id: str
+    sha256: str
+    start: int
+    end: int
+    definition_start: int | None = None
+    definition_end: int | None = None
+    projection: tuple[tuple[int, int], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticDocxSource:
+    """Part-relative structural address, never a fabricated text offset."""
+
+    input_id: str
+    sha256: str
+    part_uri: str
+    path: tuple[int, ...]
+    order: int
+    relationship_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticGeneratedSource:
+    """The enclosing node in the ownership index supplies the owner."""
+
+    reason: str
+
+
+type SemanticSource = SemanticMarkdownSource | SemanticDocxSource | SemanticGeneratedSource
+
+
+@dataclass(frozen=True, slots=True)
 class SemanticText:
     """Plain text inside a neutral paragraph."""
 
     value: str
+    style: str | None = None
+    bold: bool = False
+    italic: bool = False
+    source: SemanticSource | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +92,7 @@ class SemanticReference:
 
     target_id: str
     cached_result: str
+    source: SemanticSource | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,9 +109,81 @@ class SemanticCitationCluster:
     cluster_id: str
     items: tuple[SemanticCitationItem, ...]
     cached_result: str
+    source: SemanticSource | None = None
 
 
-type SemanticInline = SemanticText | SemanticReference | SemanticCitationCluster
+@dataclass(frozen=True, slots=True)
+class SemanticOCR:
+    """Recognition output is owned by the occurrence, outside its visible label."""
+
+    status: Literal["not_requested", "recognized", "empty", "failed", "cancelled"]
+    blocks: tuple[SemanticBlock, ...] = ()
+    diagnostic: SemanticDiagnostic | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticImage:
+    occurrence: int
+    alt: str = ""
+    resource_id: str | None = None
+    width: float | None = None
+    height: float | None = None
+    ocr: SemanticOCR | None = None
+    source: SemanticSource | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticLink:
+    kind: Literal["anchor", "external", "host"]
+    target: str
+    inlines: tuple[SemanticInline, ...]
+    source: SemanticSource | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticSpan:
+    kind: str
+    inlines: tuple[SemanticInline, ...]
+    source: SemanticSource | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticBreak:
+    source: SemanticSource | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticFormula:
+    value: str
+    source: SemanticSource | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticRawInline:
+    value: str
+    kind: str = "raw"
+    source: SemanticSource | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticBookmark:
+    name: str
+    boundary: Literal["start", "end"]
+    source: SemanticSource | None = None
+
+
+type SemanticInline = (
+    SemanticText
+    | SemanticReference
+    | SemanticCitationCluster
+    | SemanticLink
+    | SemanticSpan
+    | SemanticBreak
+    | SemanticFormula
+    | SemanticImage
+    | SemanticRawInline
+    | SemanticBookmark
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +191,38 @@ class SemanticParagraph:
     """A paragraph whose inline semantics do not depend on source grammar."""
 
     inlines: tuple[SemanticInline, ...]
+    heading_level: int | None = None
+    style: str | None = None
+    source: SemanticSource | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticListItem:
+    blocks: tuple[SemanticBlock, ...]
+    source: SemanticSource | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticList:
+    items: tuple[SemanticListItem, ...]
+    ordered: bool = False
+    start: int = 1
+    level: int = 0
+    numbering_id: str | None = None
+    source: SemanticSource | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticQuote:
+    blocks: tuple[SemanticBlock, ...]
+    source: SemanticSource | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticRaw:
+    value: str
+    kind: str = "raw"
+    source: SemanticSource | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +234,7 @@ class SemanticCaption:
     cached_number: str
     label: str
     content: str
+    source: SemanticSource | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,10 +243,29 @@ class SemanticTableCell:
 
     row: int
     column: int
-    text: str
+    blocks: tuple[SemanticBlock, ...]
     role: SemanticTableCellRole = "data"
     row_span: int = 1
     column_span: int = 1
+    source: SemanticSource | None = None
+
+    @classmethod
+    def from_text(
+        cls,
+        row: int,
+        column: int,
+        text: str,
+        role: SemanticTableCellRole = "data",
+        row_span: int = 1,
+        column_span: int = 1,
+        source: SemanticSource | None = None,
+    ) -> SemanticTableCell:
+        """Construct one paragraph at an existing plain-text input boundary."""
+        return cls(row, column, (SemanticParagraph((SemanticText(text),)),), role, row_span, column_span, source)
+
+    def plain_text(self) -> str:
+        """Project visible content without turning recognition into a link label."""
+        return _plain_blocks(self.blocks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +277,14 @@ class SemanticTable:
     cells: tuple[SemanticTableCell, ...]
     repeat_header: SemanticRepeatHeader = "inherit"
     caption: SemanticCaption | None = None
+    source: SemanticSource | None = None
+
+    def anchor_at(self, row: int, column: int) -> SemanticTableCell:
+        """Resolve a covered position without materializing covered cells."""
+        for cell in self.cells:
+            if cell.row <= row < cell.row + cell.row_span and cell.column <= column < cell.column + cell.column_span:
+                return cell
+        raise IndexError((row, column))
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +312,7 @@ class SemanticBibliographyFragment:
     entries: tuple[SemanticBibliographyEntry, ...]
 
 
-type SemanticBlock = SemanticParagraph | SemanticTable
+type SemanticBlock = SemanticParagraph | SemanticTable | SemanticList | SemanticQuote | SemanticRaw
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,29 +343,279 @@ class SemanticDocumentValidationError(ValueError):
         super().__init__("neutral semantic document is invalid")
 
 
+type SemanticNode = (
+    SemanticDocument
+    | SemanticBlock
+    | SemanticInline
+    | SemanticListItem
+    | SemanticTableCell
+    | SemanticCaption
+    | SemanticOCR
+    | SemanticCitationItem
+    | SemanticBibliographyFragment
+    | SemanticBibliographyEntry
+    | SemanticBibliographyRun
+)
+
+MAX_SEMANTIC_DEPTH = 128
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticIndex:
+    """Preorder numbers and parent edges valid only for this frozen tree."""
+
+    nodes: tuple[SemanticNode, ...]
+    parents: tuple[int | None, ...]
+    _ids: Mapping[int, int]
+
+    def id_of(self, node: SemanticNode) -> int:
+        try:
+            return self._ids[id(node)]
+        except KeyError:
+            raise ValueError("Node does not belong to the indexed document.") from None
+
+    def parent_of(self, node: SemanticNode) -> SemanticNode | None:
+        parent = self.parents[self.id_of(node)]
+        return None if parent is None else self.nodes[parent]
+
+
+def _children(node: SemanticNode) -> Iterator[tuple[str, object, type | tuple[type, ...]]]:
+    if isinstance(node, (SemanticDocument, SemanticListItem, SemanticQuote, SemanticTableCell, SemanticOCR)):
+        yield "blocks", node.blocks, _BLOCK_TYPES
+        if isinstance(node, SemanticDocument) and node.bibliography is not None:
+            yield "bibliography", node.bibliography, SemanticBibliographyFragment
+    elif isinstance(node, (SemanticParagraph, SemanticSpan, SemanticLink)):
+        yield "inlines", node.inlines, _INLINE_TYPES
+    elif isinstance(node, SemanticList):
+        yield "items", node.items, (SemanticListItem,)
+    elif isinstance(node, SemanticTable):
+        if node.caption is not None:
+            yield "caption", node.caption, SemanticCaption
+        yield "cells", node.cells, (SemanticTableCell,)
+    elif isinstance(node, SemanticImage) and node.ocr is not None:
+        yield "ocr", node.ocr, SemanticOCR
+    elif isinstance(node, SemanticCitationCluster):
+        yield "items", node.items, (SemanticCitationItem,)
+    elif isinstance(node, SemanticBibliographyFragment):
+        yield "entries", node.entries, (SemanticBibliographyEntry,)
+    elif isinstance(node, SemanticBibliographyEntry):
+        yield "runs", node.runs, (SemanticBibliographyRun,)
+
+
+_BLOCK_TYPES = get_args(SemanticBlock.__value__)
+_INLINE_TYPES = get_args(SemanticInline.__value__)
+
+
+def _offset(value: object) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _source_valid(source: object, digests: dict[str, str]) -> bool:
+    if isinstance(source, SemanticGeneratedSource):
+        return bool(source.reason.strip())
+    if not isinstance(source, (SemanticMarkdownSource, SemanticDocxSource)) or not source.input_id:
+        return False
+    if (
+        not re.fullmatch("[0-9a-f]{64}", source.sha256)
+        or digests.setdefault(source.input_id, source.sha256) != source.sha256
+    ):
+        return False
+    if isinstance(source, SemanticDocxSource):
+        return (
+            source.part_uri.startswith("/")
+            and type(source.path) is tuple
+            and all(map(_offset, source.path))
+            and _offset(source.order)
+        )
+    if not (_offset(source.start) and _offset(source.end) and source.start <= source.end):
+        return False
+    start, end = source.definition_start, source.definition_end
+    if (start, end) != (None, None) and not (
+        start is not None and end is not None and _offset(start) and _offset(end) and start < end
+    ):
+        return False
+    if type(source.projection) is not tuple:
+        return False
+    previous = source.start
+    for pair in source.projection:
+        if (
+            type(pair) is not tuple
+            or len(pair) != 2
+            or not all(map(_offset, pair))
+            or not previous <= pair[0] <= pair[1] <= source.end
+        ):
+            return False
+        previous = pair[0]
+    return True
+
+
+def _dimension_valid(value: float | None) -> bool:
+    return value is None or (type(value) in (float, int) and value > 0 and value <= sys.float_info.max)
+
+
+def _walk(
+    document: object, *, geometry_errors: list[SemanticDiagnostic] | None = None
+) -> Iterator[tuple[SemanticNode, int | None, str]]:
+    """Check ownership before yielding to any consumer. Depth is bounded before recursion."""
+    visited: set[int] = set()
+    active: set[int] = set()
+    occurrences: set[int] = set()
+    digests: dict[str, str] = {}
+
+    def reject(code: str, where: str) -> Never:
+        raise SemanticDocumentValidationError(
+            (
+                SemanticDiagnostic(
+                    "error", f"semantic.tree.{code}", "Invalid semantic tree ownership or child type.", where
+                ),
+            )
+        )
+
+    def visit(
+        node: SemanticNode, parent: int | None, where: str, linked: bool
+    ) -> Iterator[tuple[SemanticNode, int | None, str]]:
+        identity = id(node)
+        if identity in active:
+            reject("cycle", where)
+        if identity in visited:
+            reject("duplicate", where)
+        if len(active) > MAX_SEMANTIC_DEPTH:
+            reject("depth_exceeded", where)
+        if isinstance(node, SemanticLink) and linked:
+            reject("nested_link", where)
+        source = getattr(node, "source", None)
+        if source is not None and not _source_valid(source, digests):
+            reject("source_invalid", where)
+        if isinstance(node, SemanticImage):
+            if not _offset(node.occurrence) or node.occurrence in occurrences:
+                reject("occurrence_invalid", where)
+            occurrences.add(node.occurrence)
+            if not _dimension_valid(node.width) or not _dimension_valid(node.height):
+                reject("image_size_invalid", where)
+        elif isinstance(node, SemanticOCR):
+            if (
+                node.status not in ("not_requested", "recognized", "empty", "failed", "cancelled")
+                or (node.status == "recognized") != bool(node.blocks)
+                or (node.status == "failed" and node.diagnostic is None)
+            ):
+                reject("ocr_invalid", where)
+        elif isinstance(node, SemanticList):
+            if not _offset(node.level) or type(node.start) is not int or type(node.ordered) is not bool:
+                reject("list_invalid", where)
+        elif isinstance(node, SemanticLink):
+            if node.kind not in ("anchor", "external", "host") or type(node.target) is not str:
+                reject("link_invalid", where)
+        elif isinstance(node, SemanticParagraph) and node.heading_level is not None:
+            if type(node.heading_level) is not int or not 1 <= node.heading_level <= 9:
+                reject("heading_invalid", where)
+        elif isinstance(node, (SemanticRaw, SemanticSpan, SemanticRawInline)) and not node.kind.strip():
+            reject("kind_invalid", where)
+        elif isinstance(node, SemanticBookmark) and (node.boundary not in ("start", "end") or not node.name):
+            reject("bookmark_invalid", where)
+        serial = len(visited)
+        visited.add(identity)
+        active.add(identity)
+        yield node, parent, where
+        for name, children, expected in _children(node):
+            path = f"{where}.{name}" if where else name
+            if isinstance(expected, tuple):
+                if not isinstance(children, tuple):
+                    reject("sequence_invalid", path)
+                for i, child in enumerate(children):
+                    child_path = f"{path}[{i}]"
+                    if not isinstance(child, expected):
+                        reject("child_invalid", child_path)
+                    yield from visit(child, serial, child_path, linked or isinstance(node, SemanticLink))
+            else:
+                if not isinstance(children, expected):
+                    reject("child_invalid", path)
+                yield from visit(cast(SemanticNode, children), serial, path, False)
+        if isinstance(node, SemanticTable):
+            errors = _table_geometry(node, location=where)[1]
+            if geometry_errors is not None:
+                geometry_errors.extend(errors)
+            elif errors:
+                raise SemanticDocumentValidationError(tuple(errors))
+        active.remove(identity)
+
+    if not isinstance(document, SemanticDocument):
+        reject("root_invalid", "")
+    yield from visit(document, None, "", False)
+
+
+def index_semantic_document(document: SemanticDocument) -> SemanticIndex:
+    """Freeze identity and ownership in one pass. No equality-based deduplication."""
+    nodes: list[SemanticNode] = []
+    parents: list[int | None] = []
+    for node, parent, _ in _walk(document):
+        nodes.append(node)
+        parents.append(parent)
+    return SemanticIndex(tuple(nodes), tuple(parents), MappingProxyType({id(node): i for i, node in enumerate(nodes)}))
+
+
+def walk_semantic_document(document: SemanticDocument) -> Iterator[SemanticNode]:
+    """Yield each owned node once, including the root and recognition results."""
+    for node, _, _ in _walk(document):
+        yield node
+
+
+def _plain_inline(inline: SemanticInline) -> str:
+    if isinstance(inline, (SemanticLink, SemanticSpan)):
+        return "".join(map(_plain_inline, inline.inlines))
+    if isinstance(inline, (SemanticText, SemanticFormula, SemanticRawInline)):
+        return inline.value
+    if isinstance(inline, SemanticImage):
+        return inline.alt
+    if isinstance(inline, SemanticBreak):
+        return "\n"
+    if isinstance(inline, SemanticBookmark):
+        return ""
+    return inline.cached_result
+
+
+def _plain_blocks(blocks: tuple[SemanticBlock, ...]) -> str:
+    lines: list[str] = []
+    for block in blocks:
+        if isinstance(block, SemanticParagraph):
+            lines.append("".join(map(_plain_inline, block.inlines)))
+        elif isinstance(block, SemanticRaw):
+            lines.append(block.value)
+        elif isinstance(block, SemanticList):
+            lines.extend(_plain_blocks(item.blocks) for item in block.items)
+        elif isinstance(block, SemanticQuote):
+            lines.append(_plain_blocks(block.blocks))
+        else:
+            previous = None
+            for cell in sorted(block.cells, key=lambda c: (c.row, c.column)):
+                if cell.row == previous:
+                    lines[-1] += "\t" + cell.plain_text()
+                else:
+                    lines.append(cell.plain_text())
+                previous = cell.row
+    return "\n".join(lines)
+
+
 def validate_semantic_document(document: SemanticDocument) -> tuple[SemanticDiagnostic, ...]:
     """Validate object binding, references, and explicit table geometry."""
 
+    try:
+        return _validate_bindings(document)
+    except SemanticDocumentValidationError as exc:
+        return exc.diagnostics
+
+
+def _validate_bindings(document: SemanticDocument) -> tuple[SemanticDiagnostic, ...]:
     diagnostics: list[SemanticDiagnostic] = []
     targets: set[str] = set()
     references: list[tuple[SemanticReference, str]] = []
     citation_cluster_ids: set[str] = set()
 
-    for block_index, block in enumerate(document.blocks):
-        location = f"blocks[{block_index}]"
-        if isinstance(block, SemanticParagraph):
-            for inline_index, inline in enumerate(block.inlines):
-                inline_location = f"{location}.inlines[{inline_index}]"
-                if isinstance(inline, SemanticReference):
-                    references.append((inline, inline_location))
-                elif isinstance(inline, SemanticCitationCluster):
-                    diagnostics.extend(
-                        _validate_citation_cluster(
-                            inline,
-                            location=inline_location,
-                            cluster_ids=citation_cluster_ids,
-                        )
-                    )
+    for block, _, location in _walk(document, geometry_errors=diagnostics):
+        if isinstance(block, SemanticReference):
+            references.append((block, location))
+        elif isinstance(block, SemanticCitationCluster):
+            diagnostics.extend(_validate_citation_cluster(block, location=location, cluster_ids=citation_cluster_ids))
+        if not isinstance(block, SemanticTable):
             continue
 
         if block.caption is not None:
@@ -245,8 +670,6 @@ def validate_semantic_document(document: SemanticDocument) -> tuple[SemanticDiag
                         caption_location,
                     )
                 )
-
-        diagnostics.extend(_validate_table(block, location=location))
 
     for reference, location in references:
         if not is_portable_semantic_id(reference.target_id):
@@ -447,161 +870,86 @@ def _validate_citation_cluster(
 def derive_table_header_shape(table: SemanticTable) -> tuple[int, int]:
     """Return validated contiguous header row and column counts."""
 
-    role_grid, diagnostics = _table_role_grid(table, location="table")
-    if diagnostics or not role_grid:
+    shape, diagnostics = _table_geometry(table, location="table")
+    if diagnostics:
         raise SemanticDocumentValidationError(tuple(diagnostics))
-    return _derive_header_shape(role_grid)
+    return shape
 
 
-def _validate_table(table: SemanticTable, *, location: str) -> list[SemanticDiagnostic]:
-    role_grid, diagnostics = _table_role_grid(table, location=location)
-    if diagnostics or not role_grid:
-        return diagnostics
+def _table_geometry(table: SemanticTable, *, location: str) -> tuple[tuple[int, int], list[SemanticDiagnostic]]:
+    """Compare the two-dimensional differences of the anchors and the full rectangle.
 
-    header_rows, header_columns = _derive_header_shape(role_grid)
-    for row in range(table.row_count):
-        for column in range(table.column_count):
-            expected = _role_for_position(row, column, header_rows=header_rows, header_columns=header_columns)
-            actual = role_grid[row][column]
-            if actual != expected:
-                diagnostics.append(
-                    SemanticDiagnostic(
-                        "error",
-                        "semantic.table.role_boundary_invalid",
-                        "Table roles must form contiguous header row and column prefixes; spans may not cross them.",
-                        f"{location}.cell[{row},{column}]",
-                    )
-                )
-                return diagnostics
+    Each rectangle contributes just four corners. At the first nonzero difference
+    in row-major order the prefix sum equals the difference itself, so its sign
+    distinguishes overlap from a hole, even with equal total area.
+    """
 
-    if table.repeat_header not in _REPEAT_HEADER_VALUES:
-        diagnostics.append(
-            SemanticDiagnostic(
-                "error",
-                "semantic.table.repeat_header_invalid",
-                "repeat_header must be inherit, always, or never.",
-                location,
-            )
-        )
-    elif table.repeat_header != "inherit" and header_rows == 0:
-        diagnostics.append(
-            SemanticDiagnostic(
-                "error",
-                "semantic.table.repeat_header_without_header",
-                "Explicit repeat_header requires at least one header row.",
-                location,
-            )
-        )
-    return diagnostics
+    def error(code: str, message: str, where: str) -> tuple[tuple[int, int], list[SemanticDiagnostic]]:
+        return (0, 0), [SemanticDiagnostic("error", f"semantic.table.{code}", message, where)]
 
+    if not all(type(n) is int and n > 0 for n in (table.row_count, table.column_count)):
+        return error("dimensions_invalid", "Table dimensions must both be positive.", location)
 
-def _table_role_grid(
-    table: SemanticTable,
-    *,
-    location: str,
-) -> tuple[list[list[str]], list[SemanticDiagnostic]]:
-    diagnostics: list[SemanticDiagnostic] = []
-    if table.row_count <= 0 or table.column_count <= 0:
-        diagnostics.append(
-            SemanticDiagnostic(
-                "error",
-                "semantic.table.dimensions_invalid",
-                "Table dimensions must both be positive.",
-                location,
-            )
-        )
-        return [], diagnostics
+    corners: dict[tuple[int, int], int] = {}
 
-    coverage: dict[tuple[int, int], SemanticTableCell] = {}
-    for cell_index, cell in enumerate(table.cells):
-        cell_location = f"{location}.cells[{cell_index}]"
+    def rectangle(top: int, left: int, bottom: int, right: int, delta: int) -> None:
+        for point, change in (
+            ((top, left), delta),
+            ((bottom, right), delta),
+            ((top, right), -delta),
+            ((bottom, left), -delta),
+        ):
+            corners[point] = corners.get(point, 0) + change
+
+    rectangle(0, 0, table.row_count, table.column_count, -1)
+    header_rows = header_columns = 0
+    for index, cell in enumerate(table.cells):
+        where = f"{location}.cells[{index}]"
         if cell.role not in _TABLE_ROLES:
-            diagnostics.append(
-                SemanticDiagnostic(
-                    "error",
-                    "semantic.table.cell_role_invalid",
-                    f"Unsupported table cell role: {cell.role}",
-                    cell_location,
-                )
-            )
-            continue
-        if cell.row_span <= 0 or cell.column_span <= 0:
-            diagnostics.append(
-                SemanticDiagnostic(
-                    "error",
-                    "semantic.table.span_invalid",
-                    "Table cell spans must both be positive.",
-                    cell_location,
-                )
-            )
-            continue
+            return error("cell_role_invalid", "Unsupported table cell role.", where)
+        if not all(type(n) is int and n > 0 for n in (cell.row_span, cell.column_span)):
+            return error("span_invalid", "Table cell spans must both be positive.", where)
         if (
-            cell.row < 0
-            or cell.column < 0
+            not all(type(n) is int and n >= 0 for n in (cell.row, cell.column))
             or cell.row + cell.row_span > table.row_count
             or cell.column + cell.column_span > table.column_count
         ):
-            diagnostics.append(
-                SemanticDiagnostic(
-                    "error",
-                    "semantic.table.cell_out_of_bounds",
-                    "Table cell geometry exceeds the declared grid.",
-                    cell_location,
-                )
-            )
-            continue
-        for row in range(cell.row, cell.row + cell.row_span):
-            for column in range(cell.column, cell.column + cell.column_span):
-                position = (row, column)
-                if position in coverage:
-                    diagnostics.append(
-                        SemanticDiagnostic(
-                            "error",
-                            "semantic.table.cell_overlap",
-                            "Anchor-only table cells must not overlap.",
-                            f"{location}.cell[{row},{column}]",
-                        )
-                    )
-                    continue
-                coverage[position] = cell
+            return error("cell_out_of_bounds", "Table cell geometry exceeds the declared grid.", where)
+        bottom = cell.row + cell.row_span
+        right = cell.column + cell.column_span
+        rectangle(cell.row, cell.column, bottom, right, 1)
+        if cell.role in ("column_header", "corner_header"):
+            header_rows = max(header_rows, bottom)
+        if cell.role in ("row_header", "corner_header"):
+            header_columns = max(header_columns, right)
 
-    expected_positions = {(row, column) for row in range(table.row_count) for column in range(table.column_count)}
-    missing = sorted(expected_positions - set(coverage))
-    if missing:
-        row, column = missing[0]
-        diagnostics.append(
-            SemanticDiagnostic(
-                "error",
-                "semantic.table.grid_incomplete",
-                "Anchor-only table cells must cover the complete declared grid.",
-                f"{location}.cell[{row},{column}]",
+    mismatch = min((point for point, delta in corners.items() if delta), default=None)
+    if mismatch is not None:
+        row, column = mismatch
+        where = f"{location}.cell[{row},{column}]"
+        if corners[mismatch] > 0:
+            return error("cell_overlap", "Anchor-only table cells must not overlap.", where)
+        return error("grid_incomplete", "Anchor-only table cells must cover the complete declared grid.", where)
+
+    for cell in table.cells:
+        if (
+            cell.role
+            != _role_for_position(cell.row, cell.column, header_rows=header_rows, header_columns=header_columns)
+            or cell.row < header_rows < cell.row + cell.row_span
+            or cell.column < header_columns < cell.column + cell.column_span
+        ):
+            return error(
+                "role_boundary_invalid",
+                "Table roles must form contiguous prefixes without crossing spans.",
+                f"{location}.cell[{cell.row},{cell.column}]",
             )
+    if table.repeat_header not in _REPEAT_HEADER_VALUES:
+        return error("repeat_header_invalid", "repeat_header must be inherit, always, or never.", location)
+    if table.repeat_header != "inherit" and header_rows == 0:
+        return error(
+            "repeat_header_without_header", "Explicit repeat_header requires at least one header row.", location
         )
-    if diagnostics:
-        return [], diagnostics
-
-    role_grid = [
-        [coverage[(row, column)].role for column in range(table.column_count)] for row in range(table.row_count)
-    ]
-    return role_grid, diagnostics
-
-
-def _derive_header_shape(role_grid: list[list[str]]) -> tuple[int, int]:
-    header_rows = 0
-    for row in role_grid:
-        if all(role in {"corner_header", "column_header"} for role in row):
-            header_rows += 1
-        else:
-            break
-
-    header_columns = 0
-    column_count = len(role_grid[0]) if role_grid else 0
-    for column in range(column_count):
-        if all(row[column] in {"corner_header", "row_header"} for row in role_grid):
-            header_columns += 1
-        else:
-            break
-    return header_rows, header_columns
+    return (header_rows, header_columns), []
 
 
 def _role_for_position(row: int, column: int, *, header_rows: int, header_columns: int) -> str:
@@ -621,10 +969,14 @@ def is_portable_semantic_id(value: str) -> bool:
 
 
 __all__ = [
+    "MAX_SEMANTIC_DEPTH",
     "PORTABLE_TARGET_ID_MAX_LENGTH",
     "SemanticBibliographyEntry",
     "SemanticBibliographyFragment",
+    "SemanticBibliographyRun",
     "SemanticBlock",
+    "SemanticBookmark",
+    "SemanticBreak",
     "SemanticCaption",
     "SemanticCaptionKind",
     "SemanticCitationCluster",
@@ -632,17 +984,35 @@ __all__ = [
     "SemanticDiagnostic",
     "SemanticDocument",
     "SemanticDocumentValidationError",
+    "SemanticDocxSource",
+    "SemanticFormula",
+    "SemanticGeneratedSource",
+    "SemanticImage",
     "SemanticImportResult",
+    "SemanticIndex",
     "SemanticInline",
     "SemanticLevel",
+    "SemanticLink",
+    "SemanticList",
+    "SemanticListItem",
+    "SemanticMarkdownSource",
+    "SemanticNode",
+    "SemanticOCR",
     "SemanticParagraph",
+    "SemanticQuote",
+    "SemanticRaw",
+    "SemanticRawInline",
     "SemanticReference",
     "SemanticRepeatHeader",
+    "SemanticSource",
+    "SemanticSpan",
     "SemanticTable",
     "SemanticTableCell",
     "SemanticTableCellRole",
     "SemanticText",
     "derive_table_header_shape",
+    "index_semantic_document",
     "is_portable_semantic_id",
     "validate_semantic_document",
+    "walk_semantic_document",
 ]

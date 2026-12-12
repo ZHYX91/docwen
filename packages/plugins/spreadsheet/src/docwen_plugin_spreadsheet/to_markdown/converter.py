@@ -32,6 +32,7 @@ from docwen_core.spreadsheet_projection import (
     ordinary_worksheets,
 )
 from docwen_core.text.ocr import report_ocr_outcome
+from docwen_core.text.ocr_markdown import escape_ocr_text
 from docwen_plugin_spreadsheet.delimited import decoded_samples
 from docwen_plugin_spreadsheet.sparse_projection import worksheet_blocks
 
@@ -930,6 +931,9 @@ class SpreadsheetToMarkdownConverter:
                                             md_link_style=md_link_style,
                                             ocr_markdown=ocr_markdown or None,
                                             ocr_blockquote_title=request_policy.ocr_blockquote_title,
+                                            yaml_key_labels=options.get(
+                                                "yaml_key_labels", getattr(context, "yaml_key_labels", None)
+                                            ),
                                         )
                                         from pathlib import Path as _Path
 
@@ -958,12 +962,7 @@ class SpreadsheetToMarkdownConverter:
                                             img_md += structured if img_md else structured.lstrip()
                                         else:
                                             ocr_block = f"\n> {encode_markdown_table_cell(request_policy.ocr_blockquote_title)}\n> "
-                                            ocr_block += (
-                                                "\n> ".join(
-                                                    encode_markdown_table_cell(line) for line in ocr_text.splitlines()
-                                                )
-                                                + "\n"
-                                            )
+                                            ocr_block += escape_ocr_text(ocr_text).replace("\n", "\n> ") + "\n"
                                             img_md += "\n" + ocr_block if img_md else ocr_block
 
                             # Record position for H6 cell injection (0-indexed)

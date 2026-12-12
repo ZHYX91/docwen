@@ -683,8 +683,8 @@ Dự án dùng giấy phép **GNU Affero General Public License (AGPL-3.0-or-lat
 
 ### Liên hệ
 
--   **GitHub**: https://github.com/ZHYX91/docwen
--   **Email**: zhengyx91@hotmail.com
+- [Câu hỏi, báo lỗi và đề xuất](https://github.com/ZHYX91/docwen/issues/new/choose)
+- [Báo cáo riêng vấn đề nhạy cảm](https://github.com/ZHYX91/docwen/security/advisories/new)
 
 ---
 

@@ -5,12 +5,20 @@ from __future__ import annotations
 import copy
 import io
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 
 import pytest
+from scripts.release import build_production_candidate as production
 from scripts.release import publication, publication_download, publication_platform, windows_candidate
-from scripts.release.publication_contract import PublicationError, assemble, verify_inventory
+from scripts.release.publication_contract import (
+    PublicationError,
+    assemble,
+    checksum_bytes,
+    file_identity,
+    verify_inventory,
+)
 from scripts.release.publication_session import candidate_jobs, verify_candidate_jobs
 from tests.support.publication import COMMIT, REPOSITORY, VERSION, FakeGitHub, candidate
 from tests.test_repo.test_publication_platform import PlatformGitHub
@@ -19,9 +27,35 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.fixture
-def producer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def built(tmp_path: Path):
     directory, _ = candidate(tmp_path)
-    windows_candidate.create(
+    payload = directory / "payload"
+    payload.mkdir()
+    (payload / "DocWen.exe").write_bytes(b"gui")
+    (payload / "DocWenCLI.exe").write_bytes(b"cli")
+    rows = production.capture_payload(payload)
+    archive = directory / windows_candidate.ARCHIVE
+    production.deterministic_zip(payload, tmp_path / "production.zip", rows, 1_700_000_001)
+    (tmp_path / "production.zip").replace(archive)
+    evidence = directory / "evidence"
+    evidence.mkdir()
+    inventory = evidence / "payload-manifest.json"
+    inventory.write_bytes(production.canonical_bytes({"schemaVersion": 1, "files": rows}))
+    receipt = {
+        "schemaVersion": 1,
+        "classification": "PRODUCTION_PAYLOAD_VERIFIED",
+        "version": VERSION,
+        "source": {"commit": COMMIT},
+        "payloadManifestSha256": production.sha256_file(inventory),
+        "offlineZip": {"name": archive.name, **file_identity(archive)},
+    }
+    (evidence / "resolved-build-inputs.json").write_bytes(production.canonical_bytes(receipt))
+    (payload / "DocWen.exe").write_bytes(b"unpacked build tree must never run")
+    return directory
+
+
+def describe(directory, *, smoke_only=False):
+    return windows_candidate.create(
         directory,
         repository=REPOSITORY,
         version=VERSION,
@@ -29,7 +63,95 @@ def producer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         run_id=10,
         attempt=1,
         source_ref=f"refs/tags/{VERSION}",
+        smoke_only=smoke_only,
     )
+
+
+@pytest.mark.parametrize("mode", ["full", "smoke-only", "changed", "foreign-root", "failed", "payload-drift"])
+def test_smoke_runs_only_extracted_production_bytes(built, monkeypatch, mode):
+    archive = built / windows_candidate.ARCHIVE
+    metadata = built / windows_candidate.NAME
+    subjects = built / windows_candidate.SUBJECTS
+    sibling = built.parent / "windows-smoke-existing"
+    sibling.mkdir()
+    (sibling / "data").write_bytes(b"preserve")
+    calls = []
+    paths = []
+
+    def smoke(command, *, check):
+        assert check and command[2] == "--binary-dir"
+        binary = Path(command[3])
+        paths.append(binary)
+        assert binary != built / "payload"
+        assert (binary / "DocWen.exe").read_bytes() == b"gui"
+        assert (binary / "DocWenCLI.exe").read_bytes() == b"cli"
+        calls.append((Path(command[1]).name, *command[4:]))
+        if mode == "failed":
+            raise subprocess.CalledProcessError(1, command)
+        if mode == "payload-drift":
+            (binary / "DocWen.exe").write_bytes(b"GUI")
+        if len(calls) == 3:
+            if mode == "changed":
+                archive.write_bytes(b"changed after extraction")
+            if mode == "foreign-root":
+                binary.parent.rename(built.parent / "original")
+                binary.parent.mkdir()
+                (binary.parent / "data").write_bytes(b"foreign")
+
+    monkeypatch.setattr(windows_candidate.subprocess, "run", smoke)
+    if mode in {"full", "smoke-only"}:
+        describe(built, smoke_only=mode == "smoke-only")
+        assert len(set(paths)) == 1 and not paths[0].parent.exists()
+        assert calls == [
+            ("verify_packaged_cli.py", "--proofread-report-smoke", "--gongwen-fields-smoke"),
+            ("verify_packaged_gui.py", "--settings-smoke"),
+            ("verify_packaged_gui.py", "--gongwen-fields-smoke"),
+        ]
+    else:
+        with pytest.raises((PublicationError, ValueError, subprocess.CalledProcessError)):
+            describe(built)
+        if mode == "foreign-root":
+            assert (paths[0].parent / "data").read_bytes() == b"foreign"
+        if mode in {"failed", "payload-drift"}:
+            assert len(calls) == 1
+            assert json.loads((paths[0].parent / ".docwen-temp-lease.json").read_bytes())["state"] == "retained-failure"
+    if mode == "full":
+        assert json.loads(metadata.read_bytes())["assets"] == {archive.name: file_identity(archive)}
+        assert subjects.read_bytes() == checksum_bytes({p.name: file_identity(p) for p in (archive, metadata)})
+    else:
+        assert not metadata.exists() and not subjects.exists()
+    assert (sibling / "data").read_bytes() == b"preserve"
+    assert (built / "payload" / "DocWen.exe").read_bytes() == b"unpacked build tree must never run"
+
+
+@pytest.mark.parametrize("fault", ["zip", "inventory", "payload", "commit", "lease"])
+def test_producer_refuses_changed_build_before_launch(built, monkeypatch, fault):
+    receipt = built / "evidence" / "resolved-build-inputs.json"
+    inventory = receipt.with_name("payload-manifest.json")
+    resolved = json.loads(receipt.read_bytes())
+    if fault == "zip":
+        (built / windows_candidate.ARCHIVE).write_bytes(b"different")
+    elif fault == "commit":
+        resolved["source"]["commit"] = "b" * 40
+    elif fault == "lease":
+        (built / production.PRODUCTION_OUTPUT_LEASE).write_bytes(b"unfinished")
+    else:
+        inventory.write_bytes(b"{}")
+        if fault == "payload":
+            resolved["payloadManifestSha256"] = production.sha256_file(inventory)
+    receipt.write_bytes(production.canonical_bytes(resolved))
+    monkeypatch.setattr(windows_candidate.subprocess, "run", lambda *a, **kw: pytest.fail("premature smoke"))
+    with pytest.raises(PublicationError):
+        describe(built)
+    assert not (built / windows_candidate.NAME).exists()
+    assert not (built / windows_candidate.SUBJECTS).exists()
+
+
+@pytest.fixture
+def producer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, built):
+    directory = built
+    monkeypatch.setattr(windows_candidate.subprocess, "run", lambda *a, **kw: None)
+    describe(directory)
     api = PlatformGitHub(directory)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
@@ -79,30 +201,32 @@ def test_windows_can_be_accepted_while_linux_build_failed_but_cannot_be_publishe
     assert api.downloads == downloads
 
 
-def test_public_fetch_platform_dispatches_exact_windows_producer(producer) -> None:
+@pytest.mark.parametrize("explicit", [True, False])
+def test_public_fetch_platform_dispatches_exact_windows_producer(producer, explicit) -> None:
     api, _, output, receipt = producer
-    assert (
-        publication.main(
-            [
-                "fetch-platform",
-                "--repository",
-                REPOSITORY,
-                "--version",
-                VERSION,
-                "--commit",
-                COMMIT,
-                "--artifact-id",
-                "22",
-                "--platform",
-                "windows",
-                "--directory",
-                str(output),
-                "--receipt",
-                str(receipt),
-            ]
-        )
-        == 0
-    )
+    assert publication.main(
+        [
+            "fetch-platform",
+            "--repository",
+            REPOSITORY,
+            "--version",
+            VERSION,
+            "--commit",
+            COMMIT,
+            "--artifact-id",
+            "22",
+            *(["--artifact-digest", api.artifact["digest"]] if explicit else []),
+            "--platform",
+            "windows",
+            "--directory",
+            str(output),
+            "--receipt",
+            str(receipt),
+        ]
+    ) == (0 if explicit else 1)
+    if not explicit:
+        assert not api.downloads and not receipt.exists() and not output.exists()
+        return
     assert json.loads(receipt.read_text())["candidateKind"] == "windows-producer"
     assert not api.writes
 
@@ -239,3 +363,30 @@ def test_carried_job_new_id_does_not_move_its_artifact_to_the_rerun(replacement)
     if replacement == "failure":
         with pytest.raises(PublicationError):
             verify_candidate_jobs(jobs)
+
+
+@pytest.mark.parametrize("fault", ["unrelated", "extracting", "missing", "absent", "receipt"])
+def test_receipted_windows_candidate_never_restarts_a_transfer(producer, fault):
+    api, _, output, receipt = producer
+    fetch(producer)
+    downloads = list(api.downloads)
+    if fault == "absent":
+        output.rename(output.with_name("moved"))
+    elif fault == "receipt":
+        receipt.write_bytes(b"{}")
+    else:
+        if fault in ("missing", "extracting"):
+            (output / windows_candidate.NAME).unlink()
+        if fault == "extracting":
+            (output / (windows_candidate.NAME + ".extracting")).write_bytes(b"foreign")
+        if fault == "unrelated":
+            (output / "unknown").write_bytes(b"foreign")
+
+    def inventory():
+        return {item.name: item.read_bytes() for item in output.iterdir()} if output.exists() else None
+
+    before = inventory(), receipt.read_bytes()
+    with pytest.raises(PublicationError, match=r"receipted Windows|Windows receipt"):
+        fetch(producer)
+    assert (inventory(), receipt.read_bytes()) == before
+    assert api.downloads == downloads

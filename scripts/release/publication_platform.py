@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import shutil
 import stat
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+from scripts.release.publication_client import verify_client_producer
 from scripts.release.publication_contract import (
     CHECKSUM_NAME,
     MANIFEST_NAME,
+    SCHEMA,
+    SOURCE_ROOT,
     canonical_digest,
     canonical_json,
     checksum_bytes,
@@ -33,7 +37,7 @@ from scripts.release.publication_download import (
     regular_file,
     require_record_filesystem,
 )
-from scripts.release.publication_http import GitHub
+from scripts.release.publication_http import GitHub, run_artifacts
 from scripts.release.publication_session import candidate_jobs, verify_candidate_jobs, verify_provenance
 
 
@@ -48,7 +52,11 @@ def _download(api: GitHub, artifact: dict[str, Any], output: Path, names: set[st
         )
         require(
             all(
-                not entry.is_dir() and not stat.S_ISLNK(entry.external_attr >> 16) and entry.file_size <= limit
+                entry.filename == entry.orig_filename
+                and not entry.is_dir()
+                and stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG)
+                and not entry.flag_bits & 1
+                and entry.file_size <= limit
                 for entry in entries
             ),
             "unexpected artifact member",
@@ -60,7 +68,10 @@ def _download(api: GitHub, artifact: dict[str, Any], output: Path, names: set[st
                 with bundle.open(entry) as source:
                     require(
                         file_identity(destination)
-                        == {"bytes": entry.file_size, "sha256": hashlib.file_digest(source, "sha256").hexdigest()},
+                        == {
+                            "bytes": entry.file_size,
+                            "sha256": hashlib.file_digest(cast(io.BufferedIOBase, source), "sha256").hexdigest(),
+                        },
                         "previous extraction differs from verified archive",
                     )
                 temporary = output / (entry.filename + ".extracting")
@@ -103,6 +114,8 @@ def fetch_platform(
     version: str,
     commit: str,
     platform: str,
+    source: Path = SOURCE_ROOT,
+    explicit_digest: bool = True,
 ) -> dict[str, Any]:
     """No publication writes; a partial platform directory cannot pass the full release inventory."""
     require(platform in {"windows", "linux", "macos"}, "unknown candidate platform")
@@ -120,9 +133,7 @@ def fetch_platform(
     jobs = candidate_jobs(api, run_id=run_id, attempt=attempt, commit=commit)
     verify_candidate_jobs(jobs)
     # Search only within the explicitly selected producer run, never earlier/latest runs.
-    listing = api.get(f"{prefix}/actions/runs/{run_id}/artifacts?per_page=100")
-    artifacts = listing.get("artifacts", [])
-    require(listing.get("total_count") == len(artifacts), "incomplete candidate artifact response")
+    artifacts = run_artifacts(api, run_id)
     metadata = _sibling(artifacts, f"docwen-publication-metadata-{run_id}-{attempt}", run_id)
     producer_name = {
         "windows": "Build Windows packages",
@@ -138,7 +149,11 @@ def fetch_platform(
     require(output.parent.is_dir() and not output.is_symlink(), "candidate directory must be inside an owned directory")
     require(receipt.parent.is_dir() and not receipt.is_symlink(), "receipt must be inside an owned directory")
     require(not receipt.resolve().is_relative_to(output.resolve()), "receipt must be outside candidate inventory")
-    if not receipt.exists():
+    completed = receipt.exists()
+    if completed:
+        regular_file(receipt)
+        require(output.exists(), "missing receipted platform candidate")
+    else:
         require_record_filesystem(receipt.parent)
     reused = output.exists()
     marker = output / "transfer.json"
@@ -163,17 +178,19 @@ def fetch_platform(
     )
     transfer_bytes = canonical_json(transfer)
     pending_transfer = pending_record(marker, transfer_bytes)
-    if (
+    if not completed and (
         not reused
         or (not marker.exists() and {path.name for path in output.iterdir()} == {pending_transfer.name})
         or marker.exists()
     ):
         atomic_record(marker, transfer_bytes)
-    recovering = marker.exists()
-    require(recovering or receipt.is_file(), "candidate cache has no identity receipt or transfer journal")
-    if recovering:
+    transferring = marker.exists()
+    recovering = transferring and not completed
+    require(transferring or completed, "candidate cache has no identity receipt or transfer journal")
+    if transferring:
         regular_file(marker)
         require(read_object(marker) == transfer, "candidate transfer identity mismatch")
+    if recovering:
         allowed = selected | {MANIFEST_NAME, CHECKSUM_NAME, marker.name}
         allowed |= {name + ".extracting" for name in selected | {MANIFEST_NAME, CHECKSUM_NAME}}
         for item in (metadata, package):
@@ -193,7 +210,9 @@ def fetch_platform(
     for name in (MANIFEST_NAME, CHECKSUM_NAME):
         require(file_identity(output / name)["bytes"] <= 1024**2, "candidate metadata too large")
     manifest = read_object(output / MANIFEST_NAME)
-    verify_manifest(manifest, repository=repository, version=version, commit=commit)
+    verify_manifest(manifest, repository=repository, version=version, commit=commit, source=source)
+    require(explicit_digest or manifest["schema"] != SCHEMA, "explicit candidate digest required")
+    verify_client_producer(api, manifest, jobs)
     verify_origin(manifest, run, publication, digest=digest)
     require((output / CHECKSUM_NAME).read_bytes() == checksum_bytes(manifest["assets"]), "checksum inventory mismatch")
     verify_provenance(output, manifest, (MANIFEST_NAME, CHECKSUM_NAME))
@@ -203,7 +222,7 @@ def fetch_platform(
         _download(api, package, output, selected, limit=2 * 1024**3)
     require(
         {path.name for path in output.iterdir()}
-        == selected | {MANIFEST_NAME, CHECKSUM_NAME} | ({marker.name} if recovering else set()),
+        == selected | {MANIFEST_NAME, CHECKSUM_NAME} | ({marker.name} if transferring else set()),
         "unexpected platform candidate files",
     )
     for name in selected:
@@ -227,7 +246,13 @@ def fetch_platform(
         "scope": "Selected platform bytes only; no native acceptance, other-platform download or publication claim.",
     }
     content = canonical_json(result)
-    atomic_record(receipt, content)
-    if recovering:
+    if completed:
+        regular_file(receipt)
+        require(receipt.read_bytes() == content, "record identity mismatch")
+    else:
+        atomic_record(receipt, content)
+    if transferring:
+        regular_file(marker)
+        require(marker.read_bytes() == transfer_bytes, "candidate transfer identity mismatch")
         marker.unlink()
     return {**result, "reused": reused}

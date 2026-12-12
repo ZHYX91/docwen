@@ -53,11 +53,11 @@ class TestFilter:
         )
         vm._entries[path_key("/test/doc.docx")] = ("document", entry)
         vm.set_status_filter("failed")
-        assert vm._entry_matches_filter(entry) is True
+        assert vm.entry_matches_filter(entry) is True
         vm.set_status_filter("all")
-        assert vm._entry_matches_filter(entry) is True
+        assert vm.entry_matches_filter(entry) is True
         vm.set_status_filter("completed")
-        assert vm._entry_matches_filter(entry) is False
+        assert vm.entry_matches_filter(entry) is False
 
     def test_cancelled_filter_matches_cancelled_entries(self, vm: BatchListViewModel) -> None:
         entry = BatchFileEntry(
@@ -72,9 +72,9 @@ class TestFilter:
         vm.set_status_filter("cancelled")
 
         assert vm.active_filter == "cancelled"
-        assert vm._entry_matches_filter(entry) is True
+        assert vm.entry_matches_filter(entry) is True
 
-    def test_cancelled_entries_do_not_count_as_failed_retry_targets(self, vm: BatchListViewModel) -> None:
+    def test_cancelled_entries_do_not_count_as_failed_reset_targets(self, vm: BatchListViewModel) -> None:
         _add_synthetic(vm, ["/test/doc.docx", "/test/sheet.xlsx"])
         vm.set_file_status("/test/doc.docx", "cancelled", error_message="Task was cancelled")
         vm.set_file_status("/test/sheet.xlsx", "failed", error_message="error")
@@ -190,9 +190,9 @@ class TestSelection:
         assert vm.get_visible_count_for_category("document") == 1
 
 
-class TestRetryTargets:
+class TestResetTargets:
     def test_no_targets(self, vm: BatchListViewModel) -> None:
-        selected, category = vm.build_retry_targets("document", None)
+        selected, category = vm.build_reset_targets("document", [])
         assert selected == []
         assert category == []
 
@@ -200,13 +200,13 @@ class TestRetryTargets:
         _add_synthetic(vm, ["/test/doc.docx", "/test/doc2.docx"])
         vm.set_file_status("/test/doc.docx", "failed", error_message="error")
         vm.set_file_status("/test/doc2.docx", "completed")
-        _selected, category = vm.build_retry_targets("document", None)
+        _selected, category = vm.build_reset_targets("document", [])
         assert category == ["/test/doc.docx"]
 
     def test_selected_failed(self, vm: BatchListViewModel) -> None:
         _add_synthetic(vm, ["/test/doc.docx"])
         vm.set_file_status("/test/doc.docx", "failed", error_message="error")
-        selected, category = vm.build_retry_targets("document", "/test/doc.docx")
+        selected, category = vm.build_reset_targets("document", ["/test/doc.docx"])
         assert selected == ["/test/doc.docx"]
         assert category == ["/test/doc.docx"]
 

@@ -94,7 +94,7 @@ class TemplateStateStore:
             return self._empty_state()
         except (OSError, ValueError) as exc:
             raise ValueError(f"Cannot read template state: {self.path}") from exc
-        if not isinstance(raw, dict) or raw.get("version") != _STATE_VERSION:
+        if not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] != _STATE_VERSION:
             raise ValueError(f"Unsupported template state: {self.path}")
 
         state = self._empty_state()

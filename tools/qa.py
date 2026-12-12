@@ -12,7 +12,6 @@ import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
 from typing import Any
@@ -199,26 +198,6 @@ def _is_within(path: Path, parent: Path) -> bool:
 
 def _workspace_runtime_parent(workspace_root: Path) -> Path:
     return workspace_root / "temp"
-
-
-def _cleanup_expired_workspace_temps(workspace_root: Path) -> None:
-    from tools import workspace_cleanup
-
-    plan = workspace_cleanup.create_plan(workspace_root=workspace_root)
-    for observation in plan.get("observations", {}).get("skipped", []):
-        print(f"[qa] housekeeping skipped: {observation['path']}: {observation['reason']}", file=sys.stderr)
-        if observation.get("action"):
-            print(f"[qa] {observation['action']}", file=sys.stderr)
-    entries = plan.get("entries", [])
-    if not entries:
-        return
-
-    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    plan_path = workspace_root / "diagnostics" / f"qa-housekeeping-{os.getpid()}-{timestamp}.json"
-    workspace_cleanup.save_plan(plan, plan_path)
-    workspace_cleanup.apply_saved_plan(plan_path, workspace_root=workspace_root)
-    plan_path.unlink()
-    print(f"[qa] removed {len(entries)} workspace scratch root(s) via the shared retention plan")
 
 
 def _pytest_runtime_environment(
@@ -572,12 +551,6 @@ def main(argv: list[str]) -> int:
 
     if not args.skip_pytest:
         print("==> pytest")
-        if selected_workspace is not None:
-            try:
-                _cleanup_expired_workspace_temps(selected_workspace)
-            except (OSError, ValueError) as error:
-                print(f"[qa] workspace runtime cleanup failed: {error}", file=sys.stderr)
-                return 2
         requested_runtime_root = args.pytest_runtime_root
         if requested_runtime_root is None and args.pytest_basetemp is not None:
             requested_runtime_root = args.pytest_basetemp

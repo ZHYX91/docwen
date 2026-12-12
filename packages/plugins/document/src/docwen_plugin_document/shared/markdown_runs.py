@@ -18,8 +18,11 @@ from docwen_core.docx_parsing.format_features import (
 )
 from docwen_core.docx_parsing.style_properties import resolve_run_formatting
 from docwen_core.docx_parsing.xml_ns import NS_W
+from docwen_core.docx_semantics_v3 import resource_less_image_marker
+from docwen_core.links import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.markdown_math import match_formula
 from docwen_core.text.markdown_literal import escape_markdown_literal
+from docwen_plugin_document.shared.block_content import UNSUPPORTED_INLINE, inline_children
 from docwen_plugin_document.shared.word_metadata import run_metadata_is_valid
 
 if TYPE_CHECKING:
@@ -94,6 +97,26 @@ class _RenderedMathPart(str):
         part = super().__new__(cls, text)
         part.multiline_display = multiline_display
         return part
+
+
+class _ResourceLessImagePart(str):
+    """Keep a generated image carrier distinguishable from literal run text."""
+
+    linked: bool
+
+    def __new__(cls, *, linked: bool = False):
+        part = super().__new__(cls, RESOURCELESS_IMAGE_CARRIER)
+        part.linked = linked
+        return part
+
+
+def _join_paragraph_parts(parts: list[str]) -> str:
+    carriers = [part for part in parts if isinstance(part, _ResourceLessImagePart) and part.linked]
+    if not carriers:
+        return join_markdown_parts(parts)
+    remaining = [part for part in parts if not (isinstance(part, _ResourceLessImagePart) and part.linked)]
+    text = join_markdown_parts(remaining).strip()
+    return "\n\n".join([*carriers, text] if text else carriers)
 
 
 def _join_math_parts(parts: list[str]) -> str:
@@ -369,6 +392,21 @@ def append_formatted_run_text(
     _append_wrapped(parts, raw_text, wrappers)
 
 
+def markdown_link_destination(url: str) -> str:
+    # OOXML targets are literal strings, not Markdown source escape pairs
+    # or entities. Preserve each backslash and entity-shaped URI character.
+    literal_target = (
+        url.replace("&", "&amp;")
+        .replace("\\", "%5C")
+        .replace("<", "%3C")
+        .replace(">", "%3E")
+        .replace("\r", "%0D")
+        .replace("\n", "%0A")
+        .replace("\t", "%09")
+    )
+    return f"<{literal_target}>" if any(char.isspace() or char in "()<>\\" for char in url) else literal_target
+
+
 def resolve_hyperlink_target(
     para: Any,
     hyperlink_element: Any,
@@ -594,6 +632,7 @@ def _render_paragraph_run_segments(
     style_detector_config: StyleDetectorConfig | None = None,
     split_page_breaks: bool,
     math_renderer: Callable[[Any], str | None] | None = None,
+    observe_inline: Callable[[str, Any, str], None] | None = None,
     image_renderer: Callable[[Any], str] | None = None,
     root_element: Any | None = None,
     line_break_text: str = "\n",
@@ -630,6 +669,8 @@ def _render_paragraph_run_segments(
     def _handle_break(child: Any) -> None:
         if text_transform is not None:
             text_transform("\n")  # advance source coordinates; native breaks remain structural
+        if observe_inline:
+            observe_inline("break", child, "")
         break_type = child.get(f"{{{NS_W}}}type")
         if split_page_breaks and break_type == "page":
             segments.append([])
@@ -645,20 +686,9 @@ def _render_paragraph_run_segments(
             if field is not None
             else resolve_hyperlink_target(para, child, hyperlink_targets=hyperlink_targets, navigation=navigation) or ""
         )
-        # OOXML targets are literal strings, not Markdown source escape pairs
-        # or entities. Preserve each backslash and entity-shaped URI character.
-        literal_target = (
-            url.replace("&", "&amp;")
-            .replace("\\", "%5C")
-            .replace("<", "%3C")
-            .replace(">", "%3E")
-            .replace("\r", "%0D")
-            .replace("\n", "%0A")
-            .replace("\t", "%09")
-        )
-        destination = (
-            f"<{literal_target}>" if any(char.isspace() or char in "()<>\\" for char in url) else literal_target
-        )
+        destination = markdown_link_destination(url)
+        if observe_inline and url:
+            observe_inline("link", child if child is not None else field[1][0] if field else element, url)
         outer_segments = segments
         segments = [[]]
         try:
@@ -667,10 +697,19 @@ def _render_paragraph_run_segments(
             else:
                 for run in field[1]:
                     _handle_run(run)
-            hyperlink_segments = [join_markdown_parts(parts) for parts in segments]
+            hyperlink_segments = segments
         finally:
             segments = outer_segments
-        for index, text in enumerate(hyperlink_segments):
+        if observe_inline and url:
+            observe_inline("end_link", child, url)
+        for index, parts in enumerate(hyperlink_segments):
+            label = []
+            for part in parts:
+                if isinstance(part, _ResourceLessImagePart):
+                    _append(_ResourceLessImagePart(linked=True))
+                else:
+                    label.append(part)
+            text = join_markdown_parts(label)
             if text:
                 _append(f"[{text}]({destination})" if url and not literal_text else text)
             if index < len(hyperlink_segments) - 1:
@@ -679,8 +718,12 @@ def _render_paragraph_run_segments(
                 else:
                     _parts().append("\n")
 
+    def _missing_inline(alternate: Any) -> None:
+        if observe_inline:
+            observe_inline("unsupported_alternate", alternate, "")
+
     def _process_children(parent: Any, *, allow_field_links: bool = True) -> None:
-        children = list(parent)
+        children = list(inline_children(parent, _missing_inline))
         consumed_through = -1
         field_depth = 0
         for index, child in enumerate(children):
@@ -752,40 +795,32 @@ def _render_paragraph_run_segments(
                     _append(reference)
                 else:
                     _process_children(child, allow_field_links=False)
+            elif (
+                tag == "sdt"
+                and image_renderer is not None
+                and not literal_text
+                and child is resource_less_image_marker(parent)
+            ):
+                _append(image_renderer(child))
             elif tag in ("ins", "moveTo", "smartTag", "sdt", "sdtContent", "customXml"):
                 _process_children(child, allow_field_links=allow_field_links and field_depth == 0)
             elif tag in ("del", "moveFrom"):
                 pass  # skip tracked deletions
+            elif tag in ("bookmarkStart", "bookmarkEnd") and observe_inline:
+                observe_inline(tag, child, "")
             elif tag in ("oMath", "oMathPara"):
+                if observe_inline:
+                    observe_inline("formula", child, "".join(child.itertext()))
                 if math_renderer is not None:
                     _append_math(math_renderer(child) or "")
                 else:
                     # Pass through raw text; formula rendering is external.
                     for text_element in child.iter(f"{{{NS_W}}}t"):
                         _append(text_element.text or "")
-            elif tag == "AlternateContent":
-                # A modern Choice and compatibility Fallback normally encode
-                # the same visible content.  Select one effective branch so we
-                # neither drop the wrapper nor duplicate its payload.  If a
-                # Choice has no content understood by this renderer, try the
-                # next Choice and finally Fallback.
-                branches: dict[str, list[Any]] = {"Choice": [], "Fallback": []}
-                for branch in child:
-                    branch_tag = branch.tag.split("}")[-1] if branch.tag and "}" in branch.tag else (branch.tag or "")
-                    if branch_tag in branches:
-                        branches[branch_tag].append(branch)
-                for branch_kind in ("Choice", "Fallback"):
-                    branch_rendered = False
-                    for branch in branches[branch_kind]:
-                        before = [list(segment) for segment in segments]
-                        _process_children(branch, allow_field_links=allow_field_links and field_depth == 0)
-                        if segments != before:
-                            branch_rendered = True
-                            break
-                    if branch_rendered:
-                        break
 
     def _append_run_text(run: Any, text: str) -> None:
+        if observe_inline:
+            observe_inline("text", run, text)
         if text_transform is not None:
             text = text_transform(text)
         if not text:
@@ -855,7 +890,7 @@ def _render_paragraph_run_segments(
                 _append_run_text(run, "".join(text_parts))
                 text_parts.clear()
 
-        for child in run:
+        for child in inline_children(run, _missing_inline):
             if child in covered_nodes:
                 _flush_text()
                 reference = spans.get(child)
@@ -865,14 +900,18 @@ def _render_paragraph_run_segments(
             tag = child.tag.split("}")[-1] if child.tag and "}" in child.tag else (child.tag or "")
             if tag == "t" and child.text is not None:
                 text_parts.append(child.text)
-            elif tag in ("drawing", "pict", "AlternateContent") and image_renderer is not None and not literal_text:
+            elif child.tag in UNSUPPORTED_INLINE and observe_inline:
+                observe_inline("unsupported_content", child, "")
+            elif tag in ("drawing", "pict") and image_renderer is not None and not literal_text:
                 _flush_text()
                 image = image_renderer(child)
                 if "\n" in image and _parts():
                     _append("\n\n")
-                _append(image)
+                _append(_ResourceLessImagePart() if image == RESOURCELESS_IMAGE_CARRIER else image)
             elif tag == "tab":
                 _flush_text()
+                if observe_inline:
+                    observe_inline("text", run, "\t")
                 _parts().append(text_transform("\t") if text_transform is not None else "\t")
             elif tag == "noBreakHyphen":
                 text_parts.append("\u2011")
@@ -895,7 +934,7 @@ def _render_paragraph_run_segments(
         _flush_text()
 
     _process_children(element)
-    return [join_markdown_parts(parts) for parts in segments]
+    return [_join_paragraph_parts(parts) for parts in segments]
 
 
 def render_paragraph_runs(
@@ -906,6 +945,7 @@ def render_paragraph_runs(
     syntax_config: DocxMarkdownSyntaxConfig,
     style_detector_config: StyleDetectorConfig | None = None,
     math_renderer: Callable[[Any], str | None] | None = None,
+    observe_inline: Callable[[str, Any, str], None] | None = None,
     image_renderer: Callable[[Any], str] | None = None,
     reference_spans: dict[Any, tuple[Any, str]] | None = None,
     literal_text: bool = False,
@@ -942,6 +982,7 @@ def render_paragraph_runs(
         split_page_breaks=False,
         math_renderer=math_renderer,
         image_renderer=image_renderer,
+        observe_inline=observe_inline,
         reference_spans=reference_spans,
         literal_text=literal_text,
         escape_literal_text=escape_literal_text,

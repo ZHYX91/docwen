@@ -53,7 +53,7 @@ def test_tiff_navigation_follows_frame_ownership(
         OcrOutcome(OcrStatus.SUCCESS, text="FIRST PAGE CONTENT"),
         OcrOutcome(OcrStatus.NO_TEXT),
         OcrOutcome(OcrStatus.RECOGNITION_FAILED),
-        OcrOutcome(OcrStatus.SUCCESS, text="LAST PAGE CONTENT"),
+        OcrOutcome(OcrStatus.SUCCESS, text="LAST PAGE CONTENT\n[link](x) <b>"),
     ]
     calls: list[str] = []
 
@@ -101,7 +101,7 @@ def test_tiff_navigation_follows_frame_ownership(
         assert fragment.metadata["ocr_status"] == outcomes[page - 1].status.value
         content = outcomes[page - 1].recognized_text
         if content:
-            assert text.count(content) == 1
+            assert text.count(content.replace("[link](x) <b>", "&#91;link&#93;(x) &lt;b&gt;")) == 1
     with Image.open(source) as original:
         for page, resource in enumerate(resources):
             original.seek(page)

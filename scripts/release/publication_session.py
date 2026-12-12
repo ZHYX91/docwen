@@ -6,21 +6,29 @@ import hashlib
 import http.client
 import json
 import os
+import re
+import secrets
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from scripts.release import publication_contract
+from scripts.release.publication_acceptance import verify_acceptance
+from scripts.release.publication_client import verify_client_producer
 from scripts.release.publication_contract import (
     MANIFEST_NAME,
+    SCHEMA,
     WORKFLOW,
     PublicationError,
+    canonical_digest,
     canonical_json,
     command_diagnostic,
     file_identity,
+    parse_object,
     publication_assets,
-    read_object,
     require,
     verify_inventory,
     verify_origin,
@@ -148,6 +156,11 @@ def verify_provenance(directory: Path, manifest: dict[str, Any], names: tuple[st
         )
 
 
+def validate_receipt_path(directory: Path, receipt: Path) -> None:
+    require(receipt.parent.is_dir() and not receipt.is_symlink(), "receipt must be in an existing owned directory")
+    require(not receipt.resolve().is_relative_to(directory.resolve()), "receipt must be outside candidate inventory")
+
+
 class ReleaseSession:
     def __init__(
         self,
@@ -160,13 +173,22 @@ class ReleaseSession:
         commit: str,
         artifact_id: int,
         artifact_digest: str,
+        acceptance_artifact_id: int | None = None,
+        acceptance_artifact_digest: str | None = None,
+        restored_progress: bytes | None = None,
     ) -> None:
         self.api = api
         self.directory = directory
         self.receipt = receipt
         self.repository, self.version, self.commit = repository, version, commit
         self.prefix = f"/repos/{repository}"
-        self.manifest = verify_inventory(directory, repository=repository, version=version, commit=commit)
+        self._admitted = False
+        self.expected_notes: str | None = None
+        self._observed_creation: str | None = None
+        self._observed_binding: str | None = None
+        self.manifest = verify_inventory(
+            directory, repository=repository, version=version, commit=commit, source=publication_contract.SOURCE_ROOT
+        )
         self.assets = publication_assets(directory, self.manifest)
         self.identity = {
             "schema": "docwen-publication-progress-v1",
@@ -177,24 +199,65 @@ class ReleaseSession:
             "artifactId": artifact_id,
             "artifactDigest": artifact_digest,
         }
-        self.state = (
-            read_object(receipt) if receipt.exists() else {**self.identity, "stage": "prepared", "pending": None}
-        )
+        if acceptance_artifact_id is not None or acceptance_artifact_digest is not None:
+            require(
+                type(acceptance_artifact_id) is int
+                and acceptance_artifact_id > 0
+                and acceptance_artifact_id != artifact_id
+                and isinstance(acceptance_artifact_digest, str)
+                and acceptance_artifact_digest != artifact_digest
+                and canonical_digest(acceptance_artifact_digest) == acceptance_artifact_digest,
+                "invalid acceptance identity",
+            )
+            self.identity.update(
+                acceptanceArtifactId=acceptance_artifact_id, acceptanceArtifactDigest=acceptance_artifact_digest
+            )
+        validate_receipt_path(directory, receipt)
+        self._checkpoint = restored_progress
+        if restored_progress is None:
+            require(not receipt.exists(), "publication receipt already exists, explicit recovery required")
+            self.state = {**self.identity, "stage": "prepared", "pending": None}
+        else:
+            require(receipt.read_bytes() == restored_progress, "restored progress changed")
+            self.state = parse_object(restored_progress)
+            require(
+                self.state.get("stage")
+                in ("prepared", "tag-confirmed", "draft-created", "draft-verified", "published-awaiting-readback"),
+                "terminal or unknown receipt cannot be resumed",
+            )
         require(
-            all(self.state.get(key) == value for key, value in self.identity.items()),
+            all(
+                self.state.get(key) == value and type(self.state.get(key)) is type(value)
+                for key, value in self.identity.items()
+            ),
             "publication receipt identity mismatch",
         )
-        require(receipt.parent.is_dir() and not receipt.is_symlink(), "receipt must be in an existing owned directory")
 
     def save(self, **fields: Any) -> None:
-        self.state.update(fields)
+        require(self.state["stage"] not in {"verified", "candidate-verified"}, "terminal receipt cannot change")
+        updated = {**self.state, **fields}
+        content = canonical_json(updated)
         replacement = self.receipt.with_suffix(".next")
-        require(not replacement.exists(), "publication receipt replacement already exists")
+        require(
+            replacement != self.receipt and not replacement.exists(), "publication receipt replacement already exists"
+        )
         with replacement.open("xb") as stream:
-            stream.write(canonical_json(self.state))
+            stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        replacement.replace(self.receipt)
+        if self._checkpoint is None:
+            try:
+                os.link(replacement, self.receipt)
+            finally:
+                replacement.unlink()
+        else:
+            require(
+                not self.receipt.is_symlink() and self.receipt.read_bytes() == self._checkpoint,
+                "publication receipt changed during session",
+            )
+            replacement.replace(self.receipt)
+        self.state = updated
+        self._checkpoint = content
 
     def verify_source(self) -> None:
         origin = self.manifest["origin"]
@@ -202,11 +265,11 @@ class ReleaseSession:
         artifact = self.api.get(f"{self.prefix}/actions/artifacts/{self.identity['artifactId']}")
         require(artifact.get("id") == self.identity["artifactId"], "artifact ID mismatch")
         verify_origin(self.manifest, run, artifact, digest=self.identity["artifactDigest"])
-        verify_candidate_jobs(
-            candidate_jobs(self.api, run_id=origin["runId"], attempt=origin["runAttempt"], commit=self.commit)
-        )
+        jobs = candidate_jobs(self.api, run_id=origin["runId"], attempt=origin["runAttempt"], commit=self.commit)
+        verify_candidate_jobs(jobs)
+        verify_client_producer(self.api, self.manifest, jobs)
 
-    def verify_accepted_source(self) -> None:
+    def verify_accepted_source(self) -> dict[str, str]:
         """Keep the verified candidate through either an ancestry-preserving or squash merge."""
 
         repository = self.api.get(self.prefix)
@@ -235,7 +298,7 @@ class ReleaseSession:
                 )
                 basis = "identical-tree"
         require(accepted, "candidate source has not been accepted by the default branch")
-        self.save(acceptedSource={"defaultBranch": branch, "commit": head_sha, "basis": basis})
+        return {"defaultBranch": branch, "commit": head_sha, "basis": basis}
 
     def verify_tag(self, *, wait: bool = False) -> None:
         record = read_with_retry(
@@ -255,6 +318,7 @@ class ReleaseSession:
         raise PublicationError("release tag nesting exceeds limit")
 
     def ensure_tag(self) -> None:
+        require(self._admitted, "publication requires native acceptance")
         try:
             self.verify_tag(wait=self.state.get("pending") == "create-tag")
         except ApiError as error:
@@ -276,7 +340,6 @@ class ReleaseSession:
 
     def verify_provenance(self) -> None:
         verify_provenance(self.directory, self.manifest, (*self.assets, MANIFEST_NAME))
-        self.save(provenance="verified")
 
     def validate_release(self, release: dict[str, Any]) -> None:
         require(type(release.get("id")) is int and release["id"] > 0, "release ID missing")
@@ -285,20 +348,106 @@ class ReleaseSession:
         )
         known_id = self.state.get("releaseId")
         require(known_id is None or release["id"] == known_id, "release ID changed")
-        if release.get("draft"):
-            require(self.binding() in release.get("body", ""), "draft belongs to another candidate")
-        else:
-            require(release.get("draft") is False, "release state missing")
+        require(type(release.get("draft")) is bool, "release state missing")
+        if self.manifest["schema"] == SCHEMA:
+            body = release["body"] if isinstance(release.get("body"), str) else ""
+            marker = re.search(
+                r"^<!-- docwen-candidate:([0-9a-f]{64}) acceptance:([1-9][0-9]*):(sha256:[0-9a-f]{64}) "
+                r"creation:([0-9a-f]{32}) -->(?=\r?$)",
+                body,
+                re.MULTILINE,
+            )
+            if not marker or body.count("docwen-candidate:") != 1 or marker[1] != self.identity["manifestSha256"]:
+                raise PublicationError("release binding missing, ambiguous or belongs to another candidate")
+            require(
+                marker[2] != str(self.identity["artifactId"]) and marker[3] != self.identity["artifactDigest"],
+                "invalid acceptance identity",
+            )
+            if "acceptanceArtifactId" in self.identity:
+                require(
+                    marker[2] == str(self.identity["acceptanceArtifactId"])
+                    and marker[3] == self.identity["acceptanceArtifactDigest"],
+                    "release acceptance changed",
+                )
+            if release["draft"] or self.state.get("pending") == "create-draft" or "draftCreationId" in self.state:
+                require(
+                    self.state.get("draftCreationId") == marker[4],
+                    "draft creation ID differs from original publication progress",
+                )
+            require(self._observed_binding in (None, marker[0]), "release binding changed during readback")
+            if self.expected_notes is not None:
+                expected = f"{self.expected_notes.rstrip()}\n\n{marker[0]}"
+                require(release.get("name") == self.version, "release title changed")
+                require(body.replace("\r\n", "\n") == expected.replace("\r\n", "\n"), "release notes changed")
+            self._observed_creation = marker[4]
+            self._observed_binding = marker[0]
+            # GitHub ignores target_commitish for existing tags. verify_tag checks the actual Git object.
+        if release["draft"]:
+            require(
+                self._admitted and (known_id is not None or self.state.get("pending") == "create-draft"),
+                "existing draft requires its original publication progress",
+            )
 
     def binding(self) -> str:
+        if self.manifest["schema"] == SCHEMA:
+            require("acceptanceArtifactId" in self.identity, "draft requires its original acceptance identity")
+            return (
+                f"<!-- docwen-candidate:{self.identity['manifestSha256']} "
+                f"acceptance:{self.identity['acceptanceArtifactId']}:{self.identity['acceptanceArtifactDigest']} "
+                f"creation:{self.state['draftCreationId']} -->"
+            )
         return f"<!-- docwen-candidate:{self.identity['manifestSha256']} -->"
+
+    def find_draft(self, deadline: float) -> dict[str, Any] | None:
+        """The tag endpoint omits drafts. Discover a unique ID under the publishing token."""
+
+        def get(path: str) -> Any:
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, "draft lookup budget exhausted")
+            return self.api.request("GET", path, timeout=remaining)
+
+        match = None
+        for page in range(1, 101):
+            path = f"{self.prefix}/releases?per_page=100&page={page}"
+            releases = get(path)
+            require(isinstance(releases, list) and len(releases) <= 100, "invalid release list")
+            for record in releases:
+                require(isinstance(record, dict) and isinstance(record.get("tag_name"), str), "invalid release record")
+                if record["tag_name"] == self.version:
+                    require(match is None, "ambiguous release for candidate tag")
+                    self.validate_release(record)
+                    match = record
+            if len(releases) < 100:
+                break
+        else:
+            raise PublicationError("release listing exceeds recovery limit")
+        if match is None:
+            return None
+        release = get(f"{self.prefix}/releases/{match['id']}")
+        self.validate_release(release)
+        require(release["id"] == match["id"], "release ID changed")
+        return release
 
     def load_release(self, *, wait: bool = False) -> dict[str, Any]:
         release_id = self.state.get("releaseId")
         suffix = str(release_id) if release_id else f"tags/{quote(self.version, safe='')}"
 
         def read(timeout: float) -> dict[str, Any]:
-            result = self.api.request("GET", f"{self.prefix}/releases/{suffix}", timeout=timeout)
+            deadline = time.monotonic() + timeout
+            try:
+                result = self.api.request("GET", f"{self.prefix}/releases/{suffix}", timeout=timeout)
+            except ApiError as error:
+                if error.status != 404 or release_id is not None or not self._admitted:
+                    raise
+                try:
+                    existing = self.find_draft(deadline)
+                except ApiError as lookup:
+                    if lookup.status == 404:
+                        raise PendingRead("release listing or draft unavailable") from lookup
+                    raise
+                if existing is None:
+                    raise
+                return existing
             self.validate_release(result)
             return result
 
@@ -307,17 +456,25 @@ class ReleaseSession:
     def write_once(
         self, operation: str, method: str, path: str, *, body: object = None, data: bytes | None = None
     ) -> None:
+        require(self._admitted, "publication requires native acceptance")
         pending = self.state.get("pending")
         require(pending in (None, operation), "another publication write requires reconciliation")
         if pending is not None:
             return  # The caller must resolve the previous remote outcome by reading.
-        self.save(pending=operation)
+        if operation == "create-draft":
+            assert isinstance(body, dict)
+            # Persist ownership together with the write intent, even if the request never reaches GitHub.
+            self.save(pending=operation, draftCreationId=secrets.token_hex(16))
+            body = {**body, "body": f"{body['body']}\n\n{self.binding()}"}
+        else:
+            self.save(pending=operation)
         try:
             result = self.api.request(
                 method, path, timeout=data_timeout() if data is not None else 60, body=body, data=data
             )
             if operation == "create-draft":
                 self.validate_release(result)
+                require(result["draft"] is True, "draft creation returned a published release")
                 self.save(releaseId=result["id"], stage="draft-created", pending=None)
             elif operation == "publish":
                 self.validate_release(result)
@@ -331,7 +488,8 @@ class ReleaseSession:
                 # retry from the same receipt once the limit has lifted.
                 self.save(pending=None)
                 raise
-            if not error.transient and error.status != 422:
+            # A rejected create (including a tag conflict) cannot confer ownership of an existing draft.
+            if not error.transient and (operation == "create-draft" or error.status != 422):
                 self.save(pending=None)
                 raise
             # Unknown write outcomes are never automatically repeated,
@@ -356,6 +514,7 @@ class ReleaseSession:
             )
             require(type(asset.get("id")) is int and asset["id"] > 0, "asset ID missing")
             result[name] = asset
+        require(len({entry["id"] for entry in result.values()}) == len(result), "duplicate release asset ID")
         if complete and set(result) != set(self.assets):
             raise PendingRead("release inventory is not complete yet")
         return result
@@ -378,9 +537,49 @@ class ReleaseSession:
 
         return read_with_retry(read, budget=read_budget(), allow_missing=True)
 
-    def publish(self, *, notes: str) -> dict[str, Any]:
+    def prepare_publication(self, *, preserve_checkpoint: bool = False) -> None:
+        require(self.manifest["schema"] == SCHEMA, "historical candidates are read-only")
+        require(
+            type(self.identity["artifactId"]) is int
+            and self.identity["artifactId"] > 0
+            and canonical_digest(self.identity["artifactDigest"]) == self.identity["artifactDigest"]
+            and "acceptanceArtifactId" in self.identity,
+            "publication requires frozen candidate and acceptance identities",
+        )
+        checked = verify_inventory(
+            self.directory,
+            repository=self.repository,
+            version=self.version,
+            commit=self.commit,
+            source=publication_contract.SOURCE_ROOT,
+        )
+        require(
+            checked == self.manifest
+            and file_identity(self.directory / MANIFEST_NAME)["sha256"] == self.identity["manifestSha256"]
+            and publication_assets(self.directory, checked) == self.assets,
+            "candidate changed before publication",
+        )
         self.verify_source()
         self.verify_provenance()
+        subject = verify_acceptance(self.api, self.manifest, self.identity, source=publication_contract.SOURCE_ROOT)
+        require(self.state.get("acceptanceSha256", subject) == subject, "original acceptance changed")
+        accepted = self.verify_accepted_source()
+        # A resume preflight must leave the predecessor byte-identical even if main advanced.
+        # The claimed dispatch rechecks admission and records the live head before writing.
+        if not preserve_checkpoint:
+            self.save(provenance="verified", acceptanceSha256=subject, acceptedSource=accepted)
+
+    def publish(self, *, notes: str) -> dict[str, Any]:
+        self.prepare_publication()
+        self._admitted = True
+        try:
+            return self._publish_accepted(notes=notes)
+        finally:
+            self._admitted = False
+
+    def _publish_accepted(self, *, notes: str) -> dict[str, Any]:
+        require(self._admitted, "publication requires native acceptance")
+        self.expected_notes = notes
         try:
             release = self.load_release(wait=self.state.get("pending") == "create-draft")
         except ApiError as error:
@@ -390,7 +589,6 @@ class ReleaseSession:
         if release is not None and release.get("draft") is False:
             self.save(releaseId=release["id"])
             return self.confirm_published()
-        self.verify_accepted_source()
         self.ensure_tag()
         if release is None:
             self.write_once(
@@ -401,7 +599,7 @@ class ReleaseSession:
                     "tag_name": self.version,
                     "target_commitish": self.commit,
                     "name": self.version,
-                    "body": f"{notes.rstrip()}\n\n{self.binding()}",
+                    "body": notes.rstrip(),
                     "draft": True,
                     "prerelease": False,
                 },
@@ -453,6 +651,21 @@ class ReleaseSession:
         )
         return self.confirm_published()
 
+    def bind_readback(self, binding: str) -> None:
+        """Pin both identities from the publishing job before looking at GitHub."""
+        match = re.fullmatch(r"([1-9][0-9]*):([0-9a-f]{32}):(created|observed)", binding)
+        if not match or self.manifest["schema"] != SCHEMA or "acceptanceArtifactId" not in self.identity:
+            raise PublicationError("invalid publication readback binding")
+        self.save(releaseId=int(match[1]), draftCreationId=match[2], creationBasis=match[3])
+
+    def _creation_evidence(self) -> dict[str, str]:
+        if self.manifest["schema"] != SCHEMA:
+            return {}
+        if self._observed_creation is None:
+            raise PublicationError("missing observed release creation ID")
+        basis = "created" if "draftCreationId" in self.state else "observed"
+        return {"draftCreationId": self._observed_creation, "creationBasis": self.state.get("creationBasis", basis)}
+
     def confirm_published(self) -> dict[str, Any]:
         """Confirm immutable state without duplicating the independent byte readback."""
 
@@ -462,6 +675,7 @@ class ReleaseSession:
             stage="published-awaiting-readback",
             pending=None,
             releaseUrl=release.get("html_url"),
+            **self._creation_evidence(),
             assets={name: {"id": record["id"], **self.assets[name]} for name, record in assets.items()},
         )
         return self.state
@@ -470,26 +684,47 @@ class ReleaseSession:
         self.verify_tag()
         release, assets = self.observe(published=True, complete=True)
         self.save(stage="published-awaiting-readback", pending=None)
+        verified_ids = {name: asset["id"] for name, asset in assets.items()}
         self.verify_remote_bytes(assets)
         self.verify_tag()
+        # GitHub still allows release metadata edits while the assets are immutable.
+        release, assets = self.observe(published=True, complete=True)
+        require(
+            verified_ids == {name: asset["id"] for name, asset in assets.items()},
+            "release asset IDs changed during readback",
+        )
         self.save(
             stage="verified",
+            downloadAccess="anonymous",
             releaseUrl=release.get("html_url"),
+            **self._creation_evidence(),
             assets={name: {"id": record["id"], **self.assets[name]} for name, record in assets.items()},
         )
         from tools.workspace_cleanup import plan_published_candidate
 
-        closeout = plan_published_candidate(self.directory, self.receipt)
+        try:
+            closeout = plan_published_candidate(
+                self.directory,
+                self.receipt,
+                expected_artifact_id=self.identity["artifactId"],
+                expected_artifact_digest=self.identity["artifactDigest"],
+            )
+        except (OSError, ValueError, PublicationError) as error:
+            # HousekeepingError derives from ValueError. Readback already succeeded.
+            print(f"Publication verified; cleanup blocked, candidate retained: {error}", file=sys.stderr)
+            return self.state
         if closeout is not None:
             print(f"Publication verified; candidate cleanup plan: {closeout}", file=sys.stderr)
         return self.state
 
     def verify_remote_bytes(self, assets: dict[str, Any]) -> None:
-        for name, record in assets.items():
+        for name in assets:
+            path = f"/{self.repository}/releases/download/{self.version}/{quote(name, safe='')}"
             observed = read_with_retry(
-                lambda timeout, record=record: self.api.download_identity(
-                    f"{self.prefix}/releases/assets/{record['id']}", timeout=timeout
+                lambda timeout, path=path, size=self.assets[name]["bytes"]: self.api.download_identity(
+                    path, timeout=timeout, size=size
                 ),
-                budget=read_budget(),
+                budget=data_timeout(),
+                allow_missing=True,
             )
             require(observed == self.assets[name], f"remote bytes mismatch: {name}")

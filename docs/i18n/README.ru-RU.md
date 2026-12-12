@@ -683,8 +683,8 @@ DocWen обрабатывает файлы на вашем компьютере 
 
 ### Контакт
 
--   **GitHub**: https://github.com/ZHYX91/docwen
--   **Связаться с автором**: zhengyx91@hotmail.com
+- [Вопросы, ошибки и предложения](https://github.com/ZHYX91/docwen/issues/new/choose)
+- [Конфиденциально сообщить о проблеме](https://github.com/ZHYX91/docwen/security/advisories/new)
 
 ---
 

@@ -15,6 +15,7 @@ import re
 import secrets
 import time
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -31,7 +32,9 @@ from docwen_core.links import (
     process_markdown_links,
     reject_declared_input_link_lookups,
 )
-from docwen_core.markdown_extensions import resolve_markdown_extensions
+from docwen_core.links.missing_references import missing_image_references
+from docwen_core.markdown_extensions import MarkdownExtensions, resolve_markdown_extensions
+from docwen_core.markdown_projection import MarkdownProjection
 from docwen_core.models.artifact import (
     ARTIFACT_KIND_PRIMARY,
     ArtifactManifest,
@@ -41,6 +44,8 @@ from docwen_core.models.result import (
     ConversionErrorInfo,
     ConversionMetrics,
     ConversionResult,
+    DiagnosticRange,
+    DiagnosticSource,
 )
 from docwen_core.models.semantic_document import (
     SemanticBibliographyFragment,
@@ -64,12 +69,14 @@ from docwen_plugin_markdown.common_utils import (
     read_input_markdown,
     remove_md_numbering,
 )
-from docwen_plugin_markdown.document_semantics import SemanticDiagnostic, analyze_document_semantics
+from docwen_plugin_markdown.document_semantics import SemanticDiagnostic, annotate_table_semantics
+from docwen_plugin_markdown.document_semantics_v3 import DIAGNOSTIC_EVIDENCE_SCHEMA
 from docwen_plugin_markdown.gongwen_fields import GongwenFieldPlacementError
 from docwen_plugin_markdown.mistune_extensions import parse_markdown_text
 from docwen_plugin_markdown.navigation_links import DocxNavigationLinks
 from docwen_plugin_markdown.preprocessor import (
     materialize_image_placeholders,
+    restore_authored_image_nodes,
 )
 from docwen_plugin_markdown.renderer import MdToDocxRenderer
 from docwen_plugin_markdown.resolved_conversion_v4 import claims_resolved_v4_inputs
@@ -81,7 +88,6 @@ from docwen_plugin_markdown.runtime_semantics_v3 import (
 )
 from docwen_plugin_markdown.template_errors import TemplatePackageError
 from docwen_plugin_markdown.template_filler import fill_template
-from docwen_plugin_markdown.template_ownership import validate_template_placeholder_ownership
 from docwen_plugin_markdown.template_policy import (
     template_attachment_alignment,
     template_gongwen_fields_enabled,
@@ -95,15 +101,30 @@ from docwen_plugin_markdown.template_utils import (
     extract_body_style,
     find_body_placeholder,
     resolve_template,
-    scan_placeholders,
-    validate_body_placeholder_placement,
 )
+from docwen_plugin_markdown.to_docx.analysis import load_snapshot
 from docwen_plugin_markdown.to_docx.bibliography import (
     BibliographyConversionError,
     load_bibliography_resource,
     prepare_bibliography_anchor,
     validate_bibliography_placement,
-    without_reserved_bibliography_placeholder,
+)
+from docwen_plugin_markdown.to_docx.bound import BoundMarkdown
+from docwen_plugin_markdown.to_docx.consumption import (
+    config_value as _config_value,
+)
+from docwen_plugin_markdown.to_docx.consumption import (
+    fill_title,
+    heading_policy,
+    merge_mode,
+    template_fields,
+    template_has_body,
+)
+from docwen_plugin_markdown.to_docx.consumption import (
+    option_or_config as _option_or_config,
+)
+from docwen_plugin_markdown.to_docx.consumption import (
+    request_link_config as _request_link_config,
 )
 from docwen_plugin_markdown.to_docx.managed_styles import (
     ManagedStyleCompletionError,
@@ -127,15 +148,17 @@ from docwen_plugin_markdown.to_docx.numbering_comments import (
 from docwen_plugin_markdown.to_docx.sections import SectionBreakContext
 from docwen_plugin_markdown.yaml_links import YamlLinkProjection
 from docwen_plugin_markdown.yaml_processor import (
+    BODY_PLACEHOLDER_ALIASES,
     TITLE_PLACEHOLDER_ALIASES,
-    ensure_title_fallback,
     extract_yaml_front_matter,
 )
 
 if TYPE_CHECKING:
     from docx.document import Document
 
+    from docwen_core.models.file_ref import FileRef
     from docwen_core.protocols.execution_context import DocumentStyleConverterContext
+    from docwen_plugin_markdown.to_docx.consumption import HeadingPolicy
     from docwen_plugin_markdown.to_docx.heading_numbering import HeadingNumberingTargets
 
 # ── Media types ─────────────────────────────────────────────────────────
@@ -146,21 +169,6 @@ MEDIA_TYPE_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingm
 # Word UI may differ, but python-docx resolves style IDs case-insensitively.
 _BUILTIN_STYLE_NAME = "Table Grid"
 _MISSING = object()
-
-
-def _config_value(config: object, key: str, default: object = None) -> object:
-    try:
-        return config.get(key, default)  # type: ignore[attr-defined]
-    except Exception:
-        return default
-
-
-def _request_link_config(config: object) -> LinkRuntimeConfig:
-    """Project this conversion request's immutable Link settings."""
-    raw = _config_value(config, "link", {})
-    if not isinstance(raw, Mapping):
-        return LinkRuntimeConfig()
-    return LinkRuntimeConfig.from_config(dict(raw))
 
 
 def _request_heading_merge_punctuation(options: dict[str, object], config: object) -> frozenset[str]:
@@ -174,24 +182,6 @@ def _request_heading_merge_punctuation(options: dict[str, object], config: objec
             DEFAULT_HEADING_MERGE_PUNCTUATION,
         )
     return normalize_heading_merge_punctuation(raw)
-
-
-def _option_or_config(
-    options: dict[str, object],
-    option_key: str,
-    config: object,
-    config_key: str,
-    default: str,
-    *,
-    allowed: set[str] | None = None,
-) -> str:
-    raw = options.get(option_key, _MISSING)
-    if raw is _MISSING or raw is None or str(raw).strip() == "":
-        raw = _config_value(config, config_key, default)
-    value = str(raw or default).strip().lower()
-    if allowed is not None and value not in allowed:
-        return default
-    return value
 
 
 def _no_direct_heading_number(_title: str, _level: int) -> str:
@@ -654,6 +644,382 @@ def _save_rendered_document(
     return targets
 
 
+def _prepare_source_body(
+    source: str,
+    link_config: LinkRuntimeConfig,
+    extensions: MarkdownExtensions,
+    *,
+    render_body: bool,
+    declared_inputs: bool,
+    projection: MarkdownProjection | None = None,
+    navigation_links: DocxNavigationLinks | None = None,
+    cancellation_check: Callable[[], None],
+) -> tuple[dict[str, Any], str, DocxNavigationLinks]:
+    # Consume only the document signature. A BOM after YAML belongs to the body.
+    render_source = source.removeprefix("\ufeff")
+    yaml_dict, md_body = extract_yaml_front_matter(render_source)
+    cancellation_check()
+    # Declared resources cannot expand another Markdown document into the body.
+    navigation_links = navigation_links or DocxNavigationLinks(
+        link_config, allow_implicit=declared_inputs or "![[" not in md_body
+    )
+    if projection:
+        projection.edit(0, len(source) - len(render_source), "")
+        projection.finish(render_source)
+    if render_body and not extensions.captions_references:
+        body_start = len(render_source) - len(md_body)
+        md_body = navigation_links.mark_heading_ids(render_source, extensions, projection=projection)[body_start:]
+    if projection:
+        projection.edit(0, len(projection.text) - len(md_body), "")
+        projection.finish(md_body)
+    return yaml_dict, md_body, navigation_links
+
+
+@dataclass(slots=True)
+class _Parsed:
+    nodes: list[dict[str, Any]]
+    notes: NoteContext
+    navigation: DocxNavigationLinks
+    fields: dict[str, Any]
+    links: LinkRuntimeConfig
+    sha256: str
+    diagnostics: list[dict[str, Any]]
+    missing: bool
+    unanchored: int
+
+
+def _parse_segments(
+    context: DocumentStyleConverterContext,
+    authored_content: str,
+    extensions: MarkdownExtensions,
+    numbering: HeadingPolicy,
+    numbering_provenance: NumberingProvenance,
+    *,
+    render_body: bool,
+    scheme_config: dict[str, dict[str, str]] | None,
+    supported_heading_levels: set[int] | None,
+    declared_resource_resolver: DeclaredResourceResolver | BoundMarkdown | None,
+    source_input: FileRef | None,
+    resource_source_path: str,
+    input_bytes: int,
+    t_start: float,
+) -> _Parsed | ConversionResult:
+    """Resolve source-local state, joining only the completed block sequences."""
+    workspace = context.workspace
+    options = context.request.options
+    task_id = context.request.request_id
+    cancellable = context.cancellation
+    progress = context.progress
+    remove_num, add_num, render_mode = numbering.remove, numbering.add, numbering.mode
+    numbering_text = render_mode == "text"
+    numbering_comments = bool(_config_value(context.config, "template_fill.gongwen_numbering_comments", False))
+    direct_number_suite = extensions.captions_references
+    cleanup_rules = getattr(context, "heading_cleanup_rules", ()) or ()
+    unanchored_number_comments = 0
+    bound = declared_resource_resolver if isinstance(declared_resource_resolver, BoundMarkdown) else None
+    cleaned_ast = []
+    note_ctx = NoteContext()
+    missing_embedded_sources = 0
+
+    def record_missing_embed() -> None:
+        nonlocal missing_embedded_sources
+        missing_embedded_sources += 1
+
+    # Authenticate every segment before inserting private occurrence handles.
+    provider = None
+    if direct_number_suite:
+        provider = (
+            _direct_heading_number_provider(scheme_config, supported_levels=supported_heading_levels)
+            if scheme_config
+            else _no_direct_heading_number
+        )
+    profile = "number_suite_direct" if direct_number_suite else "frozen_v3"
+    try:
+        if bound:
+            from docwen_plugin_markdown.to_docx.segments import validate_segments
+
+            plans = (
+                validate_segments(
+                    bound.source,
+                    extensions,
+                    heading_number_provider=provider,
+                    consumer_profile=profile,
+                    cancellation_check=cancellable.check,
+                )
+                if render_body
+                else ()
+            )
+        else:
+            plans = (
+                prepare_runtime_semantics_v3(
+                    authored_content,
+                    input_id=str(source_input.metadata.get("machine_input_id", "source") if source_input else "source"),
+                    extensions=extensions,
+                    consumer_profile=profile,
+                    heading_number_provider=provider,
+                ),
+            )
+    except RuntimeSemanticsV3Unsupported as exc:
+        return _semantic_v3_failure(task_id, t_start, str(exc), [], input_bytes=input_bytes)
+    source_diagnostics = [item for plan in plans for item in plan.analysis.diagnostics]
+    if any(plan.analysis.has_errors for plan in plans):
+        return _semantic_v3_failure(
+            task_id,
+            t_start,
+            "Markdown v3 source semantics are invalid.",
+            [_semantic_v3_diagnostic(item) for item in source_diagnostics],
+            input_bytes=input_bytes,
+        )
+    link_config = _request_link_config(context.config)
+    navigation_links = DocxNavigationLinks(link_config, allow_implicit=True) if bound else None
+    formatter = HeadingFormatter(scheme_config) if bound and scheme_config and numbering_text else None
+    yaml_dict = {}
+    combined_ast = []
+    progress.report_progress(15.0, "Preprocessing Markdown")
+    remove_numbering = remove_num or (add_num and render_mode == "word_native")
+    for index in range(len(plans) or 1):
+        cancellable.check()
+        segment = bound.source.segments[index] if bound else None
+        semantic_v3_plan = plans[index] if plans else None
+        projection = None
+        if semantic_v3_plan and render_body:
+            base = segment.range.start if segment else 0
+            original = authored_content[base : segment.range.end] if segment else authored_content
+            identity = semantic_v3_plan.analysis.projection["source"]
+            projection = MarkdownProjection(
+                original, identity["input_id"], identity["sha256"], base, check=cancellable.check
+            )
+            previous = 0
+            for start, end, delta in semantic_v3_plan.edits:
+                projection.edit(start, end, semantic_v3_plan.shielded_source[start + previous : end + delta])
+                previous = delta
+            projection.finish(semantic_v3_plan.shielded_source)
+        if segment and bound:
+            assert navigation_links is not None
+            navigation_links.begin_segment(segment.id)
+            content = bound.project(
+                segment,
+                semantic_v3_plan,
+                link_config,
+                projection=projection,
+                cleanup_rules=cleanup_rules if remove_numbering else None,
+            )
+        else:
+            assert semantic_v3_plan is not None
+            content = semantic_v3_plan.shielded_source
+        if render_body:
+            assert semantic_v3_plan is not None
+            original = authored_content[segment.range.start : segment.range.end] if segment else authored_content
+            for missing in missing_image_references(
+                original, extensions, offset=segment.range.start if segment else 0, cancellation_check=cancellable.check
+            ):
+                source_diagnostics.append(
+                    {
+                        "severity": "warning",
+                        "code": "docwen.markdown.image.reference_missing",
+                        "message": "Image reference has no definition in this source. The marker was kept as text.",
+                        "evidence_schema": DIAGNOSTIC_EVIDENCE_SCHEMA,
+                        "source": semantic_v3_plan.analysis.projection["source"],
+                        "range": missing.to_dict(),
+                    }
+                )
+        if render_body and remove_numbering:
+            content = remove_md_numbering(
+                content,
+                rules=cleanup_rules,
+                extended_headings=extensions.extended_headings,
+                structural_tables=extensions.structural_tables,
+                removed_prefix_marker=numbering_provenance.mark_removed,
+                projection=projection,
+            )
+        if render_body and add_num and numbering_text:
+            content = add_md_numbering(
+                content,
+                scheme=formatter or numbering.scheme,
+                registry=context.numbering_registry,
+                extended_headings=extensions.extended_headings,
+                structural_tables=extensions.structural_tables,
+                prefix_marker=numbering_provenance.mark,
+                projection=projection,
+            )
+        segment_yaml, md_body, navigation_links = _prepare_source_body(
+            content,
+            link_config,
+            extensions,
+            render_body=render_body,
+            declared_inputs=declared_resource_resolver is not None,
+            navigation_links=navigation_links,
+            projection=projection,
+            cancellation_check=cancellable.check,
+        )
+        if not index:
+            yaml_dict = segment_yaml
+        if not render_body:
+            break
+        assert semantic_v3_plan is not None
+        # Numbering may have changed the full shielded source. Use the
+        # freshly extracted body rather than the plan's old YAML offset.
+        link_source = md_body
+        if isinstance(declared_resource_resolver, DeclaredResourceResolver):
+            reject_declared_input_link_lookups(
+                link_source,
+                wiki_mode=link_config.non_embed_wiki_mode,
+                declared_wiki_link=declared_resource_resolver.resolve_wiki_link,
+            )
+        image_scope = secrets.token_urlsafe(24)
+        image_sources: dict[str, tuple[str, str]] = {}
+        cancellable.check()
+        navigation_links.projection = projection
+        md_body = process_markdown_links(
+            link_source,
+            resource_source_path,
+            projection=projection,
+            include_front_matter=False,
+            link_config=link_config,
+            target_format="docx",
+            hyperlink_projection=navigation_links.issue,
+            local_lookup_allowed=declared_resource_resolver is None,
+            temp_dir=str(workspace.staging_dir),
+            image_scope=image_scope,
+            image_sources=image_sources,
+            image_originals=bound.originals if bound else None,
+            extended_headings=extensions.extended_headings,
+            structural_tables=extensions.structural_tables,
+            protect_source_comments=True,
+            cancellation_check=cancellable.check,
+            on_missing_embed=record_missing_embed,
+            declared_image=(
+                declared_resource_resolver.resolve_image if declared_resource_resolver is not None else None
+            ),
+            declared_wiki_link=(
+                declared_resource_resolver.resolve_wiki_link if declared_resource_resolver is not None else None
+            ),
+        )
+        cancellable.check()
+        navigation_links.projection = None
+        origins = (
+            {key: bound.origins[original] for key, (original, _) in image_sources.items() if original in bound.origins}
+            if bound
+            else {}
+        )
+        if bound:
+            image_sources = {
+                key: (bound.originals.get(original, original), value)
+                for key, (original, value) in image_sources.items()
+            }
+        md_body = materialize_image_placeholders(
+            md_body,
+            projection=projection,
+            image_scope=image_scope,
+            image_sources=image_sources,
+            extended_headings=extensions.extended_headings,
+            structural_tables=extensions.structural_tables,
+        )
+
+        # 2d. Validate the cross-project footnote/endnote contract and
+        # create a request-local parser projection.  The source Markdown
+        # is never rewritten.
+        try:
+            cancellable.check()
+            md_body = normalize_note_syntax(
+                md_body,
+                projection=projection,
+                typed_endnotes=extensions.typed_endnotes,
+                segment_id=segment.id if segment and bound and len(bound.source.segments) > 1 else "",
+            )
+        except NoteWritebackError as exc:
+            return _note_failure(task_id, t_start, exc, numbering_provenance=numbering_provenance)
+
+        # 2e. Detect heading merge boundaries
+        heading_merge_mode = merge_mode(options, {} if bound else context.config)
+        # 2g. Parse with extended mistune
+        if index == 0:
+            progress.report_progress(30.0, "Parsing Markdown")
+        cancellable.check()
+        md_body, numbering_prefixes, segment_comments = numbering_provenance.prepare_source(
+            md_body,
+            projection=projection,
+            extended_headings=extensions.extended_headings,
+            structural_tables=extensions.structural_tables,
+        )
+        if numbering_comments:
+            unanchored_number_comments += segment_comments
+        raw_ast = parse_markdown_text(
+            md_body, auto_link_bare_url=False, extensions=extensions, consume_initial_bom=False, projection=projection
+        )
+        navigation_links.attach_sources(raw_ast, authored_content)
+        restore_authored_image_nodes(raw_ast, image_sources, origins=origins)
+        unanchored_number_comments += annotate_numbering_prefixes(
+            raw_ast,
+            numbering_prefixes,
+            comments=numbering_comments and numbering_text,
+            text_numbering=add_num and numbering_text,
+        )
+        if numbering_comments and supported_heading_levels is not None:
+            annotate_native_numbering(raw_ast, supported_heading_levels or set())
+        cancellable.check()
+        try:
+            raw_ast = apply_runtime_semantics_v3(raw_ast, semantic_v3_plan)
+        except RuntimeSemanticsV3InvariantError as exc:
+            return _semantic_v3_internal_failure(
+                task_id,
+                t_start,
+                str(exc),
+                input_bytes=input_bytes,
+            )
+        except RuntimeSemanticsV3Unsupported as exc:
+            return _semantic_v3_failure(
+                task_id,
+                t_start,
+                str(exc),
+                [],
+                input_bytes=input_bytes,
+            )
+        navigation_links.attach_heading_ids(raw_ast)
+
+        # The paragraph policy applies only to ordinary authored prose.
+        # Semantic source owners and nested containers are not split.
+        default_line_paragraph = _config_value(context.config, "conversion.md_to_docx.each_line_paragraph", False)
+        each_line_paragraph = options.get("each_line_paragraph", default_line_paragraph)
+        if each_line_paragraph is True:
+            raw_ast = split_plain_paragraph_lines(raw_ast)
+
+        # 2h. Annotate AST with merge info
+        cancellable.check()
+        annotate_ast_with_merges(
+            raw_ast,
+            mode=heading_merge_mode,
+            punctuation=_request_heading_merge_punctuation(options, context.config),
+        )
+
+        if segment:
+            navigation_links.end_segment(raw_ast)
+        combined_ast.extend(raw_ast)
+
+    assert navigation_links is not None
+    if render_body:
+        # 2j. Extract notes from AST
+        cancellable.check()
+        cleaned_ast, note_ctx = extract_notes_from_ast(combined_ast)
+
+    if bound:
+        source_sha256 = bound.source.source.sha256
+    else:
+        assert plans
+        source_sha256 = plans[0].source_sha256
+    return _Parsed(
+        cleaned_ast,
+        note_ctx,
+        navigation_links,
+        yaml_dict,
+        link_config,
+        source_sha256,
+        source_diagnostics,
+        bool(missing_embedded_sources),
+        unanchored_number_comments,
+    )
+
+
 class MdToDocxConverter:
     """Convert Markdown to DOCX using the 5-stage template-driven pipeline.
 
@@ -698,62 +1064,54 @@ class MdToDocxConverter:
                 return _bibliography_failure(task_id, t_start, exc)
             source_input = next((item for item in declared_inputs if item.input_role == "source"), None)
             declared_resource_resolver = None
-            if source_input is not None and source_input.logical_path:
+            bound = None
+            if source_input is not None and "markdown_analysis" in source_input.metadata:
+                bound = BoundMarkdown(
+                    source_input,
+                    declared_inputs,
+                    source_input.metadata["markdown_bindings"],
+                    Path(workspace.staging_dir),
+                    cancellable.check,
+                )
+                declared_resource_resolver = bound
+            elif "resource_bindings" in options:
+                raise ValueError("Bound Markdown requires a validated source snapshot")
+            elif source_input is not None and source_input.logical_path:
                 declared_resource_resolver = DeclaredResourceResolver(
                     source_logical_path=source_input.logical_path,
                     resources={
                         item.logical_path: item.path for item in declared_inputs if item.input_role == "linked_resource"
                     },
+                    staging_dir=Path(workspace.staging_dir),
                 )
             progress.report_progress(5.0, "Reading Markdown input")
-            content, input_bytes = read_input_markdown(input_path)
+            if bound:
+                content = bound.source.text
+                input_bytes = len(content.encode())
+            else:
+                content, input_bytes = read_input_markdown(input_path)
             cancellable.check()
             authored_content = content
-            if declared_resource_resolver is not None:
-                declared_resource_resolver = declared_resource_resolver.with_bindings(
-                    content, options.get("markdown_resource_bindings")
-                )
-            extensions = resolve_markdown_extensions(options, context.config, direction="input")
-
-            # Analyze the exact accepted input before numbering, YAML
-            # extraction, or generic link preprocessing can change source
-            # coordinates. The inert projection is length preserving, so the
-            # Machine evidence remains bound to the full authored input.
-            semantic_input_id = str(
-                source_input.metadata.get("machine_input_id", "source") if source_input is not None else "source"
+            extensions = (
+                bound.analysis.extensions
+                if bound
+                else resolve_markdown_extensions(options, context.config, direction="input")
             )
-            try:
-                direct_number_suite = bool(extensions.captions_references)
-                semantic_v3_plan = prepare_runtime_semantics_v3(
+            if isinstance(declared_resource_resolver, DeclaredResourceResolver):
+                declared_resource_resolver = declared_resource_resolver.with_bindings(
                     content,
-                    input_id=semantic_input_id,
-                    extensions=extensions,
-                    consumer_profile="number_suite_direct" if direct_number_suite else "frozen_v3",
+                    options.get("markdown_resource_bindings"),
+                    structural_tables=extensions.structural_tables,
+                    extended_headings=extensions.extended_headings,
                 )
-            except RuntimeSemanticsV3Unsupported as exc:
-                return _semantic_v3_failure(
-                    task_id,
-                    t_start,
-                    str(exc),
-                    [],
-                    input_bytes=input_bytes,
-                )
-            if semantic_v3_plan.analysis.has_errors:
-                return _semantic_v3_failure(
-                    task_id,
-                    t_start,
-                    "Markdown v3 source semantics are invalid.",
-                    [_semantic_v3_diagnostic(item) for item in semantic_v3_plan.analysis.diagnostics],
-                    input_bytes=input_bytes,
-                )
-            content = semantic_v3_plan.shielded_source
-            cancellable.check()
 
             try:
-                doc = resolve_template(options.get("template_name"))
-                validate_template_placeholder_ownership(doc)
-                validate_body_placeholder_placement(doc)
-                render_body = find_body_placeholder(doc) is not None
+                doc = (
+                    load_snapshot(bound.template_bytes, cancellable.check)
+                    if bound
+                    else resolve_template(options.get("template_name"))
+                )
+                render_body = template_has_body(doc)
             except TemplatePackageError as exc:
                 return ConversionResult(
                     task_id=task_id,
@@ -777,43 +1135,17 @@ class MdToDocxConverter:
                 )
 
             # ── 3. Resolve one request-owned Heading numbering policy ──
-            remove_num = (
-                bool(options["remove_numbering"])
-                if "remove_numbering" in options
-                else bool(_config_value(context.config, "text.remove_numbering", False))
-            )
-            cleanup_rules = getattr(context, "heading_cleanup_rules", ()) or ()
-            add_num = (
-                bool(options["add_numbering"])
-                if "add_numbering" in options
-                else bool(_config_value(context.config, "text.add_numbering", False))
-            )
-            render_mode = _option_or_config(
-                options,
-                "heading_numbering_render_mode",
-                context.config,
-                "text.heading_numbering_render_mode",
-                "text",
-                allowed={"text", "word_native"},
-            )
+            numbering = heading_policy(options, context.config)
+            add_num, render_mode = numbering.add, numbering.mode
             word_native_translation = None
             approximate_warning: str | None = None
             scheme = ""
             scheme_config: dict[str, dict[str, str]] | None = None
             supported_heading_levels: set[int] | None = None
 
-            numbering_text = render_mode == "text"
-            numbering_comments = bool(_config_value(context.config, "template_fill.gongwen_numbering_comments", False))
-            numbering_provenance = NumberingProvenance(content) if numbering_text else None
-            added_prefixes: list[str] = []
-            unanchored_number_comments = 0
+            direct_number_suite = bool(extensions.captions_references)
             if add_num and render_body:
-                scheme = str(
-                    options.get(
-                        "numbering_scheme",
-                        _config_value(context.config, "text.numbering_scheme", "hierarchical_standard"),
-                    )
-                )
+                scheme = numbering.scheme
                 try:
                     scheme_config = resolve_heading_numbering_scheme(
                         scheme,
@@ -863,231 +1195,36 @@ class MdToDocxConverter:
                 except NumberingSchemeResolutionError as exc:
                     return _numbering_resolution_failure(task_id, t_start, exc)
 
-            # Direct Number Suite source semantics must consume the same
-            # request-owned Heading numbering policy that the DOCX renderer
-            # applies below.  The first source analysis above authenticates
-            # syntax/ranges; this second projection only replaces its derived
-            # Heading-number view before inert markers are materialized.
-            if direct_number_suite:
-                cancellable.check()
-                if scheme_config is None:
-                    heading_number_provider = _no_direct_heading_number
-                else:
-                    heading_number_provider = _direct_heading_number_provider(
-                        scheme_config,
-                        supported_levels=supported_heading_levels,
-                    )
-                try:
-                    semantic_v3_plan = prepare_runtime_semantics_v3(
-                        authored_content,
-                        input_id=semantic_input_id,
-                        extensions=extensions,
-                        consumer_profile="number_suite_direct",
-                        heading_number_provider=heading_number_provider,
-                    )
-                except RuntimeSemanticsV3Unsupported as exc:
-                    return _semantic_v3_failure(
-                        task_id,
-                        t_start,
-                        str(exc),
-                        [],
-                        input_bytes=input_bytes,
-                    )
-                if semantic_v3_plan.analysis.has_errors:
-                    return _semantic_v3_failure(
-                        task_id,
-                        t_start,
-                        "Markdown v3 source semantics are invalid.",
-                        [_semantic_v3_diagnostic(item) for item in semantic_v3_plan.analysis.diagnostics],
-                        input_bytes=input_bytes,
-                    )
-                content = semantic_v3_plan.shielded_source
-                cancellable.check()
+            numbering_provenance = NumberingProvenance(authored_content)
+            parsed = _parse_segments(
+                context,
+                authored_content,
+                extensions,
+                numbering,
+                numbering_provenance,
+                render_body=render_body,
+                scheme_config=scheme_config,
+                supported_heading_levels=supported_heading_levels,
+                declared_resource_resolver=declared_resource_resolver,
+                source_input=source_input,
+                resource_source_path=resource_source_path,
+                input_bytes=input_bytes,
+                t_start=t_start,
+            )
+            if isinstance(parsed, ConversionResult):
+                return parsed
+            cleaned_ast = parsed.nodes
+            note_ctx = parsed.notes
+            navigation_links = parsed.navigation
+            yaml_dict = parsed.fields
+            link_config = parsed.links
 
-            if remove_num and render_body:
-                progress.report_progress(10.0, "Removing heading numbering")
-                content = remove_md_numbering(
-                    content,
-                    rules=cleanup_rules,
-                    extended_headings=extensions.extended_headings,
-                    structural_tables=extensions.structural_tables,
-                )
-                cancellable.check()
-
-            if add_num and render_body:
-                if render_mode == "word_native":
-                    # Word adds the resolved scheme; source text remains clean.
-                    if not remove_num:
-                        content = remove_md_numbering(
-                            content,
-                            rules=cleanup_rules,
-                            extended_headings=extensions.extended_headings,
-                            structural_tables=extensions.structural_tables,
-                        )
-                else:
-                    try:
-                        content = add_md_numbering(
-                            content,
-                            scheme=scheme,
-                            registry=context.numbering_registry,
-                            extended_headings=extensions.extended_headings,
-                            structural_tables=extensions.structural_tables,
-                            prefix_marker=numbering_provenance.mark if numbering_provenance is not None else None,
-                        )
-                    except NumberingSchemeResolutionError as exc:
-                        return _numbering_resolution_failure(task_id, t_start, exc)
-
-            # ── Stage 1: YAML extraction ───────────────────────────────
-            progress.report_progress(15.0, "Extracting YAML front matter")
+            # Both Markdown ports share table ownership; v3 has already authenticated all other syntax.
             cancellable.check()
-            # Consume the complete document's signature only in this render
-            # projection. A leading U+FEFF after YAML is authored body text.
-            yaml_dict, md_body = extract_yaml_front_matter(content.removeprefix("\ufeff"))
+            render_nodes, table_diagnostics = annotate_table_semantics(cleaned_ast)
+            cleaned_ast.clear()
             cancellable.check()
-            link_config = _request_link_config(context.config)
-            navigation_links = DocxNavigationLinks(link_config, md_body)
-
-            # ── Stage 2: Preprocess & Parse ────────────────────────────
-            progress.report_progress(20.0, "Preprocessing Markdown")
-
-            cleaned_ast = []
-            note_ctx = NoteContext()
-            missing_embedded_sources = 0
-
-            def record_missing_embed() -> None:
-                nonlocal missing_embedded_sources
-                missing_embedded_sources += 1
-
-            if render_body:
-                cancellable.check()
-
-                # Numbering may have changed the full shielded source. Use the
-                # freshly extracted body rather than the plan's old YAML offset.
-                link_source = md_body
-                link_config = _request_link_config(context.config)
-                if declared_resource_resolver is not None:
-                    reject_declared_input_link_lookups(
-                        link_source,
-                        wiki_mode=link_config.non_embed_wiki_mode,
-                        declared_wiki_link=declared_resource_resolver.resolve_wiki_link,
-                    )
-                image_scope = secrets.token_urlsafe(24)
-                cancellable.check()
-                md_body = process_markdown_links(
-                    link_source,
-                    resource_source_path,
-                    include_front_matter=False,
-                    link_config=link_config,
-                    target_format="docx",
-                    hyperlink_projection=navigation_links.issue,
-                    local_lookup_allowed=declared_resource_resolver is None,
-                    temp_dir=str(workspace.staging_dir),
-                    image_scope=image_scope,
-                    extended_headings=extensions.extended_headings,
-                    structural_tables=extensions.structural_tables,
-                    protect_source_comments=True,
-                    cancellation_check=cancellable.check,
-                    on_missing_embed=record_missing_embed,
-                    declared_image=(
-                        declared_resource_resolver.resolve_image if declared_resource_resolver is not None else None
-                    ),
-                    declared_wiki_link=(
-                        declared_resource_resolver.resolve_wiki_link if declared_resource_resolver is not None else None
-                    ),
-                )
-                cancellable.check()
-                md_body = materialize_image_placeholders(
-                    md_body,
-                    image_scope=image_scope,
-                    extended_headings=extensions.extended_headings,
-                    structural_tables=extensions.structural_tables,
-                )
-
-                # 2d. Validate the cross-project footnote/endnote contract and
-                # create a request-local parser projection.  The source Markdown
-                # is never rewritten.
-                try:
-                    cancellable.check()
-                    md_body = normalize_note_syntax(md_body, typed_endnotes=extensions.typed_endnotes)
-                except NoteWritebackError as exc:
-                    return _note_failure(task_id, t_start, exc, numbering_provenance=numbering_provenance)
-
-                # 2e. Detect heading merge boundaries
-                heading_merge_mode = _option_or_config(
-                    options,
-                    "heading_merge_mode",
-                    context.config,
-                    "conversion.md_to_docx.heading_merge_mode",
-                    "punct_required",
-                    allowed={"punct_required", "always", "never"},
-                )
-                # 2g. Parse with extended mistune
-                progress.report_progress(30.0, "Parsing Markdown")
-                cancellable.check()
-                if numbering_provenance is not None:
-                    md_body, added_prefixes, unanchored_number_comments = numbering_provenance.prepare_source(
-                        md_body,
-                        extended_headings=extensions.extended_headings,
-                        structural_tables=extensions.structural_tables,
-                    )
-                    if not numbering_comments:
-                        unanchored_number_comments = 0
-                raw_ast = parse_markdown_text(
-                    md_body, auto_link_bare_url=False, extensions=extensions, consume_initial_bom=False
-                )
-                if numbering_text:
-                    unanchored_number_comments += annotate_numbering_prefixes(
-                        raw_ast, added_prefixes, comments=numbering_comments, text_numbering=add_num
-                    )
-                if numbering_comments and word_native_translation is not None:
-                    annotate_native_numbering(raw_ast, supported_heading_levels or set())
-                cancellable.check()
-                try:
-                    raw_ast = apply_runtime_semantics_v3(raw_ast, semantic_v3_plan)
-                except RuntimeSemanticsV3InvariantError as exc:
-                    return _semantic_v3_internal_failure(
-                        task_id,
-                        t_start,
-                        str(exc),
-                        input_bytes=input_bytes,
-                    )
-                except RuntimeSemanticsV3Unsupported as exc:
-                    return _semantic_v3_failure(
-                        task_id,
-                        t_start,
-                        str(exc),
-                        [],
-                        input_bytes=input_bytes,
-                    )
-
-                # The paragraph policy applies only to ordinary authored prose.
-                # Semantic source owners and nested containers are not split.
-                default_line_paragraph = _config_value(
-                    context.config, "conversion.md_to_docx.each_line_paragraph", False
-                )
-                each_line_paragraph = options.get("each_line_paragraph", default_line_paragraph)
-                if each_line_paragraph is True:
-                    raw_ast = split_plain_paragraph_lines(raw_ast)
-
-                # 2h. Annotate AST with merge info
-                cancellable.check()
-                annotate_ast_with_merges(
-                    raw_ast,
-                    mode=heading_merge_mode,
-                    punctuation=_request_heading_merge_punctuation(options, context.config),
-                )
-
-                # 2j. Extract notes from AST
-                cancellable.check()
-                cleaned_ast, note_ctx = extract_notes_from_ast(raw_ast)
-
-            # 2k. Recognize the frozen document-semantics v1 slice.  Errors
-            # are rejected before rendering so an invalid semantic
-            # document never produces a seemingly successful DOCX artifact.
-            cancellable.check()
-            semantic_analysis = analyze_document_semantics(cleaned_ast, current_v3=True)
-            cancellable.check()
-            if semantic_analysis.has_errors:
+            if any(item.level == "error" for item in table_diagnostics):
                 return ConversionResult(
                     task_id=task_id,
                     success=False,
@@ -1102,7 +1239,7 @@ class MdToDocxConverter:
                             message=item.message,
                             code=item.code,
                         )
-                        for item in semantic_analysis.diagnostics
+                        for item in table_diagnostics
                     ],
                     metrics=ConversionMetrics(
                         duration_ms=(time.monotonic() - t_start) * 1000.0,
@@ -1166,7 +1303,7 @@ class MdToDocxConverter:
                     prepare_note_context_for_document(doc, note_ctx)
             except NoteWritebackError as exc:
                 return _note_failure(task_id, t_start, exc)
-            placeholder_map = scan_placeholders(doc)
+            placeholder_map = template_fields(doc)
             try:
                 bibliography_anchor = prepare_bibliography_anchor(
                     doc,
@@ -1175,22 +1312,30 @@ class MdToDocxConverter:
                 )
             except BibliographyConversionError as exc:
                 return _bibliography_failure(task_id, t_start, exc)
-            placeholder_map = without_reserved_bibliography_placeholder(placeholder_map)
-            template_yaml = dict(yaml_dict)
-            ensure_title_fallback(
-                template_yaml,
-                placeholder_names=placeholder_map,
-                source_stem=context.request.source_stem,
-            )
+            # Generated fields and metadata must never inherit a binding handle
+            # from a selected alias. Use the same original values as analysis.
+            authored = bound.authored_fields if bound else yaml_dict
+            template_yaml = fill_title(authored, placeholder_map, context.request.source_stem)
+            if bound:
+                navigation_links.begin_segment(bound.source.segments[0].id)
             yaml_links = YamlLinkProjection(
                 resource_source_path,
                 link_config,
                 declared_inputs=declared_resource_resolver is not None,
                 navigation_links=navigation_links,
+                bound_links=bound.field_links if bound else None,
             )
             for key in placeholder_map:
-                if key in template_yaml:
+                if key not in template_yaml:
+                    continue
+                if bound:
+                    if key in BODY_PLACEHOLDER_ALIASES or key not in authored or authored[key] != template_yaml[key]:
+                        continue
+                    template_yaml[key] = yaml_links.project(yaml_dict[key])
+                else:
                     template_yaml[key] = yaml_links.project(template_yaml[key])
+            if bound:
+                bound.verify()
             body_font = extract_body_font(doc)
             body_style = extract_body_style(doc)
             body_paragraph_format = extract_body_paragraph_format(doc)
@@ -1263,7 +1408,7 @@ class MdToDocxConverter:
             if render_body:
                 semantic_v3_session = DocxSemanticsV3Session(
                     doc,
-                    source_sha256=semantic_v3_plan.source_sha256,
+                    source_sha256=parsed.sha256,
                     standalone_caption_authority=direct_number_suite,
                     caption_style_bindings=tuple(
                         CaptionStyleBindingV3(
@@ -1315,7 +1460,13 @@ class MdToDocxConverter:
                     content_extent=body_content_extent(doc, placeholder_para),
                 )
                 try:
-                    paragraphs = renderer.render(semantic_analysis.ast)
+                    from docwen_plugin_markdown.to_docx.content import freeze_markdown
+
+                    content_tree = freeze_markdown(
+                        render_nodes, anchor_hints=navigation_links.hints, check=cancellable.check
+                    )
+                    del render_nodes
+                    paragraphs = renderer.render_content(content_tree)
                 except DocxSemanticsV3Error as exc:
                     return _semantic_v3_failure(
                         task_id,
@@ -1484,18 +1635,75 @@ class MdToDocxConverter:
             # ── 7. Return success ──────────────────────────────────────
             elapsed_ms = (time.monotonic() - t_start) * 1000.0
             diagnostics = _success_diagnostics(
-                semantic_v3_diagnostics=semantic_v3_plan.analysis.diagnostics,
-                semantic_diagnostics=semantic_analysis.diagnostics,
+                semantic_v3_diagnostics=parsed.diagnostics,
+                semantic_diagnostics=table_diagnostics,
                 style_conflicts=managed_styles.conflicts,
                 renderer=renderer,
                 messages=getattr(context, "loss_messages", {}),
                 include_source_content=not has_synthetic_source(context.request),
-                missing_embedded_sources=bool(missing_embedded_sources),
-                unanchored_number_comments=unanchored_number_comments,
+                missing_embedded_sources=parsed.missing,
+                unanchored_number_comments=parsed.unanchored,
                 approximate_warning=approximate_warning,
                 deferred_note_references=deferred_note_references,
             )
 
+            located: list[ConversionDiagnostic] = []
+            if bound:
+                for reason, span in bound.omitted:
+                    navigation = reason == "navigation"
+                    located.append(
+                        ConversionDiagnostic(
+                            level="warning",
+                            code="docwen.markdown.navigation.unresolved"
+                            if navigation
+                            else "docwen.markdown.embed.literal",
+                            message="Internal link could not be resolved and was rendered as text."
+                            if navigation
+                            else "The note embed was preserved as literal text.",
+                            evidence_schema=DIAGNOSTIC_EVIDENCE_SCHEMA,
+                            source=bound.source.source,
+                            range=span,
+                        )
+                    )
+            if bound and bound.animated_inputs:
+                for selections in bound.selections.values():
+                    for request, binding in selections:
+                        if binding.input_id in bound.animated_inputs:
+                            diagnostics.append(
+                                ConversionDiagnostic(
+                                    level="warning",
+                                    code="docwen.markdown.image.animation_first_frame",
+                                    message="Animated WebP was exported as its first frame in Word.",
+                                    evidence_schema=DIAGNOSTIC_EVIDENCE_SCHEMA,
+                                    source=bound.source.source,
+                                    range=request.range,
+                                )
+                            )
+            for origin in navigation_links.unresolved.values():
+                if origin is None:
+                    continue
+                located.append(
+                    ConversionDiagnostic(
+                        level="warning",
+                        code="docwen.markdown.navigation.unresolved",
+                        message="Internal link could not be resolved and was rendered as text.",
+                        evidence_schema=DIAGNOSTIC_EVIDENCE_SCHEMA,
+                        source=DiagnosticSource(origin.input_id, origin.sha256),
+                        range=DiagnosticRange(origin.start, origin.end),
+                        related_ranges=(DiagnosticRange(origin.definition_start, origin.definition_end),)
+                        if origin.definition_start is not None and origin.definition_end is not None
+                        else (),
+                    )
+                )
+            diagnostics.extend(sorted(located, key=lambda item: item.range.start if item.range else 0))
+            if None in navigation_links.unresolved.values():
+                diagnostics.append(
+                    ConversionDiagnostic(
+                        level="warning",
+                        code="MD2DOCX-NAVIGATION-UNRESOLVED",
+                        message="Some internal links could not be resolved and were rendered as text.",
+                    )
+                )
             result = ConversionResult(
                 task_id=task_id,
                 success=True,

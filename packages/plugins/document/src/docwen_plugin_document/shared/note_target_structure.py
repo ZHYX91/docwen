@@ -24,7 +24,9 @@ def _inside_metadata(element: Any) -> bool:
 
 
 def _valid_wrapper_shell(element: Any) -> bool:
-    if any(value and value.strip(" \t\r\n") for value in (element.text, element.tail)):
+    # python-docx synthesizes hyperlink.text from all visible runs, including
+    # siblings outside the bookmark. Only direct XML character data is invalid.
+    if any(value and value.strip(" \t\r\n") for value in (*element.xpath("text()"), element.tail)):
         return False
     parent = element.getparent()
     if parent is None:

@@ -32,6 +32,7 @@ from docwen_plugin_markdown.renderer_utils import (
     apply_run_east_asian_font,
     apply_run_shading,
 )
+from docwen_plugin_markdown.text_tokens import literal_text, visible_text
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,8 @@ def render_inlines(
     override_style: bool = False,
     strip_formatting: bool = False,
     renderer_instance: Any = None,
+    *,
+    standalone_image: bool = False,
 ) -> None:
     """Render inline children into a paragraph or heading element.
 
@@ -112,7 +115,7 @@ def render_inlines(
                 strip_formatting=strip_formatting,
             )
         elif ctype == "image":
-            _render_image(parent, child, renderer_instance)
+            _render_image(parent, child, renderer_instance, inline=not standalone_image)
         elif ctype in ("linebreak", "softbreak"):
             add_word_soft_break(parent)
         elif ctype in ("inline_math", "block_math"):
@@ -170,7 +173,7 @@ def render_inlines(
 
 def _render_text(parent, child: dict[str, Any], override_style: bool) -> None:
     """Render a plain text node, splitting emoji for dedicated font rendering."""
-    text = child.get("raw", "") or child.get("text", "")
+    text = visible_text(child)
     emoji_parts = _split_text_by_emoji(text)
     for part_text, is_emoji in emoji_parts:
         if not part_text:
@@ -371,16 +374,16 @@ def _render_link(
         )
 
 
-def _render_image(parent, child: dict[str, Any], renderer_instance: Any) -> None:
+def _render_image(parent, child: dict[str, Any], renderer_instance: Any, *, inline: bool = False) -> None:
     """Render an ``![alt](src)`` image."""
     attrs = child.get("attrs", {})
     src = attrs.get("url", "")
     alt = extract_text_content(child.get("children", []))
     width, height = _parse_docwen_image_size(attrs.get("title", ""))
     if renderer_instance and hasattr(renderer_instance, "embed_image"):
-        renderer_instance.embed_image(parent, src, alt=alt, width=width, height=height)
+        renderer_instance.embed_image(parent, src, alt=alt, width=width, height=height, inline=inline)
     else:
-        embed_image(parent, src, alt=alt, width=width, height=height)
+        embed_image(parent, src, alt=alt, width=width, height=height, inline=inline)
 
 
 def _parse_docwen_image_size(title: str) -> tuple[int | None, int | None]:
@@ -474,7 +477,7 @@ def add_hyperlink(
     code_font: str = "Consolas",
     code_bg_color: str = "E7E6E6",
     inline_code_properties: tuple[Any, ...] | None = None,
-    fallback_renderer: Callable[[Any, list[dict[str, Any]]], None] | None = None,
+    inline_renderer: Callable[[Any, list[dict[str, Any]]], None] | None = None,
 ) -> None:
     """Add a clickable hyperlink to a DOCX paragraph.
 
@@ -488,8 +491,8 @@ def add_hyperlink(
         not target
         or not target.lower().startswith(("http://", "https://", "mailto:", "ftp://", "file://", "obsidian://"))
     ):
-        if fallback_renderer is not None:
-            fallback_renderer(paragraph, link_children)
+        if inline_renderer is not None:
+            inline_renderer(paragraph, link_children)
             return
         _append_plain_link_runs(
             paragraph,
@@ -508,7 +511,14 @@ def add_hyperlink(
 
         hyperlink = OxmlElement("w:hyperlink")
 
-        for segment in _link_segments(link_children):
+        for segment in _link_segments(link_children, include_native=True):
+            if segment.native is not None:
+                start = len(paragraph._p)
+                (inline_renderer or render_inlines)(paragraph, [segment.native])
+                # Reuse this paragraph's image inventory and note context in label order.
+                for run in paragraph._p[start:]:
+                    hyperlink.append(run)
+                continue
             for segment_text, is_emoji in _split_link_segment(segment):
                 if not segment_text:
                     continue
@@ -553,8 +563,8 @@ def add_hyperlink(
                 part.drop_rel(r_id)
             raise
     except Exception:
-        if fallback_renderer is not None:
-            fallback_renderer(paragraph, link_children)
+        if inline_renderer is not None:
+            inline_renderer(paragraph, link_children)
             return
         _append_plain_link_runs(
             paragraph,
@@ -580,6 +590,7 @@ class _LinkSegment:
     subscript: bool = False
     formula: bool = False
     line_break: bool = False
+    native: dict[str, Any] | None = None
 
     @property
     def is_plain(self) -> bool:
@@ -611,12 +622,15 @@ def _link_segments(
     superscript: bool = False,
     subscript: bool = False,
     formula: bool = False,
+    include_native: bool = False,
 ) -> list[_LinkSegment]:
     segments: list[_LinkSegment] = []
     for child in children:
         child_type = child.get("type", "")
         nested = child.get("children", [])
-        if child_type in {"linebreak", "softbreak"}:
+        if include_native and child_type in {"image", "footnote_ref"}:
+            segments.append(_LinkSegment("", native=child))
+        elif child_type in {"linebreak", "softbreak"}:
             segments.append(
                 _LinkSegment(
                     " ",
@@ -645,10 +659,11 @@ def _link_segments(
                     superscript=superscript or (child_type == "superscript" and not subscript),
                     subscript=subscript or (child_type == "subscript" and not superscript),
                     formula=formula or child_type in {"inline_math", "block_math"},
+                    include_native=include_native,
                 )
             )
         else:
-            value = child.get("raw", "") or child.get("text", "")
+            value = visible_text(child)
             if child_type in {"inline_math", "block_math"}:
                 value = serialize_formula(value, block=child_type == "block_math", compact=True)
             segments.append(
@@ -1029,11 +1044,12 @@ def embed_image(
     src: str,
     *,
     source_dir: Path | None = None,
-    alt: str = "",
+    alt: str | None = None,
     width: int | None = None,
     height: int | None = None,
     declared_resource_resolver=None,
     fail_closed: bool = False,
+    inline: bool = False,
 ) -> None:
     """Embed an image file into a DOCX paragraph.
 
@@ -1043,14 +1059,16 @@ def embed_image(
     """
     if not src:
         return
+    declared_inline = False
     try:
-        path = (
-            Path(declared_resource_resolver.resolve(src))
-            if declared_resource_resolver is not None
-            else _resolve_image_path(src, source_dir)
-        )
+        if declared_resource_resolver is None:
+            path = _resolve_image_path(src, source_dir)
+        else:
+            physical = declared_resource_resolver.resolve(src)
+            declared_inline = declared_resource_resolver.owns_inline_image(physical)
+            path = Path(physical)
         if not path.is_file():
-            if fail_closed:
+            if declared_resource_resolver is not None or fail_closed:
                 raise ValueError("authenticated resolved-v4 image staging path is missing")
             paragraph.add_run(f"[Image: {path.name}]").italic = True
             return
@@ -1062,19 +1080,28 @@ def embed_image(
             height=height,
             usable_width_emu=_paragraph_usable_width_emu(paragraph),
         )
-        inline_shape = run.add_picture(str(path), width=width_emu, height=height_emu)
+        # A path argument also copies the staging basename to pic:cNvPr.
+        with path.open("rb") as stream:
+            inline_shape = run.add_picture(stream, width=width_emu, height=height_emu)
         doc_pr = inline_shape._inline.docPr
-        if alt:
+        if alt is not None:
             doc_pr.set("descr", alt)
-        source_name = PureWindowsPath(unquote(urlsplit(src).path)).name
-        if source_name:
+        source_name = (
+            PureWindowsPath(unquote(urlsplit(src).path)).name
+            if declared_resource_resolver is None
+            else declared_resource_resolver.logical_image_name(physical)
+        )
+        if source_name and not declared_inline:
             # ``title`` is a standard DrawingML property.  Keeping only the
             # basename avoids leaking an absolute source path while allowing
             # semantic round-trips to materialize a stable resource name.
             doc_pr.set("title", source_name)
-        paragraph.add_run("\n")
+        if not inline:
+            paragraph.add_run("\n")
     except Exception:
-        if fail_closed:
+        if declared_inline:
+            raise ValueError("inline raster could not be embedded in the Word document") from None
+        if fail_closed or declared_resource_resolver is not None:
             raise
         paragraph.add_run(f"[Image: {Path(src).name}]").italic = True
 
@@ -1159,7 +1186,7 @@ def _calculate_image_extent(
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def extract_text_content(children: list[dict[str, Any]]) -> str:
+def extract_text_content(children: list[dict[str, Any]], *, include_math: bool = False) -> str:
     """Extract plain text from inline AST children.
 
     Args:
@@ -1172,19 +1199,21 @@ def extract_text_content(children: list[dict[str, Any]]) -> str:
     for child in children:
         ctype = child.get("type", "")
         if ctype == "text":
-            parts.append(child.get("raw", "") or child.get("text", ""))
+            parts.append(visible_text(child))
         elif ctype == "semantic_cross_reference":
             parts.append(f"@{child.get('target_id', '')}")
-        elif ctype == "semantic_citation":
+        elif ctype == "semantic_citation" or (include_math and ctype in {"inline_math", "block_math"}):
             parts.append(child.get("raw", ""))
         elif ctype in ("strong", "emphasis", "codespan", "link"):
-            parts.append(child.get("raw", "") or extract_text_content(child.get("children", [])))
+            parts.append(
+                child.get("raw", "") or extract_text_content(child.get("children", []), include_math=include_math)
+            )
         elif ctype in ("linebreak", "softbreak"):
             parts.append(" ")
         else:
             nested = child.get("children", [])
             if nested:
-                parts.append(extract_text_content(nested))
+                parts.append(extract_text_content(nested, include_math=include_math))
     return "".join(parts)
 
 
@@ -1201,6 +1230,66 @@ def plain_link_label(label: str) -> str:
     return "".join(segment.text for segment in _link_segments(nodes))
 
 
+def render_unlinked_label(
+    paragraph, children: list[dict[str, Any]], inline_renderer: Callable[[Any, list[dict[str, Any]]], None]
+) -> None:
+    """Write an unresolved link's visible label, notes and drawings without a hyperlink."""
+    text: list[str] = []
+    for segment in _link_segments(children, include_native=True):
+        if segment.native is None:
+            text.append(segment.text)
+        else:
+            if text:
+                paragraph.add_run("".join(text))
+                text.clear()
+            inline_renderer(paragraph, [segment.native])
+    if text:
+        paragraph.add_run("".join(text))
+
+
+_STYLE_MARKERS = {
+    "strong": ("**", "**"),
+    "emphasis": ("*", "*"),
+    "strikethrough": ("~~", "~~"),
+    "highlight": ("==", "=="),
+    "mark": ("==", "=="),
+    "superscript": ("^", "^"),
+    "subscript": ("~", "~"),
+    "underline": ("<u>", "</u>"),
+    "insert": ("<u>", "</u>"),
+    "codespan": ("`", "`"),
+}
+
+
+def project_inline_formatting(children: list[dict[str, Any]], *, keep: bool) -> list[dict[str, Any]]:
+    """Transform style delimiters only. Resource and reference nodes still own native output."""
+    projected = []
+    for child in children:
+        kind = child.get("type", "")
+        nested = child.get("children", [])
+        if kind in _STYLE_MARKERS:
+            opening, closing = _STYLE_MARKERS[kind]
+            if keep:
+                projected.append(literal_text(opening))
+            if nested:
+                projected.extend(project_inline_formatting(nested, keep=keep))
+            else:
+                projected.append(literal_text(visible_text(child)))
+            if keep:
+                projected.append(literal_text(closing))
+        elif kind == "link":
+            label = project_inline_formatting(nested, keep=keep)
+            # A literal authored link may be reconstructed in keep mode. Wiki
+            # destinations and image paths belong to the renderer, never to prose.
+            if keep and not child.get("_docwen_wiki_link") and all(token.get("type") == "text" for token in label):
+                projected.append(literal_text(serialize_inlines_to_markdown([child])))
+            else:
+                projected.append({**child, "children": label})
+        else:
+            projected.append(child)
+    return projected
+
+
 def serialize_inlines_to_markdown(children: list[dict[str, Any]]) -> str:
     """Best-effort reconstruction of inline Markdown markers from AST nodes.
 
@@ -1214,16 +1303,13 @@ def serialize_inlines_to_markdown(children: list[dict[str, Any]]) -> str:
         ctype = child.get("type", "")
         nested = child.get("children", [])
         text = child.get("raw", "") or child.get("text", "")
-        if ctype == "text":
-            parts.append(text)
-        elif ctype == "strong":
-            parts.append(f"**{serialize_inlines_to_markdown(nested) or text}**")
-        elif ctype == "emphasis":
-            parts.append(f"*{serialize_inlines_to_markdown(nested) or text}*")
-        elif ctype == "strikethrough":
-            parts.append(f"~~{serialize_inlines_to_markdown(nested) or text}~~")
-        elif ctype == "codespan":
-            parts.append(f"`{text}`")
+        if ctype in {"image", "link"} and isinstance(authored := child.get("_docwen_authored_inline"), str):
+            parts.append(authored)
+        elif ctype == "text":
+            parts.append(visible_text(child))
+        elif ctype in _STYLE_MARKERS:
+            opening, closing = _STYLE_MARKERS[ctype]
+            parts.append(opening + (serialize_inlines_to_markdown(nested) or text) + closing)
         elif ctype == "link":
             url = child.get("attrs", {}).get("url", "")
             parts.append(f"[{serialize_inlines_to_markdown(nested) or text}]({url})")
@@ -1237,14 +1323,6 @@ def serialize_inlines_to_markdown(children: list[dict[str, Any]]) -> str:
             parts.append(serialize_formula(text, block=ctype == "block_math", compact=True))
         elif ctype == "inline_html":
             parts.append(text)
-        elif ctype in ("highlight", "mark"):
-            parts.append(f"=={serialize_inlines_to_markdown(nested) or text}==")
-        elif ctype == "superscript":
-            parts.append(f"^{serialize_inlines_to_markdown(nested) or text}^")
-        elif ctype == "subscript":
-            parts.append(f"~{serialize_inlines_to_markdown(nested) or text}~")
-        elif ctype in ("underline", "insert"):
-            parts.append(f"<u>{serialize_inlines_to_markdown(nested) or text}</u>")
         elif ctype == "footnote_ref":
             parts.append(f"[^{text}]")
         elif ctype == "semantic_cross_reference":

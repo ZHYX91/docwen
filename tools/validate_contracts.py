@@ -8,11 +8,24 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 from referencing import Registry, Resource
+
+from docwen_core.markdown_analysis import (
+    Consumption,
+    MarkdownAnalysis,
+    MarkdownAnalysisError,
+    ResourceOccurrence,
+    build_analysis,
+    canonical_json_bytes,
+    decode_source,
+    validate_bindings,
+)
+from docwen_core.markdown_extensions import MarkdownExtensions
+from docwen_core.models.result import DiagnosticRange
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONTRACTS_ROOT = REPO_ROOT / "contracts"
@@ -30,6 +43,7 @@ PAGE_OCR_STATUSES = frozenset(
         "recognition_failed",
     }
 )
+MACHINE_2_1_CAPABILITIES = frozenset({"analyze.markdown_source.resources", "convert.markdown_bound.to_docx"})
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 FRAME_HEADER = re.compile(rb"Content-Length: ([1-9][0-9]*)")
 LOGICAL_INPUT_URI = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -54,7 +68,7 @@ def _load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _fail(code: str, message: str) -> None:
+def _fail(code: str, message: str) -> NoReturn:
     raise SemanticContractError(code, message)
 
 
@@ -402,14 +416,22 @@ def validate_bundle(bundle: dict[str, Any]) -> None:
 def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -> None:
     """Validate request/response correlation and asynchronous task lifecycle semantics."""
 
-    pending_requests: dict[str | int, str] = {}
+    pending_requests: dict[str | int, tuple[dict[str, Any], int, int | None]] = {}
+    # Standalone trace fragments may omit initialization entirely.
+    has_handshake = any(message.get("method") == "initialize" for message in messages)
+    # Execution-only excerpts have no planning history. Otherwise a plan must
+    # have been issued before the execute request, even with interleaved replies.
+    tracks_plans = has_handshake or any(message.get("method") == "task/plan" for message in messages)
+    issued_plans: dict[str, int] = {}
+    consumed_plans: set[str] = set()
+    negotiated_minor: int | None = None
     used_request_ids: set[str | int] = set()
     accepted_tasks: set[str] = set()
     terminal_tasks: set[str] = set()
     last_sequence: dict[str, int] = {}
     capabilities: dict[str, dict[str, Any]] = {}
 
-    for message in messages:
+    for position, message in enumerate(messages):
         method = message.get("method")
         message_id = message.get("id")
         if method is not None and "id" in message:
@@ -417,7 +439,7 @@ def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -
             if request_id in used_request_ids:
                 _fail("duplicate_request_id", f"request id {request_id!r} is reused within a trace")
             used_request_ids.add(request_id)
-            pending_requests[request_id] = method
+            pending_requests[request_id] = message, position, negotiated_minor
             if method == "task/plan":
                 _validate_task_plan_inputs(message["params"], capabilities)
             continue
@@ -426,20 +448,52 @@ def validate_trace(messages: list[dict[str, Any]], *, requires_terminal: bool) -
             if message_id is None and "error" in message:
                 continue
             response_id = cast(str | int, message_id)
-            request_method = pending_requests.pop(response_id, None)
-            if request_method is None:
+            pending = pending_requests.pop(response_id, None)
+            if pending is None:
                 _fail("unmatched_response", f"response id {response_id!r} has no pending request")
-            if request_method == "task/execute" and "result" in message:
-                task_id = message["result"]["task_id"]
+            if "result" not in message:
+                continue
+            request, requested_at, request_minor = pending
+            request_method = request["method"]
+            if has_handshake and request_method != "initialize" and request_minor is None:
+                _fail("protocol_mismatch", "successful requests require a completed initialize handshake")
+            result = message["result"]
+            if request_method == "initialize":
+                if negotiated_minor is not None:
+                    _fail("protocol_mismatch", "initialize cannot renegotiate an established session")
+                if result.get("protocol") != request["params"]["protocol"]:
+                    _fail("protocol_mismatch", "initialize must echo the exact requested protocol")
+                negotiated_minor = result["protocol"]["minor"]
+            if request_method == "task/plan":
+                capability_id = request["params"]["capability_id"]
+                if result["capability_id"] != capability_id:
+                    _fail("plan_capability_mismatch", "task/plan must echo the requested capability_id")
+                if has_handshake and request_minor != 1 and capability_id in MACHINE_2_1_CAPABILITIES:
+                    _fail("protocol_mismatch", "Markdown analysis and bound export plans require Machine 2.1")
+                plan_id = result["plan_id"]
+                if plan_id in issued_plans:
+                    _fail("duplicate_plan_id", f"plan id {plan_id!r} was issued more than once")
+                issued_plans[plan_id] = position
+            if request_method == "task/execute":
+                plan_id = request["params"]["plan_id"]
+                issued_before_request = issued_plans.get(plan_id, position) < requested_at
+                if (tracks_plans and not issued_before_request) or plan_id in consumed_plans:
+                    _fail("unknown_execute_plan", f"no unconsumed plan {plan_id!r} at task/execute")
+                consumed_plans.add(plan_id)
+                task_id = result["task_id"]
                 if task_id in accepted_tasks:
                     _fail("duplicate_task_id", f"task id {task_id!r} was accepted more than once")
                 accepted_tasks.add(task_id)
-            if request_method == "capability/list" and "result" in message:
-                capabilities = _validate_capability_list(message["result"]["capabilities"])
-            if request_method == "task/cancel" and "result" in message:
-                result = message["result"]
-                if result["state"] != "not_found" and result["task_id"] not in accepted_tasks:
-                    _fail("unknown_cancel_task", f"cancel response references unaccepted task {result['task_id']!r}")
+            if request_method == "capability/list":
+                capabilities = _validate_capability_list(result["capabilities"])
+                if has_handshake and request_minor != 1 and MACHINE_2_1_CAPABILITIES.intersection(capabilities):
+                    _fail("protocol_mismatch", "Markdown analysis and bound export discovery requires Machine 2.1")
+            if (
+                request_method == "task/cancel"
+                and result["state"] != "not_found"
+                and result["task_id"] not in accepted_tasks
+            ):
+                _fail("unknown_cancel_task", f"cancel response references unaccepted task {result['task_id']!r}")
             continue
 
         if method not in TASK_NOTIFICATION_METHODS:
@@ -542,11 +596,61 @@ def _build_validators(
     return validators, schema_paths
 
 
-def _validate_document_semantics(document_type: str, payload: Any, *, requires_terminal: bool) -> None:
+def _replay_analysis(payload: dict[str, Any], text: str) -> MarkdownAnalysis:
+    """Rebuild the exact Core bytes from the vector's parser-selected occurrences."""
+    source = decode_source(
+        text.encode(),
+        input_id=payload["source"]["input_id"],
+        sha256=payload["source"]["sha256"],
+        source_segments=payload["source_segments"],
+    )
+    occurrences = [
+        ResourceOccurrence(
+            segment_id=item["segment_id"],
+            kind=item["kind"],
+            syntax=item["syntax"],
+            range=DiagnosticRange(**item["range"]),
+            target_range=DiagnosticRange(**item["target_range"]),
+            target=item["target"],
+            reference_prefixes=tuple(item.get("reference_prefixes", ())),
+            definition_prefixes=tuple(item.get("definition_prefixes", ())),
+            definition_range=DiagnosticRange(**item["definition_range"]) if "definition_range" in item else None,
+        )
+        for item in payload["requests"]
+    ]
+    analysis = build_analysis(
+        source,
+        occurrences=occurrences,
+        extensions=MarkdownExtensions(**payload["markdown_extensions"]["input"]),
+        consumption=Consumption(**payload["consumption"]),
+    )
+    for observed, expected in zip(payload["requests"], analysis.requests, strict=True):
+        if observed["token_sha256"] != expected.token_sha256:
+            _fail("token_digest_mismatch", "request digest must cover the exact source token")
+    if analysis.to_bytes() != canonical_json_bytes(payload):
+        _fail("analysis_mismatch", "request file differs from the canonical projection")
+    return analysis
+
+
+def _validate_document_semantics(record: dict[str, Any], payload: Any, analyses: dict[str, MarkdownAnalysis]) -> None:
+    document_type = record["document_type"]
     if document_type == "bundle":
         validate_bundle(payload)
     elif document_type == "trace":
-        validate_trace(payload, requires_terminal=requires_terminal)
+        validate_trace(payload, requires_terminal=record.get("requires_terminal", False))
+    elif document_type == "message" and "capabilities" in payload.get("result", {}):
+        _validate_capability_list(payload["result"]["capabilities"])
+    elif document_type in {"markdown_resource_requests", "markdown_resource_bindings"}:
+        try:
+            if document_type == "markdown_resource_requests":
+                analyses[record["path"]] = _replay_analysis(payload, record["source_text"])
+            else:
+                analysis = analyses.get(record.get("analysis", ""))
+                if analysis is None:
+                    raise ValueError(f"missing valid analysis for {record['path']}")
+                validate_bindings(analysis, payload, linked_input_ids=record["linked_input_ids"])
+        except MarkdownAnalysisError as exc:
+            raise SemanticContractError(exc.code, "Markdown conformance vector rejected") from exc
 
 
 def validate_contract_set(contracts_root: Path = DEFAULT_CONTRACTS_ROOT) -> ValidationSummary:
@@ -560,6 +664,8 @@ def validate_contract_set(contracts_root: Path = DEFAULT_CONTRACTS_ROOT) -> Vali
 
     fixture_records = manifest["fixtures"]
     recorded_fixture_paths = {(contracts_root / record["path"]).resolve() for record in fixture_records}
+    if len(recorded_fixture_paths) != len(fixture_records):
+        raise ValueError("duplicate fixture path in conformance manifest")
     actual_fixture_paths = {path.resolve() for path in (contracts_root / "fixtures").rglob("*.json")}
     if recorded_fixture_paths != actual_fixture_paths:
         missing = sorted(str(path) for path in actual_fixture_paths - recorded_fixture_paths)
@@ -572,7 +678,9 @@ def validate_contract_set(contracts_root: Path = DEFAULT_CONTRACTS_ROOT) -> Vali
 
     valid_count = 0
     invalid_count = 0
-    for record in fixture_records:
+    analyses: dict[str, MarkdownAnalysis] = {}
+    # Resolve bindings only against successfully replayed vectors in this inventory.
+    for record in sorted(fixture_records, key=lambda row: row["document_type"] == "markdown_resource_bindings"):
         path = contracts_root / record["path"]
         payload = _load_json(path)
         validator = validators[record["schema"]]
@@ -609,13 +717,14 @@ def validate_contract_set(contracts_root: Path = DEFAULT_CONTRACTS_ROOT) -> Vali
         for document in documents:
             validator.validate(document)
 
+        if record["schema"] in {"markdown_resource_requests", "markdown_resource_bindings"} and (
+            record["document_type"] != record["schema"] or path.read_bytes() != canonical_json_bytes(payload)
+        ):
+            raise AssertionError(f"invalid Markdown fixture identity or non-canonical bytes: {path}")
+
         if expectation == "invalid_semantic":
             try:
-                _validate_document_semantics(
-                    record["document_type"],
-                    payload,
-                    requires_terminal=record.get("requires_terminal", False),
-                )
+                _validate_document_semantics(record, payload, analyses)
             except SemanticContractError as exc:
                 if exc.code != record["error_code"]:
                     raise AssertionError(
@@ -627,11 +736,7 @@ def validate_contract_set(contracts_root: Path = DEFAULT_CONTRACTS_ROOT) -> Vali
 
         if expectation != "valid":
             raise ValueError(f"unknown fixture expectation {expectation!r} in {path}")
-        _validate_document_semantics(
-            record["document_type"],
-            payload,
-            requires_terminal=record.get("requires_terminal", False),
-        )
+        _validate_document_semantics(record, payload, analyses)
         valid_count += 1
 
     return ValidationSummary(

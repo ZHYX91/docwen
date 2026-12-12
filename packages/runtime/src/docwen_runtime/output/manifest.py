@@ -140,7 +140,9 @@ class OutputManifestWriter:
             return result
         if result.error is not None and result.error.error_type == "cancelled":
             return result
-        if not context.inputs:
+        # A failed exact-path request cannot authorize a sibling failure
+        # manifest. Keep the original outcome and report the omitted audit.
+        if request.output_policy.output_path or not context.inputs:
             return self._with_write_failure(result)
 
         document = self._build_document(request, result, context)

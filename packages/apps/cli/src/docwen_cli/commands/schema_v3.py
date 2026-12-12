@@ -8,23 +8,39 @@ from typing import Any
 
 from docwen_application.postprocessing import PROOFREAD_DOCUMENT_TARGETS
 from docwen_cli.exit_codes import ExitCode
-from docwen_cli.parser import get_common_parser
+from docwen_cli.i18n import cli_t
+from docwen_cli.parser import BoundedInteger, get_common_parser
 from docwen_cli.presenters.json_presenter import JsonPresenter
 
 
 def _action_schema(action: argparse.Action) -> dict[str, Any]:
     choices = list(action.choices) if action.choices is not None else None
-    value_type = getattr(action.type, "__name__", None) if action.type is not None else None
-    if isinstance(action, argparse._StoreTrueAction):
+    constraints: dict[str, int] = {}
+    value_type = "string"
+    if isinstance(
+        action,
+        (
+            argparse.BooleanOptionalAction,
+            argparse._StoreTrueAction,
+            argparse._StoreFalseAction,
+            argparse._VersionAction,
+        ),
+    ):
         value_type = "boolean"
-    elif isinstance(action, argparse._AppendAction):
+    elif isinstance(action, argparse._AppendAction) or action.nargs in ("+", "*"):
         value_type = "array"
+    elif isinstance(action.type, BoundedInteger):
+        value_type = "integer"
+        constraints = {"minimum": action.type.minimum, "maximum": action.type.maximum}
+    elif action.type is int:
+        value_type = "integer"
     return {
         "name": action.dest,
         "flags": list(action.option_strings),
         "required": bool(action.required),
         "nargs": action.nargs,
-        "type": value_type or "string",
+        "type": value_type,
+        **constraints,
         "choices": choices,
         "default": None if action.default is argparse.SUPPRESS else action.default,
     }
@@ -73,11 +89,11 @@ def execute_schema_v3(args: argparse.Namespace, controller: Any | None = None) -
         parser, command = _resolve_parser(root, path)
     except KeyError:
         requested = " ".join(path)
-        message = f"Unknown command path: {requested}"
+        message = f"{cli_t('cli.messages.unknown_command')}: {requested}"
         if getattr(args, "json", False):
             JsonPresenter().present_error("schema", message, error_code="resource_not_found")
         else:
-            print(f"Error: {message}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {message}", file=sys.stderr)
         return int(ExitCode.NOT_FOUND)
 
     data = _parser_schema(parser, command)
@@ -92,7 +108,7 @@ def register_schema_v3_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser = subparsers.add_parser(
         "schema",
         parents=[get_common_parser()],
-        help="Export a command schema derived from the active parser.",
+        help=cli_t("cli.help.schema"),
     )
     parser.add_argument("schema_path", nargs="*", metavar="COMMAND_PATH")
     return parser

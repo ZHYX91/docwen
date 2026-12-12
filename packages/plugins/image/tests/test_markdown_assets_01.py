@@ -236,10 +236,10 @@ class TestImageToMarkdownBase64IsDataUri:
             assert result.success is True
             md_text = Path(result.artifacts[0].staging_path).read_text(encoding="utf-8")
 
-            # Extract the data URI from the wiki embed link (![[data:...]])
+            # Inline data is written as a standard Markdown image.
             import re
 
-            m = re.search(r"!\[\[(data:image/[^\]]+)\]\]", md_text)
+            m = re.search(r"!\[[^\]]*\]\((data:image/[^)]+)\)", md_text)
             assert m is not None
             data_uri = m.group(1)
 

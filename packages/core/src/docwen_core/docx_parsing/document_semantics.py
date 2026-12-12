@@ -614,7 +614,9 @@ def extract_semantic_table_metadata(
 
     from docx.oxml.ns import qn
 
-    rows = tbl_element.findall(qn("w:tr"))
+    from docwen_core.docx_parsing.table_extraction import logical_row_cells, logical_table_rows
+
+    rows = logical_table_rows(tbl_element)
     header_rows = 0
     repeat_values: list[bool | None] = []
     for row in rows:
@@ -635,7 +637,7 @@ def extract_semantic_table_metadata(
 
     header_columns = 0
     if rows:
-        for cell in rows[0].findall(qn("w:tc")):
+        for cell in logical_row_cells(rows[0]):
             tc_pr = cell.find(qn("w:tcPr"))
             cnf = tc_pr.find(qn("w:cnfStyle")) if tc_pr is not None else None
             is_header = cnf is not None and (cnf.get(qn("w:firstColumn")) or "") in {"1", "true"}

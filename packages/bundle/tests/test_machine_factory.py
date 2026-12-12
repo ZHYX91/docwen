@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -25,7 +26,7 @@ def test_machine_factory_projects_runtime_events_only_after_server_exists(
     import docwen_runtime.output.artifact_bundle as artifact_bundle_module
 
     captured: dict[str, Any] = {}
-    runtime_port = object()
+    runtime_port = SimpleNamespace(markdown_analysis=object())
 
     def create_runtime_port(*, config_loader: object, event_callback: Any) -> object:
         captured["config_loader"] = config_loader
@@ -71,7 +72,7 @@ def test_machine_factory_projects_runtime_events_only_after_server_exists(
     monkeypatch.setattr(
         conversion_service_module,
         "ConversionService",
-        lambda controller, committer: (controller, committer),
+        lambda controller, committer, *, markdown_analysis: (controller, committer, markdown_analysis),
     )
     monkeypatch.setattr(query_service_module, "MachineQueryService", lambda controller, gui: (controller, gui))
     monkeypatch.setattr(artifact_bundle_module, "ArtifactBundleCommitter", lambda: "committer")
@@ -95,4 +96,5 @@ def test_machine_factory_projects_runtime_events_only_after_server_exists(
     captured["event_callback"](runtime_event)
 
     assert captured["config_loader"] is config_loader
+    assert cast(tuple[Any, ...], server.service)[2] is runtime_port.markdown_analysis
     assert server.events == [runtime_event]

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from docwen_core.errors import CancellationRequested
+from docwen_core.options import TABLE_MERGE_MODES, matches_option_enum
 from docwen_core.spreadsheet_projection import SpreadsheetProjectionLimitError
 from docwen_plugin_spreadsheet.table_merger.inputs import MissingFormulaCacheError, load_merge_workbook
 from docwen_plugin_spreadsheet.table_merger.records import check_extent, insert_sparse, merge_records, write_scalar
@@ -90,7 +91,17 @@ class TableMergerConverter:
         collect_paths = source_paths[1:]
 
         mode_str = options.get("merge_mode", "cell")
-        mode = self._MODE_MAP.get(mode_str, self.MODE_BY_CELL)
+        if not matches_option_enum(mode_str, TABLE_MERGE_MODES):
+            return ConversionResult(
+                task_id=task_id,
+                success=False,
+                error=ConversionErrorInfo(
+                    error_type="invalid_input",
+                    message=f"merge_mode must be one of: {', '.join(TABLE_MERGE_MODES)}",
+                    diagnostic_code="MERGE-MODE-INVALID",
+                ),
+            )
+        mode = self._MODE_MAP[mode_str]
         offset_range = options.get("offset_range", self.OFFSET_RANGE)
 
         context.cancellation.check()

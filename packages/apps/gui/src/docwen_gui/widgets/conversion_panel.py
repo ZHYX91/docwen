@@ -653,7 +653,10 @@ class ConversionPanel(QWidget):
                 count = self._vm.aggregate_count(action)
                 self._set_counted_button_label(button, count)
                 reason = _t("main_window.aggregate_need_two", count=count) if count < 2 else ""
-                button.setEnabled(count >= 2)
+                available = self._vm.aggregate_route_available(action)
+                if count >= 2 and not available:
+                    reason = _t("main_window.route_unavailable")
+                button.setEnabled(count >= 2 and available)
                 button.setToolTip(reason)
                 notice = self._extra_group.findChild(QLabel, "aggregateAvailabilityNotice")
                 if notice is None:

@@ -116,10 +116,12 @@
           "const": "docwen.machine"
         },
         "major": {
+          "type": "integer",
           "const": 2
         },
         "minor": {
-          "const": 0
+          "type": "integer",
+          "enum": [0, 1]
         }
       }
     },

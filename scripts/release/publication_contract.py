@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -12,7 +13,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-SCHEMA = "docwen-publication-candidate-v2"
+LEGACY_SCHEMA = "docwen-publication-candidate-v2"
+SCHEMA = "docwen-publication-candidate-v3"
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_NAME = "candidate.json"
 CHECKSUM_NAME = "SHA256SUMS.txt"
 WORKFLOW = ".github/workflows/release.yml"
@@ -102,6 +105,12 @@ def package_platform(name: str, version: str) -> str:
     return dict(zip(names, ("windows", "linux", "linux", "macos", "macos"), strict=True))[name]
 
 
+def release_asset_names(version: str, client_version: str) -> tuple[str, ...]:
+    from scripts.release.publication_client import client_asset_name
+
+    return (*package_names(version), client_asset_name(client_version))
+
+
 def canonical_json(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
 
@@ -113,8 +122,20 @@ def canonical_digest(value: str) -> str:
 
 
 def read_object(path: Path) -> dict[str, Any]:
-    value = json.loads(path.read_text(encoding="utf-8"))
-    require(isinstance(value, dict), f"JSON object required: {path.name}")
+    return parse_object(path.read_bytes())
+
+
+def parse_object(raw: bytes) -> dict[str, Any]:
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = dict(pairs)
+        require(len(result) == len(pairs), "duplicate JSON key")
+        return result
+
+    def reject(value: str) -> None:
+        raise PublicationError(f"invalid JSON constant: {value}")
+
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=reject)
+    require(isinstance(value, dict), "JSON object required")
     return value
 
 
@@ -134,7 +155,16 @@ def assemble(
     source: Path,
     source_ref: str,
     windows_manifest: Path | None = None,
+    client_producer: dict[str, Any] | None = None,
+    producer_asset: dict[str, object] | None = None,
 ) -> dict[str, Any]:
+    from scripts.release.publication_client import (
+        CLIENT_INPUTS,
+        NATIVE_INPUTS,
+        read_client_source,
+        verify_client_archive,
+    )
+
     require(bool(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)), "invalid repository")
     require(bool(re.fullmatch(r"[0-9a-f]{40}", commit)), "invalid source commit")
     require(run_id > 0 and attempt > 0, "invalid candidate run identity")
@@ -161,23 +191,34 @@ def assemble(
             and windows["origin"]["sourceRef"] == source_ref,
             "final Windows producer origin mismatch",
         )
-    manifest = {
-        "schema": SCHEMA,
+    manifest: dict[str, Any] = {
+        "schema": LEGACY_SCHEMA if client_producer is None else SCHEMA,
         "repository": repo,
         "version": version,
         "sourceCommit": commit,
-        "sourceInputs": {
-            name: file_identity(source / name)
-            for name in (
-                "uv.lock",
-                "release/windows-production-manifest.v1.json",
-                "release/linux-production-manifest.v1.json",
-                "release/macos-production-manifest.v1.json",
-            )
-        },
+        "sourceInputs": {name: file_identity(source / name) for name in NATIVE_INPUTS},
         "origin": {"workflow": WORKFLOW, "runId": run_id, "runAttempt": attempt, "sourceRef": source_ref},
         "assets": records,
     }
+    if client_producer is None:
+        require(
+            producer_asset is None and not (source / CLIENT_INPUTS[0]).exists() and not (builds / "client").exists(),
+            "client producer required",
+        )
+    else:
+        frozen = read_client_source(source, commit)
+        name = frozen["client"]["asset"]
+        package = builds / "client" / name
+        require(
+            list(package.parent.iterdir()) == [package] and not package.parent.is_symlink(),
+            "unexpected client build files",
+        )
+        records[name] = file_identity(package)
+        require(records[name] == producer_asset, "staged client differs from producer")
+        sources[name] = package
+        manifest["sourceInputs"] = frozen["sourceInputs"]
+        manifest["client"] = {**frozen["client"], **verify_client_archive(package, frozen), "producer": client_producer}
+    verify_manifest(manifest, repository=repo, version=version, commit=commit, source=source)
     # Check every input before making the candidate visible. Publication reuses
     # these exact packages; reproducing builds is an optional engineering check.
     output.mkdir(parents=True)
@@ -185,25 +226,46 @@ def assemble(
         shutil.copyfile(path, output / name)
     (output / CHECKSUM_NAME).write_bytes(checksum_bytes(records))
     (output / MANIFEST_NAME).write_bytes(canonical_json(manifest))
-    verify_inventory(output, repository=repo, version=version, commit=commit)
+    verify_inventory(output, repository=repo, version=version, commit=commit, source=source)
     return manifest
 
 
-def verify_manifest(manifest: dict[str, Any], *, repository: str, version: str, commit: str) -> None:
-    """Validate the full candidate identity without requiring every platform locally."""
-    require(manifest.get("schema") == SCHEMA, "unsupported candidate manifest")
+def _verify_identity(identity: Any) -> None:
+    require(isinstance(identity, dict) and set(identity) == {"bytes", "sha256"}, "invalid candidate asset identity")
+    require(type(identity["bytes"]) is int and 0 < identity["bytes"] <= 2 * 1024**3, "invalid asset size")
     require(
-        (manifest.get("repository"), manifest.get("version"), manifest.get("sourceCommit"))
-        == (repository, version, commit),
+        isinstance(identity["sha256"], str) and bool(re.fullmatch(r"[0-9a-f]{64}", identity["sha256"])),
+        "invalid asset digest",
+    )
+
+
+def verify_manifest(
+    manifest: dict[str, Any], *, repository: str, version: str, commit: str, source: Path = SOURCE_ROOT
+) -> dict[str, Any] | None:
+    """Validate either exact schema. Return the bound source for full client archive verification."""
+    from scripts.release.publication_client import (
+        MAX_PACKAGE,
+        NATIVE_INPUTS,
+        check_producer,
+        read_client_source,
+        verify_files,
+    )
+
+    schema = manifest.get("schema")
+    require(schema in (SCHEMA, LEGACY_SCHEMA), "unsupported candidate manifest")
+    fields = {"schema", "repository", "version", "sourceCommit", "origin", "sourceInputs", "assets"}
+    require(set(manifest) == (fields | {"client"} if schema == SCHEMA else fields), "unexpected candidate fields")
+    require(
+        (manifest["repository"], manifest["version"], manifest["sourceCommit"]) == (repository, version, commit)
+        and bool(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository))
+        and bool(re.fullmatch("[0-9a-f]{40}", commit)),
         "candidate source identity mismatch",
     )
-    names = set(package_names(version))
-    require(set(manifest.get("assets", {})) == names, "candidate asset inventory mismatch")
-    for identity in manifest["assets"].values():
-        require(isinstance(identity, dict), "invalid candidate asset identity")
-        require(type(identity.get("bytes")) is int and 0 < identity["bytes"] <= 2 * 1024**3, "invalid asset size")
-        require(bool(re.fullmatch(r"[0-9a-f]{64}", str(identity.get("sha256", "")))), "invalid asset digest")
-    origin = manifest.get("origin", {})
+    origin = manifest["origin"]
+    require(
+        isinstance(origin, dict) and set(origin) == {"workflow", "runId", "runAttempt", "sourceRef"},
+        "invalid candidate origin",
+    )
     require(origin.get("workflow") == WORKFLOW, "unexpected builder workflow")
     require(type(origin.get("runId")) is int and origin["runId"] > 0, "candidate run missing")
     require(type(origin.get("runAttempt")) is int and origin["runAttempt"] > 0, "candidate attempt missing")
@@ -216,23 +278,60 @@ def verify_manifest(manifest: dict[str, Any], *, repository: str, version: str, 
         ),
         "candidate source ref missing or invalid",
     )
-    expected_inputs = {
-        "uv.lock",
-        "release/windows-production-manifest.v1.json",
-        "release/linux-production-manifest.v1.json",
-        "release/macos-production-manifest.v1.json",
-    }
-    require(set(manifest.get("sourceInputs", {})) == expected_inputs, "source input identities missing")
+    assets, inputs = manifest["assets"], manifest["sourceInputs"]
+    require(isinstance(assets, dict) and isinstance(inputs, dict), "invalid candidate inventories")
+    for identity in (*assets.values(), *inputs.values()):
+        _verify_identity(identity)
+    if schema == LEGACY_SCHEMA:
+        require(set(assets) == set(package_names(version)), "candidate asset inventory mismatch")
+        require(set(inputs) == set(NATIVE_INPUTS), "source input identities missing")
+        return None
+
+    frozen = read_client_source(source, commit)
+    expected = frozen["client"]
+    require(inputs == frozen["sourceInputs"], "source input identities differ from commit")
+    require(set(assets) == set(release_asset_names(version, expected["version"])), "candidate asset inventory mismatch")
+    require(assets[expected["asset"]]["bytes"] <= MAX_PACKAGE, "client package too large")
+    client = manifest["client"]
+    require(
+        isinstance(client, dict) and set(client) == set(expected) | {"producer", "files", "integrity"},
+        "invalid client record",
+    )
+    require(all(client[key] == value for key, value in expected.items()), "client differs from selected source")
+    check_producer(client["producer"], origin)
+    verify_files(client["files"], frozen)
+    for identity in client["files"].values():
+        _verify_identity(identity)
+    integrity = client["integrity"]
+    require(
+        isinstance(integrity, str) and bool(re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", integrity)),
+        "invalid client integrity",
+    )
+    require(
+        base64.b64encode(base64.b64decode(integrity[7:])).decode("ascii") == integrity[7:],
+        "noncanonical client integrity",
+    )
+    return frozen
 
 
-def verify_inventory(directory: Path, *, repository: str, version: str, commit: str) -> dict[str, Any]:
+def verify_inventory(
+    directory: Path, *, repository: str, version: str, commit: str, source: Path = SOURCE_ROOT
+) -> dict[str, Any]:
+    from scripts.release.publication_client import verify_client_archive
+
+    for metadata in (MANIFEST_NAME, CHECKSUM_NAME):
+        require(file_identity(directory / metadata)["bytes"] <= 1024**2, "candidate metadata too large")
     manifest = read_object(directory / MANIFEST_NAME)
-    verify_manifest(manifest, repository=repository, version=version, commit=commit)
-    names = set(package_names(version))
+    frozen = verify_manifest(manifest, repository=repository, version=version, commit=commit, source=source)
+    names = set(manifest["assets"])
     require(
         {path.name for path in directory.iterdir()} == names | {CHECKSUM_NAME, MANIFEST_NAME},
         "unexpected candidate files",
     )
+    if frozen is not None:
+        client = manifest["client"]
+        checked = verify_client_archive(directory / client["asset"], frozen)
+        require(all(client[key] == value for key, value in checked.items()), "client archive identity mismatch")
     for name in names:
         require(file_identity(directory / name) == manifest["assets"][name], f"candidate asset hash mismatch: {name}")
     require(
@@ -255,6 +354,8 @@ def verify_origin(manifest: dict[str, Any], run: dict[str, Any], artifact: dict[
         run.get("head_sha") == manifest["sourceCommit"] and run.get("path") == WORKFLOW, "candidate source mismatch"
     )
     require(run.get("event") in {"push", "workflow_dispatch"}, "unexpected candidate trigger")
+    if manifest.get("schema") == SCHEMA:
+        require(run["event"] == "workflow_dispatch", "client candidate requires explicit verification")
     source_ref = origin["sourceRef"]
     require(run.get("head_branch") == source_ref.split("/", 2)[2], "candidate source ref mismatch")
     require(

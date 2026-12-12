@@ -232,3 +232,37 @@ def test_note_target_conflicting_visibility_properties_are_not_trusted(tmp_path,
     etree.SubElement(properties, Q + "vanish", {Q + "val": "false"})
     etree.SubElement(properties, Q + "vanish", {Q + "val": "true"})
     _assert_full_note_roundtrip(tmp_path, document, kind, valid=False)
+
+
+@pytest.mark.parametrize("label", ["1", "endnote:1"])
+def test_note_target_in_hyperlink_roundtrip(tmp_path, label):
+    from PIL import Image
+
+    image = tmp_path / "image.png"
+    Image.new("RGB", (8, 9), "green").save(image)
+    source = tmp_path / "source.md"
+    source.write_text(
+        f"[link[^{label}]](https://example.org) again[^{label}].\n\n[^{label}]: Picture ![img](image.png)",
+        encoding="utf-8",
+    )
+    forward = MdToDocxConverter().convert(
+        dialect_context(tmp_path, source, "docx", {"input": {"typed_endnotes": True}})
+    )
+    assert forward.success, forward.error
+    path = Path(forward.artifacts[0].staging_path)
+    reverse = DocxToMarkdownConverter().convert(
+        dialect_context(tmp_path, path, "md", {"output": MarkdownExtensions.obsidian().to_dict()})
+    )
+    assert reverse.success, reverse.error
+    text = Path(reverse.artifacts[0].staging_path).read_text(encoding="utf-8")
+    assert f"[link[^{label}]](https://example.org) again[^{label}]" in text, text
+    assert text.count(f"[^{label}]") == 3
+    assert text.count("Picture") == 1
+    assert any(Path(item.staging_path).read_bytes() == image.read_bytes() for item in reverse.artifacts[1:])
+
+    document = Document(path)
+    link = next(document.element.iter(Q + "hyperlink"))
+    bookmark = next(link.iter(Q + "bookmarkStart"))
+    bookmark.tail = "invalid direct character data"
+    instruction = next(document.element.iter(Q + "instrText")).text
+    assert NoteExtractor(document, str(path)).get_noteref_text(instruction) is None

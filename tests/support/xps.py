@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from PIL import Image, ImageDraw, ImageFont
@@ -42,10 +43,15 @@ _MINIMAL_XPS_PARTS = {
 }
 
 
-def create_minimal_xps(path: Path) -> None:
-    """Create a two-page, font-free XPS package with distinct vector geometry."""
+def create_minimal_xps(path: Path, *, sequence_part: str = "FixedDocumentSequence.fdseq") -> None:
+    """Create a real two-page XPS, optionally placing its start part elsewhere."""
+    parts = dict(_MINIMAL_XPS_PARTS)
+    sequence = parts.pop("FixedDocumentSequence.fdseq")
+    parts[sequence_part] = sequence.replace('Source="Documents/', 'Source="/Documents/')
+    for name in ("[Content_Types].xml", "_rels/.rels"):
+        parts[name] = parts[name].replace("/FixedDocumentSequence.fdseq", f"/{sequence_part}")
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
-        for name, body in _MINIMAL_XPS_PARTS.items():
+        for name, body in parts.items():
             archive.writestr(name, body)
 
 
@@ -86,6 +92,23 @@ def create_image_xps(path: Path) -> None:
             archive.writestr(name, body)
         for name, body in page_images.items():
             archive.writestr(name, body)
+
+
+def vary_xps_part_case(path: Path) -> None:
+    """Vary ASCII member/reference case through a real XPS page/resource graph."""
+    with ZipFile(path) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    with ZipFile(path, "w", ZIP_DEFLATED) as archive:
+        for name, body in parts.items():
+            if not name.endswith(".png"):
+                root = ElementTree.fromstring(body)
+                for node in root.iter():
+                    for attribute in ("Target", "Source", "ImageSource", "PartName"):
+                        if attribute in node.attrib:
+                            node.set(attribute, node.attrib[attribute].lower())
+                body = ElementTree.tostring(root, encoding="utf-8")
+            member = name if name == "[Content_Types].xml" else name.swapcase()
+            archive.writestr(member, body)
 
 
 def pdf_visual_projection(path: str | Path) -> dict[str, Any]:

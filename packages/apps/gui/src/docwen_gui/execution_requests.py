@@ -14,7 +14,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from docwen_application.postprocessing import prepare_postprocess_options
+from docwen_application.postprocessing import prepare_postprocess_options, validate_document_source_options
+from docwen_core.models.clipboard_document import CLIPBOARD_DOCUMENT_FORMAT
 from docwen_core.models.request import POSTPROCESS_PROOFREAD_OPTION
 from docwen_gui.file_admission_i18n import render_file_inspection_message
 from docwen_gui.i18n import t as _t
@@ -201,17 +202,28 @@ class ExecutionRequestBuilder:
                 action_name=action_name,
             )
             request_options = _normalize_proofread_action_options(request_options, action_name=action_name)
-            request_options = prepare_postprocess_options(
-                request_options,
-                source_format=source_context[0] if source_context else "",
-                target_format=target_format,
-                action_name=action_name,
-            )
+        groups = [self.input_group(path) for path in source_paths]
+        formats = {group[0].format for group in groups}
+        has_clipboard = CLIPBOARD_DOCUMENT_FORMAT in formats
+        if mode != "aggregate":
+            if has_clipboard:
+                try:
+                    validate_document_source_options(formats, request_options)
+                except ValueError as exc:
+                    raise ValueError(_t("main_window.route_unavailable")) from exc
+                if route_options is not None and options.keys() - set(route_options):
+                    raise ValueError(_t("main_window.route_unavailable"))
+            else:
+                request_options = prepare_postprocess_options(
+                    request_options,
+                    source_format=groups[0][0].format if groups else "",
+                    target_format=target_format,
+                    action_name=action_name,
+                )
         request_options = _route_scoped_options(request_options, route_options=route_options)
         output_policy = output_policy or self.output_policy()
         request_id = str(uuid.uuid4())
-        groups = [self.input_group(path) for path in source_paths]
-        grouped_batch = mode == "batch" and any(group[0].format == "clipboard_document" for group in groups)
+        grouped_batch = mode == "batch" and has_clipboard
         request = ConversionRequest(
             request_id=request_id,
             input_refs=(

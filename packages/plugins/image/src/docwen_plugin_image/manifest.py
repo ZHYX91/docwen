@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+from docwen_core.image_preprocessing import HEIC_INPUT_FORMATS
 from docwen_core.models.manifest import PluginManifest, RouteCapabilityRule, RouteSpec
 
 PLUGIN_ID = "docwen_plugin_image"
@@ -157,12 +160,18 @@ EXPLICIT_IMAGE_FORMAT_ROUTES = [
     for target in ("jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp")
 ]
 
-ALL_ROUTES = [
+_IMAGE_ROUTES = [
     ROUTE_IMAGE_TO_MD,
     ROUTE_IMAGE_TO_PDF,
     ROUTE_IMAGE_TO_IMAGE,
     *EXPLICIT_IMAGE_FORMAT_ROUTES,
     ROUTE_MERGE_IMAGES_TO_TIFF,
+]
+
+
+ALL_ROUTES = [
+    replace(route, input_requirements=dict.fromkeys(HEIC_INPUT_FORMATS, ("python.pillow_heif",)))
+    for route in _IMAGE_ROUTES
 ]
 
 
@@ -178,8 +187,6 @@ def build_manifest() -> PluginManifest:
         capability_rules=[
             RouteCapabilityRule(
                 required_capabilities=("python.pillow",),
-                optional_capabilities=("python.pillow_heif",),
-                limitations=("HEIC and HEIF inputs require the optional pillow-heif capability",),
             ),
             RouteCapabilityRule(
                 target_formats=("md",),

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import logging
 import re
+import stat
+import tempfile
 import threading
 from collections.abc import Mapping, MutableMapping
 from copy import deepcopy
@@ -28,11 +30,8 @@ from typing import Any
 
 import docwen_runtime.file_transactions as config_transaction
 from docwen_core.models.result import ConversionDiagnostic
-from docwen_runtime.config.display_migration import migrate_display_preferences
-from docwen_runtime.config.heading_numbering_migration import (
-    MIGRATION_VERSION_KEY,
-    migrate_heading_numbering_preferences,
-)
+from docwen_runtime.config.heading_numbering_migration import MIGRATION_VERSION_KEY
+from docwen_runtime.config.preference_migration import migrate_preferences
 from docwen_runtime.config.registry import (
     CONFIG_FILES,
     relative_key_for_spec,
@@ -429,6 +428,42 @@ class DocWenConfig:
         return deepcopy(value)
 
 
+def _save_migration_originals(root: Path, originals: dict[Path, _UserFilePreimage]) -> None:
+    """Keep plain, verified recovery files separate from the live journal."""
+    recovery = Path(tempfile.mkdtemp(prefix="before-preferences-v1-", dir=root))
+    for path, original in originals.items():
+        if path.parent != root or original.symlink_target is not None:
+            raise OSError("Migration requires regular preferences in the selected profile")
+        if original.mode is not None and not original.mode & stat.S_IWUSR:
+            raise PermissionError("Read-only preferences cannot be migrated")
+        destination = recovery / path.name
+        if original.content is None:
+            destination = destination.with_suffix(".toml.absent")
+        data = original.content or b""
+        atomic_write_bytes(destination, data)
+        if destination.read_bytes() != data:
+            raise OSError("Could not verify preference recovery copy")
+    atomic_write_bytes(recovery / "complete", b"1\n")
+
+
+def _migration_patch(before: dict[str, Any], after: dict[str, Any]) -> Any:
+    """Edit only changed keys so unrelated TOML formatting and comments survive."""
+
+    def patch(doc: Any) -> None:
+        if doc.unwrap() != before:
+            raise OSError("User preferences changed during migration")
+        for key in before.keys() - after.keys():
+            del doc[key]
+        for key, value in after.items():
+            if key not in before or before[key] != value:
+                if isinstance(value, dict) and isinstance(before.get(key), dict):
+                    _migration_patch(before[key], value)(doc[key])
+                else:
+                    doc[key] = value
+
+    return patch
+
+
 class ConfigLoader:
     """Load and manage the DocWen configuration.
 
@@ -441,7 +476,7 @@ class ConfigLoader:
     * **runtime** — in-memory overrides passed via ``runtime_overrides`` (never persisted).
 
     Effective config is ``deep_merge(base_tree, user_overrides, runtime_overrides)``.
-    ``reload()`` never writes disk and never backfills user files.
+    Reload persists only explicit migrations and quarantines invalid overrides.
 
     Parameters:
         base_dir: Path to the read-only base ``configs/`` directory.  If *None*
@@ -549,9 +584,25 @@ class ConfigLoader:
         """
         merged: dict[str, Any] = {}
         shipped_tree: dict[str, Any] = {}
-        legacy_output_locale: str | None = None
+        if any((self._user_dir / name).exists() for name in ("gui_config.toml", "conversion_config.toml")):
+            raise ConfigSemanticError(
+                "Legacy installation defaults are not a user profile. "
+                "Keep the old directory and follow docs/specs/user-profile.md to import preferences."
+            )
+        originals: dict[str, dict[str, Any]] = {}
+        parse_errors: dict[str, TOMLDecodeError] = {}
+        for spec in CONFIG_FILES:
+            try:
+                originals[spec.rel_path] = _read_toml_file(self._user_dir / spec.rel_path, missing_ok=True)
+            except TOMLDecodeError as exc:
+                parse_errors[spec.rel_path] = exc
+                originals[spec.rel_path] = {}
+        planned = migrate_preferences(originals)
+        migrating = planned != originals
+        if migrating and self._user_dir.resolve() == self._base_dir.resolve():
+            raise ConfigSemanticError("Shipped defaults cannot be used as a migration destination")
         heading_cleanup_recovery_backup: str | None = None
-        pending_heading_migration: tuple[Path, dict[str, Any]] | None = None
+        migrations: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         for spec in CONFIG_FILES:
             base_path = self._base_dir / spec.rel_path
             user_path = self._user_dir / spec.rel_path
@@ -560,34 +611,16 @@ class ConfigLoader:
             shipped_tree = deep_merge(shipped_tree, wrap_namespace(base_data, spec.namespace))
 
             try:
-                user_data = _read_toml_file(user_path, missing_ok=True)
-                migrated = migrate_display_preferences(user_data) if spec.rel_path == "gui.toml" else user_data
-                if spec.rel_path == "text.toml":
-                    try:
-                        legacy_template_fill = _read_toml_file(self._user_dir / "template_fill.toml", missing_ok=True)
-                    except TOMLDecodeError:
-                        # Its own registry iteration owns validation/quarantine.
-                        legacy_template_fill = {}
-                    migrated = migrate_heading_numbering_preferences(user_data, legacy_template_fill)
-                if spec.rel_path == "conversion.toml" and legacy_output_locale and "output_locale" not in user_data:
-                    migrated = {**user_data, "output_locale": legacy_output_locale}
+                if spec.rel_path in parse_errors:
+                    raise parse_errors[spec.rel_path]
+                user_data = originals[spec.rel_path]
+                migrated = planned[spec.rel_path]
                 file_data = _merge_file_layers(spec, base_data, migrated)
                 file_data = validate_config_file(spec.rel_path, file_data, base_data)
                 if migrated != user_data:
-                    # Only persist a validated sparse user layer; never backfill defaults.
-                    if spec.rel_path == "text.toml":
-                        pending_heading_migration = (user_path, migrated)
-                    else:
-                        write_toml_file(user_path, migrated)
-                if spec.rel_path == "gui.toml":
-                    from docwen_core.docx_styles import SHIPPED_STYLE_LOCALES
-
-                    language = migrated.get("language")
-                    old_locale = language.get("locale") if isinstance(language, Mapping) else None
-                    if old_locale in SHIPPED_STYLE_LOCALES:
-                        legacy_output_locale = str(old_locale)
+                    migrations[spec.rel_path] = (user_data, migrated)
             except (TOMLDecodeError, ConfigSemanticError) as exc:
-                if getattr(_CONFIG_TRANSACTION_STATE, "operation", None) is not None:
+                if migrating or getattr(_CONFIG_TRANSACTION_STATE, "operation", None) is not None:
                     raise
                 try:
                     same_physical_path = base_path.resolve(strict=False) == user_path.resolve(strict=False)
@@ -625,12 +658,36 @@ class ConfigLoader:
                 cursor = cursor[namespace_part]
             cursor[spec.namespace[-1]] = validated_file
 
-        if pending_heading_migration is not None:
-            # Invalid runtime overrides must not create or migrate user files.
-            write_toml_file(*pending_heading_migration)
+        # A nested reload validates the outer transaction. It must never
+        # write a file outside that transaction's durable before-images.
+        if migrations and getattr(_CONFIG_TRANSACTION_STATE, "operation", None) is None:
+            # An external editor need not share DocWen's lock. Recheck even
+            # unchanged inputs such as the locale or existing destination.
+            for name, previous in originals.items():
+                if _read_toml_file(self._user_dir / name, missing_ok=True) != previous:
+                    raise OSError("User preferences changed before migration")
+            self._persist_migrations(migrations, planned)
+            return  # The transaction already reloaded and published the new generation.
         self._config = merged
         self._heading_cleanup_recovery_backup = heading_cleanup_recovery_backup
         self._wire_logging()
+
+    def _persist_migrations(
+        self,
+        migrations: dict[str, tuple[dict[str, Any], dict[str, Any]]],
+        planned: dict[str, dict[str, Any]],
+    ) -> None:
+        paths = [self._user_dir / name for name in migrations]
+
+        def apply() -> None:
+            for name, (before, after) in migrations.items():
+                self._mutate_user_document(require_spec(name), _migration_patch(before, after))
+
+        if not self._run_user_file_transaction_process_locked(
+            paths, apply, operation="migrate_preferences", migration_plan=planned
+        ):
+            self._config_state_trusted = False
+            raise OSError("Preference migration failed. Check the profile and recovery files.")
 
     def _wire_logging(self) -> None:
         """Wire the merged configuration to the logging subsystem.
@@ -678,6 +735,7 @@ class ConfigLoader:
         mutate: Any,
         *,
         operation: str,
+        migration_plan: dict[str, dict[str, Any]] | None = None,
     ) -> bool:
         """Recover and mutate while the user-directory process lock is held."""
         active_operation = getattr(_CONFIG_TRANSACTION_STATE, "operation", None)
@@ -712,6 +770,7 @@ class ConfigLoader:
                 user_paths,
                 mutate,
                 operation=operation,
+                migration_plan=migration_plan,
             )
         finally:
             del _CONFIG_TRANSACTION_STATE.operation
@@ -723,6 +782,7 @@ class ConfigLoader:
         mutate: Any,
         *,
         operation: str,
+        migration_plan: dict[str, dict[str, Any]] | None = None,
     ) -> bool:
         """Apply one config operation with a durable before-image journal.
 
@@ -735,6 +795,8 @@ class ConfigLoader:
         paths = tuple(dict.fromkeys(Path(path) for path in user_paths))
         try:
             preimages = {path: _capture_user_file_preimage(path) for path in paths}
+            if operation == "migrate_preferences":
+                _save_migration_originals(self._user_dir, preimages)
         except Exception as exc:
             logger.error(
                 "Configuration transaction snapshot failed: operation=%s error=%s",
@@ -759,12 +821,25 @@ class ConfigLoader:
             return False
 
         try:
-            mutate()
+            if operation == "migrate_preferences":
+                config_transaction.migrate_preferences(self._user_dir, preimages, mutate)
+            else:
+                mutate()
             if _CONFIG_TRANSACTION_STATE.nested_attempted:
                 raise RuntimeError("nested configuration persistence was rejected")
             self.reload()
             if _CONFIG_TRANSACTION_STATE.nested_attempted:
                 raise RuntimeError("nested configuration persistence was rejected")
+            if operation == "migrate_preferences":
+                # Read-only inputs can decide what is persisted in another file.
+                # Recheck them without ever adding them to the rollback set.
+                if migration_plan is None:
+                    raise RuntimeError("Missing preference migration plan")
+                for name, expected in migration_plan.items():
+                    path = self._user_dir / name
+                    if path not in preimages and _read_toml_file(path, missing_ok=True) != expected:
+                        raise OSError("User preferences changed during migration")
+                config_transaction.verify_migration(preimages.values())
             config_transaction.mark_transaction_committed(
                 self._user_dir,
                 operation,

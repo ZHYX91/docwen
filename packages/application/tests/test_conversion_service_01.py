@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.support.machine_sources import source_suffix, write_source
+
 from ._conversion_service_support import (
     _EXPECTED_RESOLVED_DOCUMENT_MACHINE_LIMITATIONS,
     IMAGES_MERGE_TO_TIFF_CAPABILITY_ID,
@@ -552,7 +554,7 @@ def test_new_single_input_capabilities_publish_declared_bundle_semantics(
     expected_role: str,
 ) -> None:
     source = tmp_path / f"source{suffix}"
-    source.write_bytes(b"fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_Controller(), _Committer())
@@ -580,9 +582,9 @@ def test_aggregate_capabilities_preserve_input_order_and_publish_one_bundle(
     expected_kind: str,
     expected_role: str,
 ) -> None:
-    inputs = [tmp_path / f"input-{index}.bin" for index in range(2)]
-    for index, input_path in enumerate(inputs):
-        input_path.write_bytes(f"input {index}".encode())
+    inputs = [tmp_path / f"input-{index}{source_suffix(media_type)}" for index, media_type in enumerate(media_types)]
+    for input_path in inputs:
+        write_source(input_path)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_Controller(), _Committer())
@@ -603,7 +605,7 @@ def test_aggregate_capabilities_preserve_input_order_and_publish_one_bundle(
 
 def test_aggregate_capability_rejects_too_few_inputs(tmp_path: Path) -> None:
     source = tmp_path / "source.pdf"
-    source.write_bytes(b"pdf")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_Controller(), _Committer())
@@ -618,3 +620,27 @@ def test_aggregate_capability_rejects_too_few_inputs(tmp_path: Path) -> None:
             )
         )
     assert exc_info.value.code == "input_slot_cardinality_mismatch"
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_resolved_size_is_checked_before_opening_either_resource(tmp_path: Path, monkeypatch, index: int) -> None:
+    source = tmp_path / "source.md"
+    source.write_text("body", encoding="utf-8")
+    staging = tmp_path / "stage"
+    staging.mkdir()
+    request = _request(source, staging)
+    service = ConversionService(_Controller(), _Committer())
+    handles = list(request.inputs)
+    handles[index] = replace(handles[index], size_bytes=8 * 1024 * 1024 + 1)
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "_input_path", lambda _: pytest.fail("opened a resource before checking both sizes"))
+        with pytest.raises(ConversionServiceError, match="8 MiB"):
+            service.plan(replace(request, inputs=tuple(handles)))
+    handles[index] = replace(handles[index], size_bytes=8 * 1024 * 1024)
+    with pytest.raises(ConversionServiceError) as error:
+        service.plan(replace(request, inputs=tuple(handles)))
+    assert error.value.code == "input_integrity_mismatch"
+    handles[index] = replace(handles[index], size_bytes=1)
+    with pytest.raises(ConversionServiceError) as error:
+        service.plan(replace(request, inputs=tuple(handles)))
+    assert error.value.code == "input_integrity_mismatch"

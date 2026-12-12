@@ -469,7 +469,7 @@ def test_writer_can_ocr_without_registering_image_artifact(tmp_path, monkeypatch
     context = _context(tmp_path)
     monkeypatch.setattr(
         "docwen_plugin_markup.markdown_resources.run_ocr_outcome",
-        lambda _path, **_kwargs: _successful_ocr("ocr only"),
+        lambda _path, **_kwargs: _successful_ocr("ocr only\n[link](x) <b>"),
     )
     resources = [
         MarkdownResource(
@@ -489,7 +489,7 @@ def test_writer_can_ocr_without_registering_image_artifact(tmp_path, monkeypatch
     )
 
     item = written["images/pic.png"]
-    assert item.markdown_link == "> ocr only"
+    assert item.markdown_link == "> ocr only\n> &#91;link&#93;(x) &lt;b&gt;"
     assert item.artifact is None
     assert item.artifacts == ()
     assert context.workspace.artifacts == []

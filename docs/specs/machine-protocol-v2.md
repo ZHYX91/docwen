@@ -49,7 +49,11 @@ Machine 初始化，stdout 仍仅承载 Machine v2。125 表示清理未确认�
 
 ## Compatibility and template metadata / 兼容性与模板元数据
 
-The handshake requires exactly protocol 2.0. Template resources require `origin` (`builtin|custom`) and
+The handshake selects exactly 2.0 or 2.1 for the lifetime of one process. The server echoes the requested
+version. A second initialize cannot change this choice. Only 2.1 can discover or plan
+`analyze.markdown_source.resources` and `convert.markdown_bound.to_docx` when available.
+Clients must verify discovery before planning. Execution requires an unused plan from this session.
+The preferred version in mismatch diagnostics is 2.1. Template resources require `origin` (`builtin|custom`) and
 `is_default` (boolean), alongside canonical `id`, `name`, `description`, and `target` (`docx|xlsx`).
 The target matches the ID format segment. Consumers preserve the server's enabled-template order and
 execute by ID. Product version numbers cannot substitute for negotiation. Update the server and consumer
@@ -57,17 +61,30 @@ together; v1 and unknown minors fail at initialization, with no silent downgrade
 `incompatible_protocol` initialization error includes the bounded protocol identity actually received by
 DocWen, the protocol DocWen supports, and the running server product identity so consumers can present
 actionable diagnostics without inferring either side from a filename or folder name. This typed mismatch
-is emitted only for a structurally valid protocol descriptor whose identity differs from 2.0; malformed
+is emitted only for a structurally valid protocol descriptor whose identity is unsupported; malformed
 descriptors remain ordinary JSON-RPC `-32602 Invalid params` and are not mislabeled as version conflicts.
 
-握手要求协议 2.0。模板必须返回来源 `origin`、布尔默认标志 `is_default`，以及规范 ID、显示名、
+握手精确选择 2.0 或 2.1，服务端原样回显，同一进程不能二次协商。资源分析及绑定导出只在 2.1 可见，
+使用前须检查能力，执行只接受本会话尚未消费的计划。不匹配时返回的首选版本是 2.1。模板必须返回来源 `origin`、布尔默认标志 `is_default`，以及规范 ID、显示名、
 说明和目标格式；ID 中的格式必须与 `target` 一致。消费者保留服务端的启用模板顺序，执行时只用 ID。
 产品版本号不能代替协议协商；服务端和客户端需要一起更新，旧协议和未知次版本在初始化时明确失败。
 `incompatible_protocol` 初始化错误会返回 DocWen 实际收到的有界协议身份、服务端支持的协议以及正在运行的
-服务端产品身份，消费者无需从文件名或目录名推断任一方版本。只有结构合法但身份不等于 2.0 的协议描述符才使用
+服务端产品身份，消费者无需从文件名或目录名推断任一方版本。只有结构合法但身份不受支持 的协议描述符才使用
 这一类型化不兼容错误；结构畸形的描述符继续返回普通 JSON-RPC `-32602 Invalid params`，不会伪装成版本冲突。
 Artifact Bundle v3 的图结构不变；因生产者协议标识也是闭合字段，产物包同步升级主版本，
 当前唯一生产者协议身份为 `docwen.machine.v2`，旧版不进入执行路径。
+
+### Reference images / 引用式图片
+
+For Machine 2.1 Markdown exports, verify the captured analysis file against the delivered byte count and SHA-256
+before reading any attachment. Use the [reference label projection](../../contracts/README.md) from Core.
+Each use of a shared definition includes its continuation widths in the 8 MiB analysis limit.
+If the report exceeds that limit, split the export or shorten the repeated multiline labels.
+
+Machine 2.1 导出 Markdown 时，宿主先按交付清单核对分析文件的字节数与 SHA-256，再读取附件。
+引用式图片的 `reference_prefixes` 和 `definition_prefixes` 分别记录标记标签和定义标签每次换行后由容器消耗的码点数。
+单行标签使用空数组。完整引用取第二个标签，折叠和快捷引用取第一个。按原文位置跳过指定的行首空格、制表符和引用符号，
+保留换行后再规范化比较。共享定义的每次引用均计入 8 MiB 分析上限。超限时可拆分导出或缩短重复的多行标签。
 
 ## Boundaries / 边界
 
@@ -142,6 +159,19 @@ Markdown rather than a pre-resolved numbering plan. It accepts exactly one requi
 type `text/markdown` plus zero or more declared `linked_resource` image resources. Undeclared roles remain
 rejected. Resource lookup is limited to those typed inputs; the converter does not scan a consumer workspace or
 filesystem namespace to find a matching image.
+
+An inline Base64 image in Markdown is part of the source document and needs no separate `linked_resource`.
+The declared-source converter accepts `data:image/<type>;base64,...` in Markdown image syntax for PNG,
+JPEG (including `image/jpg`), GIF, BMP, and TIFF. The decoded bytes must match the declared image type and
+fit within 10 MiB per image. The converter materializes valid inline images in its task workspace. Remote
+images remain outside the declared-source capability. Word-to-Markdown emits standard embedded Markdown image
+syntax for inline Base64 data and images within a hyperlink. The `image_link_style` option controls standalone
+references to separate image files.
+
+Markdown 图片语法中的 Base64 内联图像属于源文档，无需另行声明 `linked_resource`。支持 PNG、JPEG
+（含 `image/jpg`）、GIF、BMP、TIFF。图像内容须与声明的类型一致，每张解码后不得超过 10 MiB。
+转换器在任务工作区处理有效的内联图像。此入口不下载远程图片。Word 转 Markdown 时，Base64 图片和链接内的
+图片均使用标准 Markdown 嵌图语法。`image_link_style` 决定指向独立图片文件的普通引用写法。
 
 Input array order does not select the main document: the `source` role owns routing, source identity and
 resource-relative paths even when one or more `linked_resource` handles precede it. The declared role, kind,
@@ -242,10 +272,19 @@ none. In every combination there is exactly one `primary` entry and no page frag
 Node instruction. `image_mode` controls Markdown presentation only and does not override either boolean or whether
 an exported image is a Bundle resource.
 
-With the default `image_mode=file`, authenticated DOCX Figures and ordinary image anchors keep their image owner in
+Base64 images use `ocr_placement=main_md`. Specify `image_md` with a separate-file image mode to receive OCR fragments.
+An image inside a hyperlink keeps its reference in the link label when resources are preserved. OCR in the
+primary Markdown follows the containing paragraph or table at the same list or quote level, or follows the content
+control. If hiding the image leaves its paragraph empty, the recognized text occupies that paragraph's place,
+including its list position or quote depth. For a table with a block ID, the ID stays attached to the table before any
+recognized text. With `image_md`, the separate
+OCR fragment contains the recognized content and the primary Markdown keeps the linked image.
+
+With the default `image_mode=file`, authenticated DOCX captions bound to images and ordinary image anchors keep their image owner in
 the primary Markdown in all six observable combinations (`recognize_text=false` with either preservation value, plus
 `recognize_text=true` with either preservation value under each OCR placement). With preservation on, that owner is
-the exported image reference. With preservation off, it is the exact resource-less carrier `![image omitted]()`. A
+the exported image reference. With preservation off, it is the exact resource-less carrier `![image omitted]()`.
+For a hyperlinked image the carrier stands on its own line, followed by any remaining link text. A
 different presentation mode remains independent of resource preservation, but if it cannot retain the authenticated
 image owner the task fails closed; it cannot coerce either boolean, replace the owner with a comment, or silently move
 the owner. Under `main_md`, a

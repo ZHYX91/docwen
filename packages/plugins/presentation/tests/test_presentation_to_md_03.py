@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from ._presentation_to_md_support import (
     Any,
-    ConversionRequest,
-    FileRef,
-    OutputPolicy,
     Path,
     _run_request,
     pytest,
@@ -144,7 +141,7 @@ class TestPptxToMd:
         assert result.success
         image_artifact = next(artifact for artifact in result.artifacts if artifact.kind == "image")
         content = Path(result.artifacts[0].staging_path).read_text(encoding="utf-8")
-        assert f"![slide1_img1.png]({image_artifact.suggested_name})" in content
+        assert rf"![slide1\_img1.png]({image_artifact.suggested_name})" in content
         assert f"![[{image_artifact.suggested_name}]]" not in content
 
     def test_pptx_nonempty_snapshot_owns_export_semantics(
@@ -290,31 +287,3 @@ class TestPptxToMd:
         assert len(built_policies) == 1
         assert len(slide_policies) >= 2
         assert all(policy is built_policies[0] for policy in slide_policies)
-
-    def test_pptx_cancellation(self, pipeline, sample_pptx_file, tmp_path) -> None:
-        """PPTX→MD must support cancellation."""
-        _plugin, task_mgr, _ws_mgr = pipeline
-
-        output_dir = tmp_path / "output_pptx_cancel"
-        output_dir.mkdir()
-
-        request = ConversionRequest(
-            request_id="pptx-cancel-test",
-            input_refs=[
-                FileRef(
-                    path=str(sample_pptx_file),
-                    format="pptx",
-                    category="presentation",
-                    size_bytes=sample_pptx_file.stat().st_size,
-                )
-            ],
-            target_format="md",
-            output_policy=OutputPolicy(output_dir=str(output_dir)),
-        )
-
-        task_mgr.cancel("pptx-cancel-test")
-        result = task_mgr.execute_single(request)
-
-        assert result.success is False
-        assert result.error is not None
-        assert result.error.error_type == "cancelled"

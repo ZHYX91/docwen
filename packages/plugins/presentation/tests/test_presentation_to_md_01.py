@@ -340,7 +340,7 @@ class TestPptxToMd:
         assert result.success
         image_artifact = next(artifact for artifact in result.artifacts if artifact.kind == "image")
         content = Path(result.artifacts[0].staging_path).read_text(encoding="utf-8")
-        assert f"[slide1_img1.png]({image_artifact.suggested_name})" in content
+        assert rf"[slide1\_img1.png]({image_artifact.suggested_name})" in content
         assert f"![[{image_artifact.suggested_name}]]" not in content
 
     def test_pptx_image_mode_base64_inlines_images_without_image_artifacts(
@@ -365,8 +365,8 @@ class TestPptxToMd:
 
         assert result.success
         content = Path(result.artifacts[0].staging_path).read_text(encoding="utf-8")
-        assert "![slide1_img1.png](data:image/png;base64," in content
-        assert "slide1_img1.png](slide1_img1.png)" not in content
+        assert r"![slide1\_img1.png](data:image/png;base64," in content
+        assert r"slide1\_img1.png](slide1_img1.png)" not in content
         assert [artifact for artifact in result.artifacts if artifact.kind == "image"] == []
 
     def test_pptx_base64_consumes_compression_semantics(
@@ -476,7 +476,7 @@ class TestPptxToMd:
 
         monkeypatch.setattr(
             "docwen_core.text.ocr.run_ocr_outcome",
-            lambda _path, **_kwargs: OcrOutcome(OcrStatus.SUCCESS, text="PPTX OCR inline"),
+            lambda _path, **_kwargs: OcrOutcome(OcrStatus.SUCCESS, text="PPTX OCR inline\r\n[link](x) <b>"),
         )
         _plugin, task_mgr, _ws_mgr = pipeline
 
@@ -496,8 +496,8 @@ class TestPptxToMd:
         assert result.success
         markdown_artifact = next(artifact for artifact in result.artifacts if artifact.is_primary)
         content = Path(markdown_artifact.staging_path).read_text(encoding="utf-8")
-        assert "![slide1_img1.png](data:image/png;base64," in content
-        assert "> PPTX OCR inline" in content
+        assert r"![slide1\_img1.png](data:image/png;base64," in content
+        assert "> PPTX OCR inline\n> &#91;link&#93;(x) &lt;b&gt;" in content
         assert [artifact for artifact in result.artifacts if artifact.kind == "image"] == []
         assert [artifact for artifact in result.artifacts if artifact.kind == "auxiliary"] == []
 

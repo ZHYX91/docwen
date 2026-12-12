@@ -9,6 +9,7 @@ from typing import Any
 
 from docwen_application.postprocessing import PROOFREAD_DOCUMENT_TARGETS
 from docwen_cli.options.to_markdown import build_to_markdown_options
+from docwen_core.options import TABLE_MERGE_MODES, matches_option_enum
 from docwen_core.page_selection import PageSelectionError, parse_pdf_split_input
 from docwen_core.text import OCR_LANGUAGE_AUTO, OCR_LANGUAGE_MODELS
 from docwen_runtime.templates import is_canonical_template_id
@@ -39,10 +40,11 @@ def validate_execution_options(
     """
 
     template = getattr(args, "template", None)
-    if template and not is_canonical_template_id(str(template)):
+    if template is not None and not is_canonical_template_id(str(template)):
         raise ValueError("--template requires an exact canonical ID from resources list templates")
 
-    if getattr(args, "spreadsheet_password_prompt", False) and len(getattr(args, "files", ()) or ()) != 1:
+    inputs = getattr(args, "_docwen_expanded_inputs", getattr(args, "files", ()))
+    if getattr(args, "spreadsheet_password_prompt", False) and len(inputs or ()) != 1:
         raise ValueError("--spreadsheet-password-prompt requires exactly one input")
 
     if getattr(args, "recognize_tables", None) is not None and not getattr(args, "ocr", False):
@@ -107,19 +109,18 @@ def normalize_numbering_options(
     add_mode: str | None,
     render_mode: str | None = None,
 ) -> dict[str, Any]:
-    if clean_mode is None and add_mode is None and render_mode is None:
-        return {}
-    normalized_clean = str(clean_mode).strip().lower() if clean_mode is not None else "default"
-    normalized_add = str(add_mode).strip().lower() if add_mode is not None else "default"
-    if normalized_clean not in {"default", "remove", "keep"}:
-        raise ValueError(f"清理序号模式不合法: {normalized_clean}")
-
-    add_numbering = normalized_add not in {"default", "none"}
-    result: dict[str, Any] = {
-        "remove_numbering": normalized_clean == "remove",
-        "add_numbering": add_numbering,
-        "numbering_scheme": normalized_add if add_numbering else "",
-    }
+    result: dict[str, Any] = {}
+    if clean_mode is not None or add_mode is not None:
+        normalized_clean = str(clean_mode).strip().lower() if clean_mode is not None else "default"
+        normalized_add = str(add_mode).strip().lower() if add_mode is not None else "default"
+        if normalized_clean not in {"default", "remove", "keep"}:
+            raise ValueError(f"清理序号模式不合法: {normalized_clean}")
+        add_numbering = normalized_add not in {"default", "none"}
+        result.update(
+            remove_numbering=normalized_clean == "remove",
+            add_numbering=add_numbering,
+            numbering_scheme=normalized_add if add_numbering else "",
+        )
     if render_mode is not None:
         normalized_render = str(render_mode).strip().lower()
         if normalized_render not in {"text", "word_native"}:
@@ -136,8 +137,6 @@ def build_execution_options(
     """Normalize explicit CLI values without guessing route applicability."""
 
     options: dict[str, Any] = {}
-    if route_options is not None and "locale" in route_options and (locale := getattr(args, "lang", None)):
-        options["locale"] = str(locale)
 
     if template := getattr(args, "template", None):
         options["template_name"] = str(template)
@@ -188,8 +187,10 @@ def build_execution_options(
             options["split_mode"] = selection.mode
     if dpi := getattr(args, "dpi", None):
         options["render_dpi"] = int(dpi)
-    if mode := getattr(args, "mode", None):
-        options["merge_mode"] = str(mode)
+    if (mode := getattr(args, "mode", None)) is not None:
+        if not matches_option_enum(mode, TABLE_MERGE_MODES):
+            raise ValueError(f"--mode: {', '.join(TABLE_MERGE_MODES)}")
+        options["merge_mode"] = mode
     if getattr(args, "keep_alpha", False):
         options["keep_alpha"] = True
     return options

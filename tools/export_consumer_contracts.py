@@ -28,11 +28,16 @@ def _relative_path(value: str) -> str:
 
 
 def snapshot_files(repo: Path, revision: str = "HEAD") -> dict[str, bytes]:
-    """Read committed blobs only; normalize JSON whitespace without changing its data."""
+    """Normalize ordinary JSON but preserve digest-bound Markdown byte vectors."""
     commit = _git(repo, "rev-parse", "--verify", f"{revision}^{{commit}}").decode().strip()
     manifest_path = "contracts/conformance-manifest.json"
     manifest_bytes = _git(repo, "show", f"{commit}:{manifest_path}")
     manifest = json.loads(manifest_bytes)
+    byte_vectors = {
+        item["path"]
+        for item in manifest["fixtures"]
+        if item.get("schema") in {"markdown_resource_requests", "markdown_resource_bindings"}
+    }
     source_paths = [manifest_path, "LICENSE"]
     source_paths.extend(
         f"contracts/{_relative_path(item['path'])}" for item in [*manifest["schemas"], *manifest["fixtures"]]
@@ -44,7 +49,8 @@ def snapshot_files(repo: Path, revision: str = "HEAD") -> dict[str, bytes]:
     for source_path in sorted(source_paths):
         original = _git(repo, "show", f"{commit}:{source_path}")
         relative = source_path.removeprefix("contracts/")
-        normalized = _json_bytes(json.loads(original)) if relative.endswith(".json") else original
+        normalize = relative.endswith(".json") and relative not in byte_vectors
+        normalized = _json_bytes(json.loads(original)) if normalize else original
         exported[relative] = normalized
         records.append(
             {
@@ -60,7 +66,10 @@ def snapshot_files(repo: Path, revision: str = "HEAD") -> dict[str, bytes]:
             "schema": "docwen.consumer_contract_snapshot.v1",
             "source_repository": "https://github.com/ZHYX91/DocWen",
             "source_commit": commit,
-            "normalization": "JSON: UTF-8, two-space indentation, one LF; data unchanged. Other files: original Git blob bytes.",
+            "normalization": (
+                "Markdown resource request and binding fixtures and non-JSON files: original Git blob bytes. "
+                "Other JSON: UTF-8, two-space indentation, one LF, data unchanged."
+            ),
             "license": "AGPL-3.0-or-later (vendored test data only; see LICENSE)",
             "files": records,
         }

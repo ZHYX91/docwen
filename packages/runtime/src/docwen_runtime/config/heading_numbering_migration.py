@@ -15,7 +15,7 @@ MIGRATION_VERSION_KEY = "heading_numbering_migration_version"
 
 def migrate_heading_numbering_preferences(text: dict[str, Any], template_fill: dict[str, Any]) -> dict[str, Any]:
     result = deepcopy(text)
-    if MIGRATION_VERSION_KEY in result or "heading_numbering_render_mode" not in result:
+    if MIGRATION_VERSION_KEY in result or result.get("heading_numbering_render_mode") not in ("text", "word_native"):
         return result
     if (
         result.get("heading_numbering_render_mode") == "word_native"

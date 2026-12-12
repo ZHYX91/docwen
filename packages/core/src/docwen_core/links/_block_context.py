@@ -18,7 +18,7 @@ _QUOTE = re.compile(r" {0,3}>[ \t]?")
 _LIST = re.compile(r" {0,3}(?P<marker>[-+*]|[0-9]{1,9}[.)])(?P<padding>[ \t]+|$)")
 _FENCED_CODE_START = re.compile(r" {0,3}(`{3,}|~{3,})([^\r\n]*)")
 # The production Mistune BlockParser stops descending after twenty containers.
-_MAX_CONTAINER_DEPTH = 20
+MAX_BLOCK_DEPTH = 20
 THEMATIC_BREAK_RE = re.compile(r" {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
 ATX_HEADING_RE = re.compile(r" {0,3}(#{1,9})(?!#)(?:[ \t]+|$)")
 SETEXT_HEADING_RE = re.compile(r" {0,3}(=+|-+)[ \t]*$")
@@ -163,9 +163,16 @@ class MarkdownBlockLine:
     paragraph_continuation: bool = False
 
 
-def _starts_fenced_code(line: str) -> bool:
+def code_fence_marker(line: str) -> str:
     match = _FENCED_CODE_START.match(line)
-    return bool(match and (match.group(1)[0] == "~" or "`" not in match.group(2)))
+    if match and (match.group(1)[0] == "~" or "`" not in match.group(2)):
+        return match.group(1)
+    return ""
+
+
+def closes_code_fence(line: str, marker: str) -> bool:
+    closing = re.match(r"^ {0,3}(`{3,}|~{3,})[ \t]*(?:\r\n|\r|\n)?$", line)
+    return bool(closing and closing.group(1)[0] == marker[0] and len(closing.group(1)) >= len(marker))
 
 
 def _list_interrupts_paragraph(match: re.Match[str], line: str) -> bool:
@@ -197,8 +204,9 @@ class MarkdownBlockContext:
     Callers disable new containers inside literals so sample markers stay data.
     """
 
-    def __init__(self, *, extended_headings: bool = False) -> None:
+    def __init__(self, *, extended_headings: bool = False, max_depth: int = MAX_BLOCK_DEPTH) -> None:
         self._extended_headings = extended_headings
+        self._max_depth = max_depth
         self._containers: tuple[_Container, ...] = ()
         self._next_identity = 0
         self._paragraph_open = False
@@ -213,8 +221,8 @@ class MarkdownBlockContext:
         allow_new: bool = True,
         allow_lazy: bool = False,
         literal: bool = False,
+        offset: int = 0,
     ) -> MarkdownBlockLine:
-        offset = 0
         active: list[_Container] = []
         blank_containers: set[int] = set()
         lazy = False
@@ -256,13 +264,13 @@ class MarkdownBlockContext:
 
         paragraph_continuation = self._paragraph_open and tuple(active) == self._containers
         if allow_new and not literal and not lazy:
-            while offset < len(line) and len(active) < _MAX_CONTAINER_DEPTH:
+            while offset < len(line) and len(active) < self._max_depth:
                 quote = _QUOTE.match(line, offset)
                 if quote is not None:
                     child = line[quote.end() :].rstrip("\r\n")
                     requires_marker = (
                         _is_markdown_blank_line(child)
-                        or _starts_fenced_code(child)
+                        or bool(code_fence_marker(child))
                         or _indent_end(child, 0, 4) is not None
                     )
                     active.append(self._new_container("quote", 0, requires_marker=requires_marker))
@@ -314,7 +322,7 @@ class MarkdownBlockContext:
             kind = "setext_heading"
         elif THEMATIC_BREAK_RE.fullmatch(content):
             kind = "thematic_break"
-        elif _starts_fenced_code(content):
+        elif code_fence_marker(content):
             kind = "fenced_code"
         elif html_block_mode(content, allow_type7=not paragraph_continuation) is not None:
             kind = "html_block"
@@ -341,7 +349,7 @@ class MarkdownBlockContext:
         # number; an unmarked quote ATX line remains in that quote's child parse.
         return bool(
             THEMATIC_BREAK_RE.fullmatch(line)
-            or _starts_fenced_code(line)
+            or code_fence_marker(line)
             or _LIST.match(line)
             or html_block_mode(line, allow_type7=False) is not None
             or (
@@ -354,9 +362,14 @@ class MarkdownBlockContext:
         return _Container(kind, indent, self._next_identity, marker, requires_marker)
 
 
-def markdown_inline_regions(
-    source: str, *, structural_tables: bool = False, extended_headings: bool = False
-) -> list[tuple[int, int]]:
+def markdown_inline_layout(
+    source: str,
+    *,
+    structural_tables: bool = False,
+    extended_headings: bool = False,
+    note_indents: dict[int, int] | None = None,
+    source_offset: int = 0,
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
     """Inline parser scopes after opaque blocks have been masked in place.
 
     Blank lines, new container items, ATX headings, thematic breaks and table
@@ -368,8 +381,14 @@ def markdown_inline_regions(
     previous_containers: tuple[object, ...] = ()
     offset = 0
     rows: list[tuple[int, int, MarkdownBlockLine]] = []
+    prefixes: list[tuple[int, int]] = []
+    # A segment BOM occupies a source code point, never a Markdown column.
+    bom = int(source.startswith("\ufeff"))
     for line in markdown_source_lines(source):
-        row = context.line(line, allow_lazy=True)
+        indent = note_indents.get(source_offset + offset, 0) if note_indents else 0
+        row = context.line(line, allow_lazy=True, offset=indent or (bom if not offset else 0))
+        if row.content_start:
+            prefixes.append((offset, offset + row.content_start))
         end = offset + len(line)
         if row.containers != previous_containers:
             boundaries.add(offset)
@@ -393,7 +412,7 @@ def markdown_inline_regions(
             ):
                 boundaries.update((offset + row.content_start + cell_start, offset + row.content_start + cell_end))
     ordered = sorted(boundaries)
-    return list(pairwise(ordered))
+    return list(pairwise(ordered)), prefixes
 
 
 def markdown_table_cell_ranges(line: str, *, structural_tables: bool = False) -> list[tuple[int, int]]:

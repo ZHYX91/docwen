@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from docwen_core.image_preprocessing import HEIC_INPUT_FORMATS
 from docwen_core.models.manifest import OptimizationResourceSpec, PluginManifest, RouteCapabilityRule, RouteSpec
 
 PLUGIN_ID = "docwen_plugin_optimizer_invoice_cn"
@@ -63,6 +64,7 @@ ROUTE_IMAGE_INVOICE_CN = RouteSpec(
     target_format="md",
     action_name="invoice_cn",
     label="Image invoice (OCR) → Structured Markdown",
+    input_requirements=dict.fromkeys(HEIC_INPUT_FORMATS, ("python.pillow_heif",)),
     options_schema=INVOICE_CN_OPTIONS_SCHEMA,
 )
 
@@ -113,7 +115,7 @@ def build_manifest() -> PluginManifest:
             )
         ],
         extra={
-            "third_party_deps": ["PyMuPDF", "rapidocr_onnxruntime"],
+            "third_party_deps": ["PyMuPDF", "Pillow", "pillow-heif", "rapidocr_onnxruntime"],
             "invoice_cn_yaml_schema": [
                 "发票种类",
                 "发票代码",

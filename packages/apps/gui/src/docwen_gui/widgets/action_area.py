@@ -322,12 +322,21 @@ class ActionArea(QWidget):
         self._set_combo_data(self._optimize_combo, self._vm.optimize_for_type or None)
         self._set_checkbox_checked(self.doc_remove_numbering_cb, self._vm.doc_remove_numbering)
         self._set_checkbox_checked(self.doc_add_numbering_cb, self._vm.doc_add_numbering)
-        self._set_combo_data(self.doc_numbering_scheme_combo, self._vm.doc_numbering_scheme)
         if self.doc_numbering_scheme_combo is not None:
+            numbering_schemes.select_numbering_scheme(
+                self.doc_numbering_scheme_combo,
+                self._vm.doc_numbering_scheme,
+                config_data=self._vm.numbering_scheme_config(),
+            )
             self.doc_numbering_scheme_combo.setEnabled(self._vm.doc_add_numbering)
         self._set_checkbox_checked(self.md_remove_numbering_cb, self._vm.md_remove_numbering)
         self._set_checkbox_checked(self.md_add_numbering_cb, self._vm.md_add_numbering)
-        self._set_combo_data(self.md_numbering_scheme_combo, self._vm.md_numbering_scheme)
+        if self.md_numbering_scheme_combo is not None:
+            numbering_schemes.select_numbering_scheme(
+                self.md_numbering_scheme_combo,
+                self._vm.md_numbering_scheme,
+                config_data=self._vm.numbering_scheme_config(),
+            )
         self._set_combo_data(self.md_document_format_combo, self._vm.target_format)
         self._set_combo_data(self.md_spreadsheet_format_combo, self._vm.target_format)
         self._sync_execution_labels()
@@ -335,10 +344,19 @@ class ActionArea(QWidget):
             if button is not None:
                 button.setEnabled(self._vm.generation_ready)
                 button.setToolTip(
-                    ""
+                    numbering_schemes.numbering_scheme_unavailable_hint(self._vm.md_numbering_scheme)
+                    if not self._vm.numbering_ready
+                    else ""
                     if self._vm.template_ready or self._vm.target_format == "md"
                     else _t("settings.templates.choose_template")
                 )
+        if self.document_to_md_button is not None:
+            self.document_to_md_button.setEnabled(self._vm.numbering_ready)
+            self.document_to_md_button.setToolTip(
+                self._vm.get_button_tooltip()
+                if self._vm.numbering_ready
+                else numbering_schemes.numbering_scheme_unavailable_hint(self._vm.doc_numbering_scheme)
+            )
         for key, checkbox in self.checkbox_vars.items():
             self._set_checkbox_checked(checkbox, self._vm.proofread_options.get(key, False))
         if self.md_numbering_scheme_combo is not None:
@@ -932,15 +950,13 @@ class ActionArea(QWidget):
         if self._vm.show_numbering:
             self._build_md_numbering_rows()
 
-        # Divider
-        sep = QFrame()
-        sep.setObjectName("actionSectionDividerLine")
-        sep.setProperty("actionDividerVariant", "subtle")
-        sep.setFrameShape(QFrame.Shape.HLine)
-        self._content_layout.addWidget(sep)
-
-        # Proofread grid
-        self._build_proofread_grid()
+        if self._vm.show_numbering or self._vm.show_proofread:
+            sep = QFrame()
+            sep.setObjectName("actionSectionDividerLine")
+            sep.setProperty("actionDividerVariant", "subtle")
+            sep.setFrameShape(QFrame.Shape.HLine)
+            self._content_layout.addWidget(sep)
+            self._build_proofread_grid()
         self._add_target_route_notice()
         self._content_layout.addWidget(gen_row)
 

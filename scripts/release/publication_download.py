@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,22 @@ def regular_file(path: Path) -> None:
         path.is_file() and not path.is_symlink() and not getattr(path.stat(), "st_file_attributes", 0) & 0x400,
         "download file must be regular and not a reparse point",
     )
+
+
+def _check_partial(current: os.stat_result, original: os.stat_result, offset: int) -> None:
+    """Only transfer scratch is writable. Record and extraction promotion may use hard links."""
+    require(
+        stat.S_ISREG(current.st_mode)
+        and not getattr(current, "st_file_attributes", 0) & 0x400
+        and current.st_nlink == 1
+        and (current.st_dev, current.st_ino, current.st_size) == (original.st_dev, original.st_ino, offset),
+        "partial download file identity changed or linked; partial retained",
+    )
+
+
+def _open_existing(path: str, flags: int) -> int:
+    # Append must never recreate a disappeared archive or follow a replaced leaf.
+    return os.open(path, (flags & ~os.O_CREAT) | getattr(os, "O_NOFOLLOW", 0))
 
 
 def pending_record(path: Path, content: bytes) -> Path:
@@ -145,17 +162,19 @@ def download_artifact_in_process(api: GitHub, artifact: dict, archive: Path) -> 
     else:
         require(not archive.exists() and not archive.is_symlink(), "unowned partial download")
     atomic_record(state, canonical_json(identity))
-    if not archive.exists():
-        with archive.open("xb"):
-            pass
-    regular_file(archive)
-    require(archive.stat().st_size <= size, "partial download exceeds artifact size")
+    if archive.exists():
+        original = archive.lstat()
+    else:
+        with archive.open("xb") as created:
+            original = os.fstat(created.fileno())
+    offset = original.st_size
+    require(offset <= size, "partial download exceeds artifact size")
     deadline = time.monotonic() + env_seconds("DOCWEN_PUBLICATION_ARTIFACT_TIMEOUT", 7200)
     connect = env_seconds("DOCWEN_PUBLICATION_CONNECT_TIMEOUT", 30)
     idle = env_seconds("DOCWEN_PUBLICATION_IDLE_TIMEOUT", 120)
     last_progress = 0.0
     for attempt in range(5):
-        offset = archive.stat().st_size
+        _check_partial(archive.lstat(), original, offset)
         if offset == size:
             break
         remaining = deadline - time.monotonic()
@@ -185,7 +204,9 @@ def download_artifact_in_process(api: GitHub, artifact: dict, archive: Path) -> 
             length = response.getheader("Content-Length")
             require(length is None or length == str(size - offset), "artifact response size mismatch")
             require(response.getheader("Content-Encoding", "identity") == "identity", "encoded artifact response")
-            with archive.open("ab") as stream:
+            _check_partial(archive.lstat(), original, offset)
+            with open(archive, "ab", buffering=0, opener=_open_existing) as stream:
+                _check_partial(os.fstat(stream.fileno()), original, offset)
                 while offset < size:
                     remaining = deadline - time.monotonic()
                     require(remaining > 0, "artifact total download deadline exceeded; partial retained")
@@ -194,7 +215,11 @@ def download_artifact_in_process(api: GitHub, artifact: dict, archive: Path) -> 
                     chunk = response.read1(min(1024 * 1024, size - offset))
                     if not chunk:
                         raise OSError("artifact stream ended early")
-                    stream.write(chunk)
+                    # read1 may block. Check the path and the actual handle again
+                    # before writing, with no buffered flush after a refusal.
+                    _check_partial(archive.lstat(), original, offset)
+                    _check_partial(os.fstat(stream.fileno()), original, offset)
+                    require(stream.write(chunk) == len(chunk), "partial download write incomplete; partial retained")
                     offset += len(chunk)
                     now = time.monotonic()
                     if now - last_progress >= 30 or offset == size:

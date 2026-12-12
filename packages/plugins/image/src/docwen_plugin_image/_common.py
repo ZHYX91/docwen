@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from PIL import Image, ImageOps, ImageSequence
 
-from docwen_core.paths import input_stem
+from docwen_core.image_preprocessing import png_image, png_save_params
 
 if TYPE_CHECKING:
     from docwen_core.protocols.execution_context import ConverterContext
@@ -39,7 +39,6 @@ PIL_FORMATS = {
 }
 
 SUPPORTED_IMAGE_FORMATS = ("jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp")
-HEIC_INPUT_FORMATS = ("heic", "heif")
 FLAT_EXPORT_EXIF_TAGS = (271, 272, 305, 306)
 INTEGER_PNG_CLIPPING_WARNING = "PNG stores at most 16-bit integer samples; values outside 0–65535 were clipped. Use TIFF to retain the original integer range."
 
@@ -76,42 +75,6 @@ def source_format_from_context(context: ConverterContext) -> str:
     if source_format in {"", "image", "unknown"}:
         raise ValueError("The admitted image input must retain its concrete detected format.")
     return source_format
-
-
-def is_heic_format(source_format: str) -> bool:
-    return normalize_format(source_format) in HEIC_INPUT_FORMATS
-
-
-def register_heic_decoder() -> None:
-    """Enable HEIC decoding before any route opens admitted HEIC inputs."""
-    try:
-        from pillow_heif import register_heif_opener
-    except ImportError as exc:
-        raise RuntimeError("HEIC/HEIF conversion requires the optional pillow-heif dependency.") from exc
-
-    register_heif_opener()
-
-
-def preconvert_heic_to_png(input_path: str, staging_dir: str) -> str:
-    """Convert HEIC/HEIF input to a PNG intermediate in the plugin workspace."""
-    register_heic_decoder()
-    output_path = Path(staging_dir) / f"{input_stem(input_path)}.png"
-    counter = 1
-    while output_path.exists():
-        output_path = Path(staging_dir) / f"{input_stem(input_path)}_{counter}.png"
-        counter += 1
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    try:
-        with Image.open(input_path) as img:
-            converted = convert_mode_for_format(img, "png")
-            try:
-                converted.save(output_path, **save_params("png"))
-            finally:
-                converted.close()
-    except Exception as exc:
-        raise RuntimeError("HEIC/HEIF preprocessing failed.") from exc
-    return str(output_path)
 
 
 def media_type_for(format_name: str) -> str:
@@ -191,15 +154,7 @@ def convert_mode_for_format(img: Image.Image, target_format: str) -> Image.Image
             return img.convert("P")
         return img.copy()
     if target == "png":
-        if img.mode == "I":
-            # PNG has at most 16-bit integer samples. Pillow <13 implicitly
-            # clipped this export to 0..65535; make that conversion explicit.
-            return img.convert("I;16")
-        if img.mode in ("P", "LA", "PA", "La", "RGBa"):
-            return img.convert("RGBA")
-        if img.mode not in ("1", "L", "I;16", "RGB", "RGBA"):
-            return img.convert("RGB")
-        return img.copy()
+        return png_image(img)
     if target == "webp":
         if img.has_transparency_data:
             return rgba_for_export(img)
@@ -226,7 +181,7 @@ def save_params(target_format: str, quality: int = 95) -> dict[str, Any]:
     if target == "webp":
         return {"format": "WEBP", "quality": quality, "method": 6}
     if target == "png":
-        return {"format": "PNG", "compress_level": 9, "optimize": True}
+        return png_save_params()
     if target == "gif":
         return {"format": "GIF", "optimize": True}
     if target == "tif":

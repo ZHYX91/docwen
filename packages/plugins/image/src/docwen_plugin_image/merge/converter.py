@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from PIL import Image
 
 from docwen_core.errors import CancellationRequested
+from docwen_core.image_preprocessing import is_heic_format, register_heic_decoder
 from docwen_core.models.file_ref import (
     MANAGED_INPUT_SHA256_METADATA_KEY,
     MANAGED_INPUT_SIZE_BYTES_METADATA_KEY,
@@ -16,10 +17,8 @@ from docwen_core.models.file_ref import (
 )
 from docwen_plugin_image._common import (
     file_size,
-    is_heic_format,
     new_artifact_id,
     paste_on_white,
-    register_heic_decoder,
     rgba_for_export,
 )
 

@@ -11,19 +11,32 @@ import fitz
 import pytest
 from tests.support.cli import bundle_cli_command
 from tests.support.subprocess_runner import run_subprocess
-from tests.support.xps import create_minimal_xps, pdf_visual_projection
+from tests.support.xps import create_minimal_xps, pdf_visual_projection, vary_xps_part_case
 
 pytestmark = [pytest.mark.e2e, pytest.mark.pr_gate, pytest.mark.release_gate]
 
 
+@pytest.mark.parametrize(
+    ("sequence_part", "varied_case"),
+    [
+        ("FixedDocumentSequence.fdseq", False),
+        ("FixedDocSeq.fdseq", False),
+        ("Payload/Root.sequence", False),
+        ("Payload/Root.sequence", True),
+    ],
+)
 @pytest.mark.parametrize("operation", ["split", "merge-before", "merge-after"])
-def test_cli_composes_real_xps_with_pdf_action(tmp_path: Path, operation: str) -> None:
+def test_cli_composes_real_xps_with_pdf_action(
+    tmp_path: Path, operation: str, sequence_part: str, varied_case: bool
+) -> None:
     source = tmp_path / "layout 输入.xps"
-    create_minimal_xps(source)
+    create_minimal_xps(source, sequence_part=sequence_part)
     normalized = tmp_path / "expected.pdf"
     with fitz.open(source) as document:
         normalized.write_bytes(document.convert_to_pdf())
     expected_pages = pdf_visual_projection(normalized)["pages"]
+    if varied_case:
+        vary_xps_part_case(source)
     extra = tmp_path / "extra.pdf"
     with fitz.open() as document:
         document.new_page().insert_text((72, 72), "EXTRA PDF PAGE")

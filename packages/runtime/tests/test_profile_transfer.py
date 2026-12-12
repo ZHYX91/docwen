@@ -69,3 +69,17 @@ def test_copying_profile_preserves_rules_template_ids_order_and_default(tmp_path
         )
         assert profile_paths.profile_instance_name() != original_instance
     assert {path.relative_to(source): path.read_bytes() for path in source.rglob("*") if path.is_file()} == before
+
+
+@pytest.mark.parametrize("version", [True, 1.0, 2])
+def test_unknown_or_malformed_template_version_cannot_be_rewritten(tmp_path, version):
+    import json
+
+    from docwen_runtime.templates.state import TemplateStateStore
+
+    state = TemplateStateStore(tmp_path / "template-state.json", user_dir=tmp_path / "templates")
+    source = json.dumps({**state.load(), "version": version}).encode()
+    state.path.write_bytes(source)
+    with pytest.raises(ValueError, match="Unsupported template state"):
+        state.load()
+    assert state.path.read_bytes() == source

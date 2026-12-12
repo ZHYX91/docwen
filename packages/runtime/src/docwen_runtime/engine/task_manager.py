@@ -30,6 +30,7 @@ from docwen_core.events.task_events import (
     make_task_progress,
     make_task_started,
 )
+from docwen_core.markdown_analysis import MarkdownAnalysisError
 from docwen_core.models.document_node import ConversionIdentity
 from docwen_core.models.file_ref import (
     MANAGED_INPUT_SHA256_METADATA_KEY,
@@ -44,10 +45,13 @@ from docwen_core.models.result import (
     ConversionResult,
 )
 from docwen_core.models.task import TaskEvent
+from docwen_core.options import invalid_option_enums
 from docwen_runtime._request_admission import admit_markdown_ocr_options
+from docwen_runtime.capabilities import InputDependencyUnavailable, require_input_capabilities
 from docwen_runtime.config.document_styles import DocumentStyleCatalogError
 from docwen_runtime.engine.route_resolver import RouteResolutionError
-from docwen_runtime.output.finalizer import OutputPreflightError
+from docwen_runtime.markdown_analysis import RuntimeMarkdownAnalysis, prepare_bound_request
+from docwen_runtime.output.finalizer import OutputDirectoryRequired, OutputPreflightError
 from docwen_runtime.output.identity import conversion_identity
 from docwen_runtime.output.manifest import OutputManifestWriter
 from docwen_runtime.security import NetworkAccessBlockedError
@@ -62,6 +66,7 @@ from docwen_runtime.workspace.manager import TypedInputIntegrityError, Workspace
 
 if TYPE_CHECKING:
     from docwen_runtime._execution_context import RuntimeExecutionContext
+    from docwen_runtime.config.loader import ConfigLoader
     from docwen_runtime.engine.route_resolver import RouteResolver
     from docwen_runtime.output.finalizer import OutputFinalizer
     from docwen_runtime.plugin_registry.registry import PluginRegistry
@@ -99,11 +104,11 @@ _DOCUMENT_STYLE_TARGETS = frozenset({"docx", "doc", "odt", "rtf", "wps", "pdf"})
 class RouteOptionsError(ValueError):
     """Raised when a runtime request contains options outside its route schema."""
 
-    diagnostic_code = "ROUTE_OPTIONS_UNSUPPORTED"
-
-    def __init__(self, option_keys: list[str]) -> None:
+    def __init__(self, option_keys: list[str], *, invalid_values: bool = False) -> None:
         self.option_keys = tuple(option_keys)
-        super().__init__(f"Route does not accept option(s): {', '.join(option_keys)}")
+        self.diagnostic_code = "ROUTE_OPTION_VALUE_INVALID" if invalid_values else "ROUTE_OPTIONS_UNSUPPORTED"
+        message = "Invalid route option value(s)" if invalid_values else "Route does not accept option(s)"
+        super().__init__(f"{message}: {', '.join(option_keys)}")
 
 
 def _route_requires_document_styles(route_spec: Any) -> bool:
@@ -158,6 +163,9 @@ class TaskManager:
         self._cancellation_lock = threading.Lock()
 
     # ── Public API ──────────────────────────────────────────────────
+
+    def markdown_analysis(self, config_loader: ConfigLoader | None) -> RuntimeMarkdownAnalysis:
+        return RuntimeMarkdownAnalysis(self._plugins, self._numbering_registry, config_loader)
 
     def execute_single(
         self,
@@ -257,6 +265,16 @@ class TaskManager:
             )
         except CancellationRequested:
             return self._cancelled_result(state)
+        except InputDependencyUnavailable as exc:
+            return self._known_failure_result(
+                state,
+                ConversionErrorInfo(
+                    error_type="dependency_missing",
+                    message=str(exc),
+                    diagnostic_code="INPUT_DEPENDENCY_UNAVAILABLE",
+                ),
+                metrics=ConversionMetrics(input_bytes=input_ref.size_bytes),
+            )
         except RouteResolutionError as exc:
             return self._known_failure_result(
                 state,
@@ -267,7 +285,7 @@ class TaskManager:
                 ),
                 metrics=ConversionMetrics(input_bytes=input_ref.size_bytes),
             )
-        except RouteOptionsError as exc:
+        except (RouteOptionsError, OutputDirectoryRequired) as exc:
             return self._known_failure_result(
                 state,
                 ConversionErrorInfo(
@@ -276,6 +294,15 @@ class TaskManager:
                     diagnostic_code=exc.diagnostic_code,
                 ),
                 metrics=ConversionMetrics(input_bytes=input_ref.size_bytes),
+            )
+        except MarkdownAnalysisError as exc:
+            return self._known_failure_result(
+                state,
+                ConversionErrorInfo(
+                    error_type="invalid_input",
+                    message="Markdown input or policy changed. Analyze and confirm again.",
+                    diagnostic_code=exc.code,
+                ),
             )
         except TemplateResolutionError as exc:
             return self._known_failure_result(
@@ -381,8 +408,21 @@ class TaskManager:
         if plugin is None:
             raise RuntimeError(f"Plugin {plugin_id!r} not found in registry")
 
-        self._validate_route_options(state.request, route_spec)
-        state.request = self._resolve_template_options(state.request)
+        require_input_capabilities(
+            route_spec, (ref.format for ref in state.request.input_refs if ref.input_role == "source")
+        )
+        if "resource_bindings" in state.request.options or (
+            {"markdown_analysis", "markdown_analysis_sha256"} & state.input_ref.metadata.keys()
+        ):
+            state.request = prepare_bound_request(
+                state.request,
+                plugin=plugin,
+                numbering_registry=self._numbering_registry,
+                cancellation_check=state.token.check,
+            )
+        else:
+            self._validate_route_options(state.request, route_spec)
+            state.request = self._resolve_template_options(state.request)
         self._emit(
             state.on_event,
             make_task_progress(state.task_id, state.next_sequence(), 0.0, "Preparing output folder"),
@@ -1024,7 +1064,7 @@ class TaskManager:
     ) -> list[ConversionDiagnostic]:
         """Merge diagnostics in producer order while removing exact repeats."""
         merged: list[ConversionDiagnostic] = []
-        seen: set[tuple[str, str, str, str, str | None]] = set()
+        seen: set[tuple[object, ...]] = set()
         for group in groups:
             for diagnostic in group:
                 key = (
@@ -1033,10 +1073,21 @@ class TaskManager:
                     diagnostic.code,
                     diagnostic.location,
                     diagnostic.artifact_id,
+                    diagnostic.evidence_schema,
+                    diagnostic.source,
+                    diagnostic.range,
+                    diagnostic.related_ranges,
+                    diagnostic.fixes,
                 )
-                if key in seen:
-                    continue
-                seen.add(key)
+                # Typed evidence is frozen. Leave malformed, unhashable input
+                # visible to the evidence validator instead of dropping it.
+                try:
+                    previous = len(seen)
+                    seen.add(key)
+                    if len(seen) == previous:
+                        continue
+                except TypeError:
+                    pass
                 merged.append(diagnostic)
         return merged
 
@@ -1061,6 +1112,8 @@ class TaskManager:
 
     @staticmethod
     def _validate_route_options(request: ConversionRequest, route_spec: Any) -> None:
+        if invalid := invalid_option_enums(request.options, route_spec.options_schema):
+            raise RouteOptionsError(invalid, invalid_values=True)
         if route_spec.options_schema.get("additionalProperties") is not False:
             return
         properties = route_spec.options_schema.get("properties", {})

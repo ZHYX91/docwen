@@ -93,8 +93,9 @@ class TestImageToMarkdownLinkStyleSemantics:
             assert "![sample](./sample.png)" in md_text
             assert "![[sample.png]]" not in md_text
 
-    def test_semantics_base64_wiki_embed_style(self, sample_png_path: Path) -> None:
-        """Base64 data-URI images also respect the link style config."""
+    @pytest.mark.parametrize("image_link_style", ["wiki_embed", "wiki_link", "markdown_embed", "markdown_link"])
+    def test_semantics_base64_always_embeds_bytes(self, sample_png_path: Path, image_link_style: str) -> None:
+        """Base64 always emits a displayable image."""
         from docwen_plugin_image.to_markdown.converter import (
             ImageToMarkdownConverter,
         )
@@ -104,32 +105,7 @@ class TestImageToMarkdownLinkStyleSemantics:
                 str(sample_png_path),
                 staging,
                 "md",
-                {"image_mode": "base64", "to_md_enable_ocr": False},
-            )
-            result = ImageToMarkdownConverter().convert(context)
-
-            assert result.success is True
-            md_text = Path(result.artifacts[0].staging_path).read_text(encoding="utf-8")
-            # wiki_embed base64: ![[data:image/png;base64,...]]
-            assert "![[data:image/png;base64," in md_text
-
-    def test_semantics_base64_markdown_embed_style(self, sample_png_path: Path) -> None:
-        """Base64 data-URI in markdown_embed style produces
-        ``![alt](data:...)`` links."""
-        from docwen_plugin_image.to_markdown.converter import (
-            ImageToMarkdownConverter,
-        )
-
-        with tempfile.TemporaryDirectory() as staging:
-            context = _build_fake_context(
-                str(sample_png_path),
-                staging,
-                "md",
-                {
-                    "image_mode": "base64",
-                    "image_link_style": "markdown_embed",
-                    "to_md_enable_ocr": False,
-                },
+                {"image_mode": "base64", "image_link_style": image_link_style, "to_md_enable_ocr": False},
             )
             result = ImageToMarkdownConverter().convert(context)
 
@@ -232,7 +208,7 @@ class TestImageConverterUtilityConsumption:
         monkeypatch.setattr(
             converter_mod,
             "run_ocr_outcome",
-            lambda _path, **_kwargs: _ocr_success("一、标题：正文内容\n二、说明：补充信息"),
+            lambda _path, **_kwargs: _ocr_success("一、标题：正文内容\n二、说明：补充信息\n[title]: <b> | [link](x)"),
         )
 
         with tempfile.TemporaryDirectory() as staging:
@@ -253,6 +229,7 @@ class TestImageConverterUtilityConsumption:
             # the heading portion as bold inside the blockquote.
             assert "> **一、标题：**" in md_text
             assert "正文内容" in md_text
+            assert r"> **&#91;title&#93;:** &lt;b&gt; \| &#91;link&#93;(x)" in md_text
 
     def test_generate_basic_yaml_frontmatter_consumed_by_converter(self, sample_png_path: Path) -> None:
         """The converter replaces ad-hoc YAML string concatenation with
@@ -322,14 +299,16 @@ class TestImageConverterPathUtilsConsumption:
             assert len(md_text) > 0
             assert "---" in md_text  # YAML frontmatter present
 
-    def test_plugin_common_reuses_core_input_stem(self, sample_png_path: Path) -> None:
-        """The image common module imports, rather than copies, the core helper."""
-        from docwen_core.paths import input_stem as core_input_stem
-        from docwen_plugin_image._common import input_stem as plugin_input_stem
+    def test_image_names_follow_the_admitted_request(self, sample_png_path: Path, tmp_path: Path) -> None:
+        from docwen_plugin_image.to_markdown.converter import ImageToMarkdownConverter
 
-        assert plugin_input_stem is core_input_stem
-        assert core_input_stem(str(sample_png_path)) == plugin_input_stem(str(sample_png_path))
-        assert core_input_stem("/a/b/财务报告.pdf") == "财务报告"
+        context = _build_fake_context(
+            str(sample_png_path), str(tmp_path), "md", {"image_mode": "file", "to_md_enable_ocr": False}
+        )
+        result = ImageToMarkdownConverter().convert(context)
+        assert result.success
+        assert context.request.source_stem == "sample"
+        assert {item.suggested_name for item in result.artifacts} >= {"sample.md", "sample.png"}
 
     def test_input_name_from_core_paths(self, sample_png_path: Path) -> None:
         """``input_name`` from core paths gives the full filename."""

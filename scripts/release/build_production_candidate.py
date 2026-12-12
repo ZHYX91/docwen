@@ -21,21 +21,35 @@ import sys
 import tomllib
 import zipfile
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, ClassVar
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.build.package_readme import copy_package_readmes
 from scripts.build.payload_normalization import normalize_packaged_record_files
-from scripts.release.publication_contract import CHECKSUM_NAME, PublicationError, checked_lock_sha256, package_names
-from tools.run_lease import lease_payload, transition
+from scripts.release.publication_client import CLIENT_INPUTS, CLIENT_NAME
+from scripts.release.publication_contract import (
+    CHECKSUM_NAME,
+    PublicationError,
+    checked_lock_sha256,
+    file_identity,
+    parse_object,
+    release_asset_names,
+)
+from tools.run_lease import (
+    PRODUCTION_BUILD_OWNER,
+    PRODUCTION_OUTPUT_KIND,
+    PRODUCTION_OUTPUT_LEASE,
+    OwnedRunLease,
+    lease_payload,
+)
 
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 PRODUCTION_WORK_LEASE = ".docwen-temp-lease.json"
-PRODUCTION_OUTPUT_LEASE = ".docwen-partial-output.json"
 STABLE_SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 MACHINE_CONTRACT_PATHS = (
@@ -44,6 +58,21 @@ MACHINE_CONTRACT_PATHS = (
     "contracts/schemas/docwen.artifact_bundle.v3.schema.json",
     "contracts/schemas/docwen.proofread_report.v2.schema.json",
     "contracts/schemas/docwen.semantic_bibliography.v1.schema.json",
+    "contracts/fixtures/invalid/markdown-resource-bindings.bad-mixed.json",
+    "contracts/fixtures/invalid/markdown-resource-bindings.stale.json",
+    "contracts/fixtures/invalid/markdown-resource-bindings.wrong-kind.json",
+    "contracts/fixtures/invalid/markdown-resource-requests.bad-definition.json",
+    "contracts/fixtures/invalid/markdown-resource-requests.bad-unknown.json",
+    "contracts/fixtures/invalid/markdown-resource-requests.bad-wiki.json",
+    "contracts/fixtures/invalid/markdown-resource-requests.cross-segment.json",
+    "contracts/fixtures/invalid/markdown-resource-requests.token-digest.json",
+    "contracts/fixtures/valid/machine.markdown-bound.response.json",
+    "contracts/fixtures/valid/markdown-resource-bindings.json",
+    "contracts/fixtures/valid/markdown-resource-bindings.segments.json",
+    "contracts/fixtures/valid/markdown-resource-requests.json",
+    "contracts/fixtures/valid/markdown-resource-requests.segments.json",
+    "contracts/schemas/docwen.markdown_resource_bindings.v1.schema.json",
+    "contracts/schemas/docwen.markdown_resource_requests.v1.schema.json",
     "contracts/conformance-manifest.json",
     "contracts/fixtures/invalid/machine.legacy-bundle-producer.trace.json",
     "contracts/fixtures/valid/machine.templates.response.json",
@@ -56,10 +85,15 @@ MACHINE_CONTRACT_PATHS = (
     "contracts/fixtures/invalid/machine.templates.invalid-path.json",
     "contracts/fixtures/invalid/machine.initialize.legacy-major.json",
     "contracts/fixtures/invalid/machine.initialize.future-minor.json",
+    "contracts/fixtures/valid/machine.initialize.v2-1.request.json",
     "contracts/fixtures/valid/semantic-bibliography.rich.json",
     "contracts/fixtures/invalid/semantic-bibliography.unknown-field.json",
     "contracts/fixtures/valid/machine.capability-list.response.json",
     "contracts/fixtures/valid/machine.task-lifecycle.trace.json",
+    "contracts/fixtures/valid/machine.markdown-analysis.trace.json",
+    "contracts/fixtures/invalid/machine.plan-capability-mismatch.trace.json",
+    "contracts/fixtures/invalid/machine.unknown-execute-plan.trace.json",
+    "contracts/fixtures/invalid/machine.duplicate-plan-id.trace.json",
     "contracts/fixtures/valid/machine.v4-diagnostic-evidence.trace.json",
     "contracts/fixtures/valid/artifact-bundle.ocr.json",
     "contracts/fixtures/invalid/artifact-bundle.missing-page-fragment-semantics.json",
@@ -129,76 +163,76 @@ def atomic_write(path: Path, payload: bytes) -> None:
     os.replace(temporary, path)
 
 
-def _write_work_lease(work: Path, *, state: str) -> None:
-    atomic_write(
-        work / PRODUCTION_WORK_LEASE,
-        canonical_bytes(
-            lease_payload(
-                work, owner="docwen.release.build-production-candidate", kind="production-build-work", state=state
-            )
-        ),
-    )
+class _BuildLease(OwnedRunLease):
+    """Authority over one exclusively created directory and its original lease."""
+
+    _markers: ClassVar[dict[str, str]] = {
+        "production-build-work": PRODUCTION_WORK_LEASE,
+        PRODUCTION_OUTPUT_KIND: PRODUCTION_OUTPUT_LEASE,
+    }
+
+    @property
+    def marker(self) -> Path:
+        return self.root / self._markers[self.lease["kind"]]
+
+    @classmethod
+    def create(cls, root: Path, *, kind: str) -> _BuildLease:
+        marker = root / cls._markers[kind]
+        require(root.resolve(strict=False) == root, "build_root_changed")
+        root.mkdir(parents=True)
+        identity = root.lstat()
+        owner = PRODUCTION_BUILD_OWNER
+        payload = lease_payload(root, owner=owner, kind=kind)
+        content = canonical_bytes(payload)
+        require(
+            root.resolve(strict=True) == root
+            and stat.S_ISDIR(identity.st_mode)
+            and not getattr(identity, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and identity.st_ino != 0
+            and os.path.samestat(identity, root.lstat()),
+            "build_root_changed",
+        )
+        with marker.open("xb") as stream:
+            marker_identity = os.fstat(stream.fileno())
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        captured = cls(root, identity, marker_identity, payload, owner, content)
+        captured.verify()
+        return captured
+
+    def verify(self) -> None:
+        self.check_root()
+        current = self.marker.lstat()
+        require(
+            stat.S_ISREG(current.st_mode)
+            and not getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and current.st_nlink == 1
+            and current.st_ino != 0
+            and os.path.samestat(current, self.marker_identity)
+            and self.marker.read_bytes() == self.marker_content,
+            "production_build_lease_changed",
+        )
+
+    def finish_work(self, *, keep: bool) -> None:
+        self.verify()
+        # Retained work must never be visible to automatic success cleanup.
+        self.save("retained-manual" if keep else "completed-success")
+        if not keep:
+            self.remove()
+
+    def remove(self) -> None:
+        with self.pin_root():
+            self.verify()
+            shutil.rmtree(self.root)
+        require(not self.root.exists(), "production_build_cleanup_failed")
 
 
-def _update_work_lease(work: Path, *, state: str, error: BaseException | None = None) -> None:
-    marker = work / PRODUCTION_WORK_LEASE
-    payload = json.loads(marker.read_text(encoding="utf-8"))
-    transition(payload, root=work, owner="docwen.release.build-production-candidate", state=state)
-    if error is not None:
-        payload["error"] = f"{type(error).__name__}:{error}"
-    atomic_write(marker, canonical_bytes(payload))
-
-
-def _write_output_lease(output: Path) -> None:
-    atomic_write(
-        output / PRODUCTION_OUTPUT_LEASE,
-        canonical_bytes(
-            lease_payload(
-                output,
-                owner="docwen.release.build-production-candidate",
-                kind="partial-production-output",
-                state="active",
-            )
-        ),
-    )
-
-
-def _cleanup_owned_partial_output(output: Path) -> None:
-    safe_output = output.resolve(strict=True)
-    marker = safe_output / PRODUCTION_OUTPUT_LEASE
-    require(marker.is_file() and not marker.is_symlink(), "partial_output_cleanup_lease_missing")
-    payload = json.loads(marker.read_text(encoding="utf-8"))
-    require(
-        payload.get("owner") == "docwen.release.build-production-candidate", "partial_output_cleanup_owner_mismatch"
-    )
-    require(payload.get("root") == str(safe_output), "partial_output_cleanup_identity_mismatch")
-    metadata = safe_output.lstat()
-    reparse_flag = int(getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
-    require(
-        not stat.S_ISLNK(metadata.st_mode)
-        and not (reparse_flag and int(getattr(metadata, "st_file_attributes", 0)) & reparse_flag),
-        "partial_output_cleanup_reparse_rejected",
-    )
-    shutil.rmtree(safe_output)
-    require(not safe_output.exists(), "partial_output_cleanup_failed")
-
-
-def _cleanup_owned_work_root(work: Path) -> None:
-    safe_work = work.resolve(strict=True)
-    metadata = safe_work.lstat()
-    reparse_flag = int(getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
-    require(
-        not stat.S_ISLNK(metadata.st_mode)
-        and not (reparse_flag and int(getattr(metadata, "st_file_attributes", 0)) & reparse_flag),
-        "work_root_cleanup_reparse_rejected",
-    )
-    marker = safe_work / PRODUCTION_WORK_LEASE
-    require(marker.is_file() and not marker.is_symlink(), "work_root_cleanup_lease_missing")
-    payload = json.loads(marker.read_text(encoding="utf-8"))
-    require(payload.get("owner") == "docwen.release.build-production-candidate", "work_root_cleanup_owner_mismatch")
-    require(payload.get("root") == str(safe_work), "work_root_cleanup_identity_mismatch")
-    shutil.rmtree(safe_work)
-    require(not safe_work.exists(), "work_root_cleanup_failed")
+@dataclass
+class _BuildRoots:
+    work: _BuildLease | None = None
+    output: _BuildLease | None = None
+    payload_complete: bool = False
 
 
 def run(command: Sequence[str], *, cwd: Path, env: dict[str, str] | None = None) -> str:
@@ -231,6 +265,8 @@ def read_manifest(path: Path) -> dict[str, Any]:
     require(isinstance(value, dict), "production_manifest_not_object")
     require(value.get("schemaVersion") == 1, "production_manifest_schema_version")
     require(value.get("manifestId") == "docwen-windows-production", "production_manifest_id")
+    build = value.get("build")
+    require(isinstance(build, dict) and build.get("network") == "offline", "production_network_must_be_offline")
     return value
 
 
@@ -295,7 +331,30 @@ def verify_source_contracts(repo: Path, manifest: dict[str, Any], *, commit: str
         match is not None and int(match.group(1)) == product["cliJsonProtocolVersion"],
         "cli_json_protocol_projection_mismatch",
     )
-    expected_assets = [*package_names(version), CHECKSUM_NAME]
+    # The client has its own version and producer. Only the release inventory
+    # is projected into the Windows policy; the offline ZIP remains unchanged.
+    try:
+        inputs = []
+        for name in CLIENT_INPUTS[:2]:
+            raw = subprocess.check_output(
+                ["git", "--no-replace-objects", "cat-file", "blob", f"{commit}:{name}"], cwd=repo, timeout=30
+            )
+            hashes[name] = hashlib.sha256(raw).hexdigest()
+            require(file_identity(repo / name)["sha256"] == hashes[name], f"source_contract_hash_mismatch:{name}")
+            inputs.append(parse_object(raw))
+        package, lock = inputs
+        client_version = package.get("version")
+        require(isinstance(client_version, str), "client_version_missing")
+        assert isinstance(client_version, str)
+        lock_root = lock.get("packages", {}).get("") if isinstance(lock.get("packages"), dict) else None
+        for item in (package, lock, lock_root):
+            require(
+                isinstance(item, dict) and item.get("name") == CLIENT_NAME and item.get("version") == client_version,
+                "client_version_projection_mismatch",
+            )
+        expected_assets = [*release_asset_names(version, client_version), CHECKSUM_NAME]
+    except (OSError, ValueError, PublicationError, subprocess.SubprocessError) as exc:
+        raise ProductionBuildError("invalid_client_release_inputs") from exc
     require(manifest["releaseAssetAllowlist"] == expected_assets, "release_asset_allowlist_drift")
     require(manifest["channels"]["offlineZip"]["assetName"] == expected_assets[0], "offline_asset_name_drift")
     return hashes
@@ -407,7 +466,18 @@ def capture_payload(payload: Path) -> list[dict[str, object]]:
     require(payload.is_dir(), "payload_missing")
     rows: list[dict[str, object]] = []
     folded: dict[str, str] = {}
-    for path in sorted(payload.rglob("*"), key=lambda item: item.relative_to(payload).as_posix().encode("utf-8")):
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    require(not payload.is_symlink() and not payload.is_junction(), "payload_root_link_forbidden")
+    entries: list[Path] = []
+    for current, directories, files in os.walk(payload, followlinks=False, onerror=fail):
+        for name in directories + files:
+            entry = Path(current) / name
+            require(not entry.is_junction(), f"payload_link_forbidden:{entry.relative_to(payload)}")
+            entries.append(entry)
+    for path in sorted(entries, key=lambda item: item.relative_to(payload).as_posix().encode("utf-8")):
         relative = path.relative_to(payload).as_posix()
         require(not path.is_symlink(), f"payload_link_forbidden:{relative}")
         require(path.is_file() or path.is_dir(), f"payload_nonregular_forbidden:{relative}")
@@ -472,6 +542,19 @@ def normalize_packaged_msvc_runtime(payload: Path, dependency_root: Path) -> dic
     return {"sourcePackage": "pikepdf", "files": files}
 
 
+def _captured_bytes(path: Path, row: dict[str, object]) -> bytes:
+    size = row["bytes"]
+    if type(size) is not int or size < 0:
+        raise ProductionBuildError(f"invalid_payload_size:{row['path']}")
+    with path.open("rb") as stream:
+        data = stream.read(size + 1)
+    require(
+        len(data) == size and hashlib.sha256(data).hexdigest() == row["sha256"],
+        f"payload_changed_after_capture:{row['path']}",
+    )
+    return data
+
+
 def deterministic_zip(payload: Path, destination: Path, rows: Iterable[dict[str, object]], epoch: int) -> None:
     timestamp = datetime.fromtimestamp(max(epoch, 315532800), tz=UTC)
     date_time = (
@@ -496,17 +579,26 @@ def deterministic_zip(payload: Path, destination: Path, rows: Iterable[dict[str,
             info.flag_bits |= 0x800
             archive.writestr(
                 info,
-                (payload / PurePosixPath(relative)).read_bytes(),
+                _captured_bytes(payload / PurePosixPath(relative), row),
                 compress_type=zipfile.ZIP_DEFLATED,
                 compresslevel=9,
             )
 
 
-def _build(args: argparse.Namespace) -> dict[str, Any]:
+def _build(args: argparse.Namespace, roots: _BuildRoots) -> dict[str, Any]:
     repo = args.repo.resolve(strict=True)
     manifest_path = args.manifest.resolve(strict=True)
+    for path in (args.output_root, args.work_root):
+        require(not path.is_symlink() and not path.is_junction(), "build_root_link_rejected")
+        if os.name == "nt":
+            require(
+                not path.drive.startswith(("\\\\?\\", "\\\\.\\"))
+                and all(part == ".." or not part.endswith((" ", ".")) for part in path.parts),
+                "build_root_alias_rejected",
+            )
     output = args.output_root.resolve(strict=False)
     work = args.work_root.resolve(strict=False)
+    require(not output.is_relative_to(work) and not work.is_relative_to(output), "build_roots_overlap")
     require(not output.exists(), "output_root_already_exists")
     require(not work.exists(), "work_root_already_exists")
     require(repo not in output.parents and repo != output, "output_root_inside_source")
@@ -523,10 +615,13 @@ def _build(args: argparse.Namespace) -> dict[str, Any]:
         args.python.resolve(strict=True),
         args.uv.resolve(strict=True),
     )
-    output.mkdir(parents=True)
-    _write_output_lease(output)
-    work.mkdir(parents=True)
-    _write_work_lease(work, state="active")
+    # The toolchain probes can take time. Check both slots again before writing
+    # either, while still relying on exclusive mkdir for the final acquisition.
+    for root in (output, work):
+        if os.path.lexists(root):
+            raise FileExistsError(root)
+    roots.output = _BuildLease.create(output, kind=PRODUCTION_OUTPUT_KIND)
+    roots.work = _BuildLease.create(work, kind="production-build-work")
     clone = work / "source"
     run(["git", "clone", "--local", "--no-hardlinks", "--no-checkout", str(repo), str(clone)], cwd=work)
     run(["git", "checkout", "--detach", commit], cwd=clone)
@@ -588,6 +683,7 @@ def _build(args: argparse.Namespace) -> dict[str, Any]:
     resolved = {
         "schemaVersion": 1,
         "classification": "PRODUCTION_PAYLOAD_VERIFIED",
+        "version": manifest["product"]["version"],
         "source": {
             "commit": commit,
             "tree": tree,
@@ -610,43 +706,66 @@ def _build(args: argparse.Namespace) -> dict[str, Any]:
     resolved_bytes = canonical_bytes(resolved)
     atomic_write(evidence / "resolved-build-inputs.json", resolved_bytes)
     require(git(repo, "status", "--porcelain=v2") == "", "source_changed_during_build")
-    _update_work_lease(work, state="completed-success")
-    if getattr(args, "keep_work_root", False):
-        _update_work_lease(work, state="retained-manual")
-    else:
-        _cleanup_owned_work_root(work)
-    (output / PRODUCTION_OUTPUT_LEASE).unlink()
+    roots.output.verify()
+    # Cleanup still gates publication, but can no longer discard the verified
+    # archive and evidence if closing the work lease fails.
+    roots.payload_complete = True
+    roots.work.finish_work(keep=getattr(args, "keep_work_root", False))
+    roots.work = None
+    roots.output.verify()
+    roots.output.marker.unlink()
+    roots.output = None
     print(json.dumps(resolved, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
     return resolved
 
 
-def _close_failed_build(args: argparse.Namespace, error: BaseException) -> None:
-    work = args.work_root.resolve(strict=False)
-    work_marker = work / PRODUCTION_WORK_LEASE
-    if work_marker.is_file() and not work_marker.is_symlink():
+def _close_failed_build(roots: _BuildRoots, error: BaseException) -> None:
+    outcome = "retained-interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit)) else "retained-failure"
+    if roots.work is not None:
         try:
-            payload = json.loads(work_marker.read_text(encoding="utf-8"))
-            state = "retained-interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit)) else "retained-failure"
-            if payload.get("outcome") == "completed-success":
+            roots.work.verify()
+            state = outcome
+            if roots.payload_complete:
                 state = "retained-cleanup-failure"
-            _update_work_lease(work, state=state, error=error)
-        except (OSError, ValueError, json.JSONDecodeError) as cleanup_error:
+                roots.work.lease["outcome"] = "completed-success"
+            roots.work.lease["error"] = f"{type(error).__name__}:{error}"
+            roots.work.save(state)
+        except (OSError, ValueError, ProductionBuildError) as cleanup_error:
             error.add_note(f"production work lease finalization failed: {cleanup_error}")
+            if roots.payload_complete:
+                # Recursive deletion may already have removed the marker.
+                # Outside the pin, never recreate it in a possibly new root.
+                roots.work.record_recovery(
+                    error, "cleanup-recording", outcome="completed-success", recording_error=cleanup_error
+                )
 
-    output = args.output_root.resolve(strict=False)
-    output_marker = output / PRODUCTION_OUTPUT_LEASE
-    if output_marker.is_file() and not output_marker.is_symlink():
+    if roots.output is not None:
         try:
-            _cleanup_owned_partial_output(output)
-        except (OSError, ValueError, json.JSONDecodeError) as cleanup_error:
-            error.add_note(f"partial production output cleanup failed: {cleanup_error}")
+            if roots.payload_complete:
+                roots.output.verify()
+                roots.output.lease.update(outcome="completed-success", error=f"{type(error).__name__}:{error}")
+                roots.output.save("retained-cleanup-failure")
+            else:
+                roots.output.remove()
+        except (OSError, ValueError, ProductionBuildError) as cleanup_error:
+            error.add_note(f"production output finalization failed: {cleanup_error}")
+            # Even an incomplete output can lose its marker during recursive removal.
+            # Preserve the original identity outside the tree without adopting a replacement.
+            roots.output.record_recovery(
+                error,
+                "cleanup-recording",
+                outcome="completed-success" if roots.payload_complete else outcome,
+                recording_error=cleanup_error,
+                execution_error=None if roots.payload_complete else error,
+            )
 
 
 def build(args: argparse.Namespace) -> dict[str, Any]:
+    roots = _BuildRoots()
     try:
-        return _build(args)
+        return _build(args, roots)
     except BaseException as error:
-        _close_failed_build(args, error)
+        _close_failed_build(roots, error)
         raise
 
 

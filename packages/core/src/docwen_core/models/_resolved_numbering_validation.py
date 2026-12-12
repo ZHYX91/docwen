@@ -71,13 +71,15 @@ class _DuplicateKey(ValueError):
 
 def load_resolved_numbering_port(document_path: Path, plan_path: Path) -> ResolvedNumberingPort:
     try:
-        document_bytes = document_path.read_bytes()
+        with document_path.open("rb") as stream:
+            document_bytes = stream.read(MAX_RESOLVED_NUMBERING_RESOURCE_BYTES + 1)
     except OSError as exc:
         raise ResolvedNumberingPortError(
             "docwen.resolved_document.invalid", "resolved-document resource cannot be read"
         ) from exc
     try:
-        plan_bytes = plan_path.read_bytes()
+        with plan_path.open("rb") as stream:
+            plan_bytes = stream.read(MAX_RESOLVED_NUMBERING_RESOURCE_BYTES + 1)
     except OSError as exc:
         raise ResolvedNumberingPortError(
             "docwen.numbering_export_plan.invalid", "numbering-export-plan resource cannot be read"

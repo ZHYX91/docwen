@@ -195,6 +195,9 @@ class TestExecuteConvertActionPath:
         assert results[1]["success"] is True
         assert results[2]["success"] is False
         assert results[2]["output"] == ""
+        assert payload["data"]["not_started"] == 1
+        assert results[2]["details"] == {"execution_state": "not_started", "stop_reason": "previous_failure"}
+        assert results[2]["error"]["code"] == "batch_stopped_on_error"
 
     def test_document_to_markdown_request_does_not_derive_task_language_from_cli_display(self, tmp_path) -> None:
         from unittest.mock import patch

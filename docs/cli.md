@@ -39,6 +39,17 @@ square brackets. A rejected batch member contributes to the totals and nonzero e
 - `gui open [FILE]|open-settings --section proofread|activate|status`: stable GUI control surface. `gui open` starts or activates the GUI; an optional absolute `FILE` is opened after startup. `gui open-settings` opens or focuses the non-blocking singleton Settings dialog at the semantic proofread section, starting the GUI only when no instance is running. An already running GUI must advertise `open_settings` and `proofread` through `gui status`; an older running GUI fails with typed `capability_unavailable` instead of launching a second instance or falling back to the main window. `gui activate` only targets an already running GUI.
 - `config reset GROUP --yes`: reset one configuration group non-interactively.
 
+`number markdown --output DIR` selects the parent of a new result directory; read the actual Markdown path
+from `data.output` in JSON mode. This heading-numbering operation changes Markdown text and preserves authored
+image and link targets. It does not copy or relocate referenced files. To use a copy in another directory,
+keep the same relative attachment layout beside that copy. Review the result before choosing `--in-place`,
+which updates the source Markdown in its existing directory and leaves its attachments unchanged.
+
+`number markdown --output DIR` 选择新结果目录的父目录；JSON 模式下请读取 `data.output` 中实际的 Markdown 路径。
+标题编号操作只修改 Markdown 文本，保留原有图片和链接目标，不复制或重定位所引用的文件。
+在其他目录使用副本时，请同时保持相同的相对附件布局。先检查结果，再选择 `--in-place`；原位操作在原目录更新
+Markdown，附件保持不变。
+
 For templates, `resources list templates` is the source of truth. Pass its exact `resources[].id` value to
 `convert --template`; do not reconstruct an ID from the display name or path. Display names, filenames, paths,
 blank values, and differently cased IDs are rejected.
@@ -82,7 +93,22 @@ Conversions to Markdown publish a result folder inside the parent selected with 
 - On Windows, every public input and output path must use ordinary absolute syntax and be at most 259 UTF-16 code units. DocWen rejects `\\?\` / `\\.\` extended-length syntax before a backend starts because the supported conversion backends do not share one reliable extended-path contract. Runtime-generated artifact names may cross that boundary internally; DocWen keeps reported paths ordinary while adapting only its own filesystem calls.
 - Global options are limited to language, JSON/text verbosity and timing; batch, parallelism and confirmation flags belong to their commands.
 
+## Partial output / 部分交付
+
+If a local conversion fails after committing files, the exit status remains nonzero. JSON lists those files
+in `data.artifacts` or the failed batch item's `artifacts`. The first retained path appears in `output`.
+Existing files skipped during publication and private staging files are excluded. Check the retained paths before retrying.
+
+本地转换中途失败时，命令仍以非零状态退出。已写入的文件列在 JSON 的 `data.artifacts` 或失败批次项的
+`artifacts` 中，`output` 指向其中第一个文件。清单排除跳过的已有文件和私有暂存文件。重试前请核对保留的路径。
+
 ## Deadlines and proofreading / 截止与校对
+
+JSON counts unstarted inputs in `data.not_started`, a subset of `failed`. For those inputs,
+`details.stop_reason` distinguishes `previous_failure` (error code `batch_stopped_on_error`), `timeout` and `interrupted`.
+
+JSON 的 `data.not_started` 统计 `failed` 中尚未启动的输入。每项的 `details.stop_reason` 分别用
+`previous_failure`、`timeout`、`interrupted` 表示前项失败、超时和用户中断。前项失败对应错误码 `batch_stopped_on_error`。
 
 A batch deadline or Ctrl+C stops further submission and cancels outstanding Application request IDs before
 waiting for workers. JSON keeps one result per input, including successful publications and their paths.

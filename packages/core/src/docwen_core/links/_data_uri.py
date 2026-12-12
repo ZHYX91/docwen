@@ -14,11 +14,53 @@ import logging
 import os
 import re
 import tempfile
+import warnings
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
+
+from PIL import Image
+
+from docwen_core.embedded_image import load_embedded_frames
+from docwen_core.markdown_analysis import MarkdownAnalysisError
 
 logger = logging.getLogger(__name__)
 
 _MAX_DATA_URI_IMAGE_BYTES = 10 * 1024 * 1024
+_MAX_INLINE_DOCUMENT_BYTES = 32 * 1024 * 1024
+
+
+class InlineImageBudget:
+    """Machine 2.1 decode limits shared across all segments of a single operation."""
+
+    def __init__(self) -> None:
+        self._remaining = _MAX_INLINE_DOCUMENT_BYTES
+        self._validated: set[bytes] = set()
+
+    def validate(self, target: str) -> None:
+        """Analysis retains just the same identities the writer caches by path."""
+        identity = sha256(target.encode("utf-8")).digest()
+        if identity not in self._validated:
+            self.decode(target)
+            self._validated.add(identity)
+
+    def decode(self, target: str) -> tuple[bytes, str]:
+        payload = target.partition(",")[2]
+        size = _estimate_base64_decoded_size(payload.translate({ord(c): None for c in " \r\n\t"}))
+        if size > _MAX_DATA_URI_IMAGE_BYTES:
+            raise MarkdownAnalysisError("inline_image_invalid")
+        if size > self._remaining:
+            raise MarkdownAnalysisError("inline_image_total_exceeded")
+        decoded = _decode_docx_raster_data_uri(target)
+        if decoded is None:
+            raise MarkdownAnalysisError("inline_image_invalid")
+        # A normalized JPEG may be larger than its authored bytes.
+        cost = max(size, len(decoded[0]))
+        if cost > self._remaining:
+            raise MarkdownAnalysisError("inline_image_total_exceeded")
+        self._remaining -= cost
+        return decoded
+
 
 _DATA_URI_IMAGE_MIME_TO_EXT: dict[str, str] = {
     "png": ".png",
@@ -30,6 +72,14 @@ _DATA_URI_IMAGE_MIME_TO_EXT: dict[str, str] = {
     "webp": ".webp",
     "svg+xml": ".svg",
     "icon": ".ico",
+}
+_DOCX_RASTER_FORMATS = {
+    "png": "PNG",
+    "jpeg": "JPEG",
+    "jpg": "JPEG",
+    "gif": "GIF",
+    "bmp": "BMP",
+    "tiff": "TIFF",
 }
 
 
@@ -97,7 +147,56 @@ def decode_data_uri_image(data_uri: str) -> tuple[bytes, str] | None:
     return image_bytes, ext
 
 
-def resolve_data_uri_image_to_temp_file(data_uri: str, *, temp_dir: str | None = None) -> str | None:
+def normalize_docx_jpeg(image: Image.Image, header: bytes) -> bytes | None:
+    """Return replacement bytes only when a decoded JPEG needs a DOCX-compatible representation."""
+    # python-docx dispatches on the signature at offset 6, ignoring the file extension.
+    if image.mode != "CMYK" and header[6:10] in {b"JFIF", b"Exif"}:
+        return None
+    with image.convert("RGB") as rgb, BytesIO() as normalized:
+        rgb.save(normalized, format="JPEG", quality=95)
+        return normalized.getvalue()
+
+
+def _decode_docx_raster_data_uri(data_uri: str) -> tuple[bytes, str] | None:
+    separator = data_uri.find(",", 0, 32)
+    if separator < 0:
+        return None
+    header = data_uri[:separator]
+    mime = header.removeprefix("data:image/").removesuffix(";base64")
+    if mime not in _DOCX_RASTER_FORMATS or header != f"data:image/{mime};base64":
+        return None
+    decoded = decode_data_uri_image(data_uri)
+    if decoded is None:
+        return None
+    content, _extension = decoded
+    formats = [_DOCX_RASTER_FORMATS[mime]]
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(content), formats=formats) as image:
+                if image.format != formats[0]:
+                    return None
+                image.verify()
+            with Image.open(BytesIO(content), formats=formats) as image:
+                load_embedded_frames(image)
+                if formats == ["JPEG"]:
+                    normalized = normalize_docx_jpeg(image, content[:10])
+                    if normalized is not None:
+                        if len(normalized) > _MAX_DATA_URI_IMAGE_BYTES:
+                            return None
+                        return normalized, _extension
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, SyntaxError, ValueError):
+        return None
+    return decoded
+
+
+def resolve_data_uri_image_to_temp_file(
+    data_uri: str,
+    *,
+    temp_dir: str | None = None,
+    docx_raster: bool = False,
+    inline_budget: InlineImageBudget | None = None,
+) -> str | None:
     """Decode a base64 data URI image into an explicitly owned directory.
 
     ``temp_dir`` must name an existing absolute directory.  Omitting it fails
@@ -108,11 +207,6 @@ def resolve_data_uri_image_to_temp_file(data_uri: str, *, temp_dir: str | None =
     the data URI or destination is invalid, the payload exceeds the size
     limit, or decoding / writing fails.
     """
-    decoded = decode_data_uri_image(data_uri)
-    if decoded is None:
-        return None
-    image_bytes, ext = decoded
-
     if temp_dir is None:
         logger.warning("data URI image materialisation requires an explicit owned temp directory")
         return None
@@ -120,6 +214,13 @@ def resolve_data_uri_image_to_temp_file(data_uri: str, *, temp_dir: str | None =
     if not temp_root.is_absolute() or not temp_root.is_dir():
         logger.warning("data URI image temp directory is not an existing absolute directory: %s", temp_root)
         return None
+    if inline_budget is not None:
+        decoded = inline_budget.decode(data_uri)
+    else:
+        decoded = _decode_docx_raster_data_uri(data_uri) if docx_raster else decode_data_uri_image(data_uri)
+    if decoded is None:
+        return None
+    image_bytes, ext = decoded
 
     fd = None
     temp_path: str | None = None

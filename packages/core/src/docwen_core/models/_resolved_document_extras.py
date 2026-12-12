@@ -6,12 +6,9 @@ import base64
 import binascii
 import hashlib
 import re
-import warnings
-from io import BytesIO
 from typing import Literal, cast
 
-from PIL import Image, ImageSequence, UnidentifiedImageError
-
+from docwen_core.embedded_image import EmbeddedImageError, verify_embedded_image
 from docwen_core.models._resolved_numbering_validation import (
     _array,
     _definition_id,
@@ -28,7 +25,6 @@ from docwen_core.models.resolved_numbering import (
     ResolvedCitation,
     ResolvedCitationItem,
     ResolvedEmbeddedResource,
-    ResolvedNumberingPortError,
     ResolvedResourceOccurrence,
 )
 from docwen_core.semantic_bibliography import (
@@ -40,13 +36,6 @@ _CITATION_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 _RECORD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$")
 _LINKED_MEDIA_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/bmp", "image/webp"})
 _BIBLIOGRAPHY_MEDIA_TYPE = "application/vnd.docwen.semantic-bibliography+json"
-_PIL_FORMAT_FOR_MEDIA_TYPE = {
-    "image/png": "PNG",
-    "image/jpeg": "JPEG",
-    "image/gif": "GIF",
-    "image/bmp": "BMP",
-    "image/webp": "WEBP",
-}
 
 
 def parse_document_extras(
@@ -154,7 +143,10 @@ def _parse_resource(raw: object, index: int, code: str) -> ResolvedEmbeddedResou
     if len(content) != size_bytes or hashlib.sha256(content).hexdigest() != sha256:
         _fail(code, f"{location} size/hash does not authenticate embedded bytes")
     if role == "linked_resource":
-        _validate_raster(content, media_type, location, code)
+        try:
+            verify_embedded_image(content, media_type)
+        except EmbeddedImageError as exc:
+            _fail(code, f"{location} {exc}")
     else:
         try:
             parse_semantic_bibliography(content)
@@ -232,32 +224,6 @@ def _parse_citation_item(raw: object, index: int, code: str, parent: str) -> Res
         record_sha256=_sha256(item["record_sha256"], f"{location}.record_sha256", code),
         presentation=presentation,
     )
-
-
-def _validate_raster(content: bytes, media_type: str, location: str, code: str) -> None:
-    expected_format = _PIL_FORMAT_FOR_MEDIA_TYPE[media_type]
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(BytesIO(content)) as image:
-                if image.format != expected_format or image.width < 1 or image.height < 1:
-                    _fail(code, f"{location} bytes do not match the declared raster media type")
-                image.verify()
-            with Image.open(BytesIO(content)) as image:
-                for frame in ImageSequence.Iterator(image):
-                    frame.load()
-    except ResolvedNumberingPortError:
-        raise
-    except (
-        Image.DecompressionBombError,
-        Image.DecompressionBombWarning,
-        UnidentifiedImageError,
-        OSError,
-        SyntaxError,
-        ValueError,
-    ) as exc:
-        _fail(code, f"{location} is not a complete safe raster image")
-        raise AssertionError from exc
 
 
 __all__ = ["parse_document_extras"]

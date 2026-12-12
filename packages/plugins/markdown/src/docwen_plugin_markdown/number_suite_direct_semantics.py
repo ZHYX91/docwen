@@ -22,9 +22,13 @@ from dataclasses import dataclass
 from typing import Any, Literal, cast
 
 from docwen_core.links import (
+    RESOURCELESS_IMAGE_CARRIER,
     MarkdownBlockLine,
     MarkdownHeadingRange,
+    MarkdownReferenceDefinition,
+    is_standalone_markdown_image,
     markdown_heading_ranges,
+    markdown_reference_definitions,
     markdown_source_context_lines,
     markdown_source_owners,
 )
@@ -69,12 +73,6 @@ def _match_fence_opener_v3(text: str) -> re.Match[str] | None:
 
 
 _MATH_SINGLE_RE = re.compile(r"^ {0,3}\$\$(?P<body>.+?)\$\$[ \t]*$")
-_RESOURCELESS_IMAGE_CARRIER = "![image omitted]()"
-# Ordinary Markdown images still require a non-empty destination.  The one
-# empty-destination exception is a fixed DOCX-recovery carrier, not a lookup.
-_IMAGE_RE = re.compile(
-    rf"^\s*(?:!\[[^\]]*\]\([^\n)]+\)|!\[\[[^\]\n]+\]\]|{re.escape(_RESOURCELESS_IMAGE_CARRIER)})\s*$"
-)
 _LIST_ITEM_RE = re.compile(r"^(?P<indent>[ \t]*)(?:[-+*]|\d+[.)])[ \t]+")
 _TABLE_DELIMITER_CELL_RE = re.compile(r"^:?-{3,}:?$")
 _ANCHOR_ONLY_CANDIDATE_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<token>\^[^\s]*)[ \t]*$")
@@ -108,7 +106,7 @@ _CAPTION_KIND_BY_KEYWORD: dict[str, TargetKind] = {
 def is_resource_less_image_carrier_v3(source: str) -> bool:
     """Classify only the fixed DOCX-recovery image token as resource-less."""
 
-    return source.strip() == _RESOURCELESS_IMAGE_CARRIER
+    return source.strip() == RESOURCELESS_IMAGE_CARRIER
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +124,7 @@ class _SourceInventory:
     source: str
     rows: Mapping[int, MarkdownBlockLine]
     headings: Mapping[int, MarkdownHeadingRange]
+    image_reference_definitions: Mapping[str, MarkdownReferenceDefinition]
 
 
 @dataclass(slots=True)
@@ -201,6 +200,11 @@ def analyze_markdown_semantics_v3(
                 extended_headings=dialect.extended_headings,
             )
         },
+        markdown_reference_definitions(
+            semantic_source, extended_headings=dialect.extended_headings, protect_source_comments=True
+        )
+        if "![" in semantic_source and "]:" in semantic_source
+        else {},
     )
     blocks = _scan_blocks(
         lines,
@@ -1233,26 +1237,6 @@ def _scan_container_blocks(
             )
             index = end_index + 1
             continue
-        image_source = _strip_valid_inline_anchor_text(line.text)[0]
-        if _IMAGE_RE.fullmatch(image_source):
-            blocks.append(
-                _Block(
-                    "image",
-                    line.source_start,
-                    line.end,
-                    index,
-                    index,
-                    line.text,
-                    {
-                        "last_line_start": line.start,
-                        "container_indent": len(line.text) - len(line.text.lstrip()),
-                        "resource_less_carrier": is_resource_less_image_carrier_v3(image_source),
-                    },
-                )
-            )
-            index += 1
-            continue
-
         end_index = index
         while end_index + 1 < len(lines) and lines[end_index + 1].text.strip():
             candidate_line = lines[end_index + 1]
@@ -1271,20 +1255,31 @@ def _scan_container_blocks(
             ):
                 break
             end_index += 1
+        block_source = "\n".join(item.text for item in lines[index : end_index + 1])
+        image_source = _strip_valid_inline_anchor_text(block_source)[0].strip()
+        resource_less = is_resource_less_image_carrier_v3(image_source)
+        wiki_image = image_source.startswith("![[") and _WIKILINK_RE.fullmatch(image_source) is not None
+        # An inline ID on the lead paragraph may own the complete list item.
+        # Later paragraphs remain separate blocks.
+        block_kind = "paragraph" if paragraph_kind == "list_item" and not is_lead_block else paragraph_kind
+        if (
+            resource_less
+            or wiki_image
+            or is_standalone_markdown_image(image_source, inventory.image_reference_definitions)
+        ):
+            block_kind = "image"
         blocks.append(
             _Block(
-                # An inline ID on the lead paragraph may own the complete
-                # list item. Later paragraphs are separate blocks, including
-                # when the item starts with a table, fence, math or heading.
-                "paragraph" if paragraph_kind == "list_item" and not is_lead_block else paragraph_kind,
+                block_kind,
                 line.source_start,
                 lines[end_index].end,
                 index,
                 end_index,
-                "\n".join(item.text for item in lines[index : end_index + 1]),
+                block_source,
                 {
                     "last_line_start": lines[end_index].start,
                     "container_indent": len(line.text) - len(line.text.lstrip()),
+                    "resource_less_carrier": resource_less,
                 },
             )
         )

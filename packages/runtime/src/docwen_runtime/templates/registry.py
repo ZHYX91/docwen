@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
+import stat
 import unicodedata
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -212,6 +214,34 @@ class TemplateRegistry:
         if target_type is None:
             return templates
         return [template for template in templates if template.target == target_type]
+
+    def snapshot_docx(self, identifier: str) -> bytes:
+        """Read an enabled template under the same lock as catalog edits."""
+        if not is_canonical_template_id(identifier):
+            raise TemplateNotFoundError("Invalid template ID")
+        with self._state_store.locked() if self._state_store else nullcontext():
+            for item in self._list_templates("docx", include_disabled=False):
+                if item.id != identifier:
+                    continue
+                before = item.path.lstat()
+                if not stat.S_ISREG(before.st_mode) or (before.st_size, before.st_mtime_ns) != (
+                    item.size_bytes,
+                    item.modified_ns,
+                ):
+                    break
+                with item.path.open("rb") as stream:
+                    if not os.path.samestat(before, os.fstat(stream.fileno())):
+                        break
+                    data = stream.read(item.size_bytes + 1)
+                    after = item.path.lstat()
+                    if (
+                        len(data) == item.size_bytes
+                        and os.path.samestat(before, after)
+                        and (after.st_size, after.st_mtime_ns) == (item.size_bytes, item.modified_ns)
+                    ):
+                        return data
+                break
+        raise TemplateNotFoundError("DOCX template unavailable or changed")
 
     def get_template(self, identifier: str, target_type: str | None = None) -> TemplateInfo:
         """Resolve the exact canonical template resource ID."""

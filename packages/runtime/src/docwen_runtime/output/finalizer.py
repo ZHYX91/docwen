@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from docwen_core.batch_output import current_batch_outputs
 from docwen_core.errors import CancellationRequested
 from docwen_core.file_io import replace_authorized_file
 from docwen_core.models.artifact import ArtifactManifest, validate_artifact_ownership
@@ -91,6 +92,18 @@ else:
         fcntl.flock(file_descriptor, fcntl.LOCK_UN)
 
 
+class OutputDirectoryRequired(ValueError):
+    """The requested layout would publish outside a single authorized path."""
+
+    diagnostic_code = "OUTPUT_DIRECTORY_REQUIRED"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This result requires an output parent directory (--output-dir). "
+            "An exact output path permits one primary file and no accompanying files."
+        )
+
+
 class OutputPreflightError(OSError):
     """The selected output location failed its pre-conversion check."""
 
@@ -141,7 +154,7 @@ class OutputFinalizer:
                 and self._lock_key(policy.output_path) == self._lock_key(input_path)
             ):
                 return False
-            raise ValueError("Grouped conversion output requires an output parent directory, not output_path")
+            raise OutputDirectoryRequired()
         return True
 
     def preflight(
@@ -163,6 +176,8 @@ class OutputFinalizer:
         """
         if not policy.write_artifacts:
             return
+        if policy.output_path and audit_output:
+            raise OutputDirectoryRequired()
         group_outputs = self._uses_document_node(
             policy,
             input_path,
@@ -241,6 +256,8 @@ class OutputFinalizer:
         validate_artifact_ownership(artifacts)
         self._check_cancellation(cancellation)
         output_dir = self._resolve_output_dir(policy, input_path)
+        if policy.output_path and audit_document is not None:
+            raise OutputDirectoryRequired()
         node_plan: DocumentNodeLayoutPlan | None = None
         markdown_source = self._is_markdown_conversion(input_path, identity, conversion_output)
         deliverables = [
@@ -1014,6 +1031,7 @@ class OutputFinalizer:
 
         destination = item.destination
         if overwrite_mode == "overwrite":
+            guard = current_batch_outputs.get()
 
             def check_before_replace() -> None:
                 cls._check_cancellation(item.cancellation)
@@ -1021,11 +1039,15 @@ class OutputFinalizer:
                 cls._ensure_contained(output_dir, temp_path)
                 cls._ensure_contained(output_dir, destination)
 
-            replace_authorized_file(
-                cls._io_path(temp_path),
-                cls._io_path(destination),
-                before_attempt=check_before_replace,
-            )
+                if guard is not None:
+                    guard.check(destination)
+
+            with guard.replacement(destination, temp_path) if guard else contextlib.nullcontext():
+                replace_authorized_file(
+                    cls._io_path(temp_path),
+                    cls._io_path(destination),
+                    before_attempt=check_before_replace,
+                )
         else:
             collided_paths: set[str] = set()
             while True:
@@ -1263,16 +1285,16 @@ class OutputFinalizer:
     def _artifacts_for_policy(artifacts: list[ArtifactManifest], policy: OutputPolicy) -> list[ArtifactManifest]:
         if not policy.output_path:
             return artifacts
-        primary_indexes = [index for index, artifact in enumerate(artifacts) if artifact.is_primary]
-        if len(primary_indexes) != 1:
+        # Every published file consumes a destination, including retained
+        # intermediates and logs that do not affect document-node grouping.
+        if len(artifacts) > 1:
+            raise OutputDirectoryRequired()
+        if not artifacts or not artifacts[0].is_primary:
             raise ValueError("output_path requires exactly one primary artifact")
         output_name = os.path.basename(os.path.abspath(policy.output_path))
         if not output_name:
             raise ValueError("output_path must name a file")
-        projected = list(artifacts)
-        index = primary_indexes[0]
-        projected[index] = replace(projected[index], suggested_name=output_name)
-        return projected
+        return [replace(artifacts[0], suggested_name=output_name)]
 
     @staticmethod
     def _safe_final_path(output_dir: str, suggested_name: str) -> tuple[str, str]:

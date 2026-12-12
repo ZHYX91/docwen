@@ -1,10 +1,6 @@
 from __future__ import annotations
 
-import hashlib
-import io
 import json
-import subprocess
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -12,6 +8,8 @@ from scripts.release import publication
 from scripts.release.publication_contract import PublicationError, verify_origin
 from scripts.release.publication_session import ReleaseSession, verify_candidate_jobs
 from tests.support.publication import COMMIT, DIGEST, REPOSITORY, VERSION, FakeGitHub, candidate
+from tests.test_repo.test_publication_acceptance import admitted
+from tests.test_repo.test_publication_client import prepared  # noqa: F401
 
 pytestmark = pytest.mark.unit
 
@@ -74,40 +72,16 @@ def test_candidate_requires_the_current_macos_runner_job() -> None:
 
 @pytest.mark.parametrize("branch_candidate", [False, True])
 def test_fetch_publish_and_independent_readback_reuse_one_exact_candidate(
-    tmp_path: Path, monkeypatch, branch_candidate: bool
+    tmp_path: Path, monkeypatch, branch_candidate: bool, request
 ) -> None:
     """Exercise all CLI stages with a real ZIP and in-memory remote writes."""
 
     source_ref = "refs/heads/release/candidate" if branch_candidate else f"refs/tags/{VERSION}"
-    directory, _ = candidate(tmp_path, source_ref=source_ref)
-    archive = io.BytesIO()
-    with zipfile.ZipFile(archive, "w") as bundle:
-        for path in directory.iterdir():
-            bundle.writestr(path.name, path.read_bytes())
-    content = archive.getvalue()
-    api = FakeGitHub()
-    api.run.update(
-        status="in_progress",
-        conclusion=None,
-        event="workflow_dispatch" if branch_candidate else "push",
-        head_branch=source_ref.split("/", 2)[2],
-    )
+    api = admitted(request.getfixturevalue("prepared"), monkeypatch, source_ref=source_ref)
+    directory = api.directory
+    api.run.update(status="in_progress", conclusion=None)
     if branch_candidate:
         api.tag = None
-    api.artifact["digest"] = "sha256:" + hashlib.sha256(content).hexdigest()
-    monkeypatch.setattr(publication, "GitHub", lambda _repository: api)
-    provenance_commands = []
-
-    def run(args, **kwargs):
-        if args[:2] == ["gh", "api"]:
-            assert args[2] == f"/repos/{REPOSITORY}/actions/artifacts/20/zip"
-            kwargs["stdout"].write(content)
-        else:
-            assert args[:3] == ["gh", "attestation", "verify"]
-            provenance_commands.append(args)
-        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(publication.subprocess, "run", run)
     fetched = tmp_path / "fetched"
     common = [
         "--repository",
@@ -120,6 +94,8 @@ def test_fetch_publish_and_independent_readback_reuse_one_exact_candidate(
         "20",
         "--directory",
         str(fetched),
+        "--artifact-digest",
+        api.artifact["digest"],
     ]
     assert publication.main(["fetch", *common]) == 0
     assert {p.name: p.read_bytes() for p in fetched.iterdir()} == {p.name: p.read_bytes() for p in directory.iterdir()}
@@ -129,21 +105,67 @@ def test_fetch_publish_and_independent_readback_reuse_one_exact_candidate(
     assert inspected["stage"] == "candidate-verified"
     assert inspected["origin"]["sourceRef"] == source_ref
     assert inspected["provenance"] == "verified"
+    original = inspection.read_bytes()
+    assert publication.main(["inspect", *common, "--receipt", str(inspection)]) == 1
+    assert inspection.read_bytes() == original
     assert not api.writes and not api.downloads
     if branch_candidate:
         assert api.tag is None
     notes = tmp_path / "CHANGELOG.md"
     notes.write_text(f"# Changes\n\n## {VERSION}\nReady\n", encoding="utf-8")
     receipt = tmp_path / "progress.json"
-    assert publication.main(["publish", *common, "--receipt", str(receipt), "--notes", str(notes)]) == 0
-    assert len(api.writes) == (9 if branch_candidate else 8)
+    assert (
+        publication.main(
+            [
+                "publish",
+                "--claim-id",
+                "91",
+                "--run-id",
+                "90",
+                "--attempt",
+                "1",
+                *common,
+                "--acceptance-artifact-id",
+                "80",
+                "--acceptance-artifact-digest",
+                api.acceptance["digest"],
+                "--receipt",
+                str(receipt),
+                "--notes",
+                str(notes),
+            ]
+        )
+        == 0
+    )
+    assert len(api.writes) == (10 if branch_candidate else 9)
     assert not api.downloads
     writes = api.writes[:]
-    assert publication.main(["verify", *common, "--receipt", str(tmp_path / "readback.json")]) == 0
+    readback = tmp_path / "readback.json"
+    acceptance = (
+        ["--acceptance-artifact-id", "80", "--acceptance-artifact-digest", api.acceptance["digest"]]
+        if branch_candidate
+        else []
+    )
+    state = json.loads(receipt.read_bytes())
+    if branch_candidate:
+        binding = f"{state['releaseId']}:{state['draftCreationId']}:{state['creationBasis']}"
+        acceptance += ["--publication-binding", binding]
+    assert publication.main(["verify", *common, *acceptance, "--notes", str(notes), "--receipt", str(readback)]) == 0
+    result = json.loads(readback.read_bytes())
+    assert result["creationBasis"] == ("created" if branch_candidate else "observed")
+    assert result["draftCreationId"] == state["draftCreationId"]
+    original = readback.read_bytes()
+    if branch_candidate:
+        state = json.loads(original)
+        assert state["acceptanceArtifactId"] == 80
+        assert state["acceptanceArtifactDigest"] == api.acceptance["digest"]
+    for operation in ("inspect", "verify"):
+        assert publication.main([operation, *common, "--receipt", str(readback)]) == 1
+        assert readback.read_bytes() == original
     assert api.writes == writes
-    assert len(api.downloads) == 6
-    assert len(provenance_commands) == 21
-    assert all(command[command.index("--source-ref") + 1] == source_ref for command in provenance_commands)
+    assert len(api.downloads) == 7
+    assert len(api.provenance) == 32
+    assert api.signed_subjects == ["acceptance.json"]
     run_reads = [path for path in api.reads if "/actions/runs/" in path and "/jobs?" not in path]
     assert run_reads and set(run_reads) == {f"/repos/{REPOSITORY}/actions/runs/10/attempts/1"}
 

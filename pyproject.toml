@@ -62,7 +62,7 @@ docwen-bundle = { workspace = true }
 
 [project]
 name = "docwen"
-version = "0.24.2"
+version = "1.0.0"
 description = "DocWen - 支持 Word/Markdown/Excel 互转"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -137,6 +137,7 @@ dev = [
     "pyinstaller==6.16.0",
     "pre-commit>=4.0.0",
     "virtualenv>=21.14.13,<22.0.0",
+    "filelock>=4.3.0",
     "setuptools>=84.1.0",
     "ruff>=0.15.1",
     "pyright>=1.1.408",

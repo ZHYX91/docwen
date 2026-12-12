@@ -13,16 +13,20 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
+from docwen_core.markdown_extensions import MarkdownExtensions
 from docwen_core.models.file_ref import FileRef
 from docwen_core.models.request import ConversionRequest
+from docwen_core.models.semantic_document import SemanticTable, derive_table_header_shape
 from docwen_plugin_document.to_markdown.converter import DocxToMarkdownConverter
-from docwen_plugin_markdown.document_semantics import analyze_document_semantics
+from docwen_plugin_markdown.document_semantics import analyze_document_semantics, annotate_table_semantics
 from docwen_plugin_markdown.mistune_extensions import parse_markdown_text
 from docwen_plugin_markdown.renderer_inlines import extract_text_content
+from docwen_plugin_markdown.to_docx.content import freeze_markdown
 from docwen_plugin_markdown.to_docx.converter import MdToDocxConverter
 from docwen_runtime.config.document_styles import build_document_style_catalog
 from tests.support.cancellation import FakeCancellationTokenView
 from tests.support.config import FakeConfigView
+from tests.support.docx_tables import add_header_boundary_table
 from tests.support.execution import FakeExecutionContext
 from tests.support.logging import FakePluginLogger
 from tests.support.progress import FakeProgressSink
@@ -87,6 +91,80 @@ def _import(tmp_path: Path, path: Path, *, structural: bool = True):
         _context(path, tmp_path / "md-output", target="md", structural=structural)
     )
     return result, Path(result.artifacts[0].staging_path).read_text(encoding="utf-8") if result.success else ""
+
+
+def _read_structural_table(markdown: str) -> SemanticTable:
+    ast = parse_markdown_text(markdown, extensions=MarkdownExtensions(structural_tables=True))
+    nodes, diagnostics = annotate_table_semantics(ast)
+    assert not diagnostics
+    [recovered] = [block for block in freeze_markdown(nodes).document.blocks if isinstance(block, SemanticTable)]
+    return recovered
+
+
+@pytest.mark.parametrize(
+    "hint, expected",
+    [("style", (0, 0)), ("repeat", (0, 0)), ("default", (0, 0)), ("column_conflict", (2, 0)), ("column", (0, 1))],
+)
+def test_native_header_boundaries_survive_structural_markdown_readback(tmp_path, hint, expected):
+    doc = Document()
+    add_header_boundary_table(doc, hint)
+    path = tmp_path / "boundary.docx"
+    doc.save(str(path))
+    result, markdown = _import(tmp_path, path)
+    assert result.success, result.error
+    recovered = _read_structural_table(markdown)
+    assert derive_table_header_shape(recovered) == expected
+    assert recovered.anchor_at(0, 0).row_span == 2
+    if hint == "column_conflict":
+        assert recovered.repeat_header == "always"
+        assert recovered.anchor_at(2, 0).column_span == 2
+    else:
+        assert recovered.repeat_header == "inherit"
+
+
+@pytest.mark.parametrize("omitted, merged", [(2, False), (3, False), (2, True), (4, True)])
+def test_sparse_docx_intervals_become_independent_empty_cells(tmp_path, omitted, merged):
+    doc = Document()
+    width = 2 * omitted + 2 if merged else omitted + 2
+    row_count = 4 if merged else 3
+    table = doc.add_table(rows=row_count, cols=width)
+    for row in range(row_count):
+        for column in range(width):
+            table.cell(row, column).text = f"{row},{column}"
+    if merged:
+        table.cell(1, omitted).merge(table.cell(2, omitted)).text = "vertical"
+        # An empty physical merge must remain distinguishable from an omitted run.
+        table.cell(3, omitted).merge(table.cell(3, omitted + 1)).text = ""
+
+    gaps = [(1, "gridBefore"), (2, "gridAfter")]
+    if merged:
+        gaps.extend([(3, "gridBefore"), (3, "gridAfter")])
+    for row, attribute in gaps:
+        tr = table.rows[row]._tr
+        offset = OxmlElement(f"w:{attribute}")
+        offset.set(qn("w:val"), str(omitted))
+        tr.get_or_add_trPr().append(offset)
+        for _ in range(omitted):
+            tr.remove(tr.tc_lst[0 if attribute == "gridBefore" else -1])
+
+    path = tmp_path / "sparse.docx"
+    doc.save(str(path))
+    result, markdown = _import(tmp_path, path)
+    assert result.success, result.error
+    recovered = _read_structural_table(markdown)
+    assert (recovered.row_count, recovered.column_count) == (row_count, width)
+    for row, attribute in gaps:
+        start = 0 if attribute == "gridBefore" else width - omitted
+        for column in range(start, start + omitted):
+            cell = recovered.anchor_at(row, column)
+            assert (cell.row, cell.column, cell.row_span, cell.column_span) == (row, column, 1, 1)
+            assert cell.plain_text() == ""
+    assert recovered.anchor_at(1, width - 1).plain_text() == f"1,{width - 1}"
+    assert recovered.anchor_at(2, 0).plain_text() == "2,0"
+    spans = [
+        (c.row, c.column, c.row_span, c.column_span) for c in recovered.cells if c.row_span > 1 or c.column_span > 1
+    ]
+    assert spans == ([(1, omitted, 2, 1), (3, omitted, 1, 2)] if merged else [])
 
 
 def _metadata(markdown: str) -> list[dict[str, Any]]:

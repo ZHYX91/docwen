@@ -17,6 +17,7 @@ from docwen_core.detection import detect_content_format
 from docwen_core.export_semantics import MarkdownExportSemantics, format_image_link
 from docwen_core.formats import CATEGORY_IMAGE, get_category, get_media_type
 from docwen_core.markdown_utils import format_md_file_link
+from docwen_core.text.ocr_markdown import escape_ocr_text
 from docwen_core.yaml_tools import generate_basic_yaml_frontmatter
 
 logger = logging.getLogger(__name__)
@@ -178,22 +179,23 @@ def generate_image_markdown(
             image_path=image_path,
             export_semantics=export_semantics,
         )
+        return format_image_link(alt_text, target)
     elif image_mode == "embed":
         # Match the image plugin's local-placeholder semantics: keep a
         # relative reference rather than emitting a data URI.
         target = f"./{Path(image_path).name}"
     else:
         target = str(image_path)
-    return _format_link(alt_text, target, image_link_style, raw_resource_path=image_mode != "base64")
+    return _format_link(alt_text, target, image_link_style)
 
 
-def _format_link(alt: str, target: str, style: str, *, raw_resource_path: bool = True) -> str:
+def _format_link(alt: str, target: str, style: str) -> str:
     if style == "wiki_embed":
         return f"![[{target}]]"
     if style not in {"wiki_link", "markdown_embed", "markdown_link"}:
         style = "markdown_embed"
     label = (alt or target) if style == "markdown_link" else alt
-    return format_image_link(label, target, style=style, raw_resource_path=raw_resource_path)
+    return format_image_link(label, target, style=style, raw_resource_path=True)
 
 
 def build_image_ocr_sidecar(
@@ -251,7 +253,7 @@ def build_image_ocr_sidecar(
     if ocr_blockquote_title:
         ocr_lines.append(f"> **{ocr_blockquote_title}**")
         ocr_lines.append(">")
-    for line in ocr_text.splitlines():
+    for line in escape_ocr_text(ocr_text).splitlines():
         stripped = line.strip()
         if not stripped:
             ocr_lines.append(">")

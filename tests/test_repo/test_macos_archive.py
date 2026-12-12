@@ -11,6 +11,7 @@ from scripts.release import macos_package
 from scripts.release.macos_archive import archive_payload, inventory, verify_extracted, write_inventory
 from scripts.release.macos_package import read_contract
 from scripts.release.publication_contract import PublicationError
+from tests.support.macos_receipt import profile_report
 
 pytestmark = pytest.mark.contract
 
@@ -197,6 +198,39 @@ def test_signature_report_records_maximum_minimum_across_all_macho_files(tmp_pat
     assert macos_package.verify_signatures(tmp_path)["maximumMachOMinimumVersion"] == "14.0"
 
 
+def _checked_packages(archives):
+    return {
+        "packages": {
+            role: {
+                "asset": path.name,
+                "machine": {"status": "passed"},
+                "profileUpgrade": profile_report(),
+                **macos_package.file_identity(path),
+            }
+            for role, path in zip(("gui-cli", "cli-only"), archives, strict=True)
+        }
+    }
+
+
+@pytest.mark.parametrize("change", ["bytes", "name", "missing"])
+def test_macos_publication_uses_only_measured_archives(tmp_path, change):
+    archives = [tmp_path / "gui.tar.gz", tmp_path / "cli.tar.gz"]
+    for archive in archives:
+        archive.write_bytes(b"checked")
+    results = _checked_packages(archives)
+    if change == "bytes":
+        archives[0].write_bytes(b"changed")
+    elif change == "name":
+        results["packages"]["gui-cli"]["asset"] = "different.tar.gz"
+    else:
+        del results["packages"]["cli-only"]
+    report = tmp_path / "receipt.json"
+    output = tmp_path / "candidate"
+    with pytest.raises(PublicationError, match=r"archive|both verified"):
+        macos_package._publish_archives(archives, output=output, report=report, results=results)
+    assert not output.exists() and not report.exists()
+
+
 @pytest.mark.parametrize("fault", ["first_copy", "second_copy", "report_link", "foreign_archive", "success"])
 def test_macos_publication_commits_both_existing_archives_and_report_before_success(tmp_path, monkeypatch, fault):
     """Exercise actual FS publication of saved archives, without native builds/signing."""
@@ -224,7 +258,7 @@ def test_macos_publication_commits_both_existing_archives_and_report_before_succ
     originals = {path.name: path.read_bytes() for path in archives}
     output = tmp_path / "candidate"
     report = tmp_path / "receipt.json"
-    results = {"schema": "test-native-results", "packages": facts}
+    results = _checked_packages(archives)
     real_copy = shutil.copyfile
     real_link = os.link
     copies = []
@@ -308,6 +342,9 @@ def test_macos_candidate_marker_initialization_preserves_reserved_identity(tmp_p
     import json
 
     output = tmp_path / "candidate"
+    archives = [tmp_path / "gui.tar.gz", tmp_path / "cli.tar.gz"]
+    for archive in archives:
+        archive.write_bytes(b"checked")
     real_record = macos_package.atomic_record
 
     def record(path, content):
@@ -319,7 +356,9 @@ def test_macos_candidate_marker_initialization_preserves_reserved_identity(tmp_p
 
     monkeypatch.setattr(macos_package, "atomic_record", record)
     with pytest.raises(OSError, match="candidate marker initialization"):
-        macos_package._publish_archives([], output=output, report=tmp_path / "report.json", results={})
+        macos_package._publish_archives(
+            archives, output=output, report=tmp_path / "report.json", results=_checked_packages(archives)
+        )
     [publication] = list(tmp_path.glob(".docwen-macos-publish-*"))
     assert json.loads((publication / ".docwen-temp-lease.json").read_text())["state"] == "retained-failure"
     reservation = json.loads((publication / "candidate-identity.json").read_text())
@@ -377,8 +416,8 @@ def test_macos_terminal_record_failure_keeps_completed_publication_fact(tmp_path
     monkeypatch.setattr(run_lease.os, "fsync", fsync)
     monkeypatch.setattr(Path, "open", open_path)
     with pytest.raises(OSError, match="terminal fsync") as caught:
-        macos_package._publish_archives(archives, output=output, report=report, results={"complete": True})
-    assert json.loads(report.read_text()) == {"complete": True}
+        macos_package._publish_archives(archives, output=output, report=report, results=_checked_packages(archives))
+    assert json.loads(report.read_text()) == _checked_packages(archives)
     assert {name: (output / name).read_bytes() for name in original} == original
     # The primary failure is evidence failure after publication, not a failed
     # archive build. The failed .next retains the true completed outcome.
@@ -392,3 +431,22 @@ def test_macos_terminal_record_failure_keeps_completed_publication_fact(tmp_path
         assert recovery["phase"] == "terminal-recording"
         assert recovery["knownOutcome"] == recovery["lease"]["outcome"] == "completed-success"
         assert recovery["executionError"] is None
+
+
+def test_inventory_stops_on_unreadable_subtree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "payload"
+    child = root / "assets"
+    child.mkdir(parents=True)
+    (root / "entry").write_bytes(b"entry")
+    (child / "model").write_bytes(b"model")
+    scan = os.scandir
+
+    def denied(path):
+        if Path(path) == child:
+            raise PermissionError("cannot inventory assets")
+        return scan(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", denied)
+        with pytest.raises(PermissionError, match="cannot inventory assets"):
+            inventory(root)

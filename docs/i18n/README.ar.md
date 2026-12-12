@@ -173,7 +173,10 @@ docwen validate input.md --check typo --report report.json
 
 إن فشل التحويل، افحص نوع الملف وحالة برامج Word أو WPS أو LibreOffice المستخدمة. جرّب مجلد إخراج جديدًا؛ ولا تُعد تشغيل عملية كتابة غير مؤكدة قبل مراجعة النتائج الموجودة.
 
-لطرح سؤال أو تقديم بلاغ، استخدم [مشكلات DocWen](https://github.com/ZHYX91/docwen/issues). راجع [سجل التغييرات](../../CHANGELOG.md) لمعرفة ما تغير في كل إصدار.
+- [الأسئلة والأخطاء والاقتراحات](https://github.com/ZHYX91/docwen/issues/new/choose)
+- [الإبلاغ عن مشكلة حساسة بشكل خاص](https://github.com/ZHYX91/docwen/security/advisories/new)
+
+راجع [سجل التغييرات](../../CHANGELOG.md) لمعرفة ما تغير في كل إصدار.
 
 ## الترخيص
 

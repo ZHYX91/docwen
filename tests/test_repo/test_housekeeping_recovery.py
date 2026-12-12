@@ -128,7 +128,10 @@ def test_cleanup_failure_preserves_successful_run_outcome(tmp_path: Path) -> Non
     assert payload["finishedAt"]
 
 
-def test_fresh_automatic_scan_does_not_bypass_recorded_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("relative", ["refused.json", "nested/plan.json"])
+def test_fresh_automatic_scan_does_not_bypass_recorded_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str
+) -> None:
     workspace, saved, roots = _plan(tmp_path)
     # Add a dead successful lease before taking the new saved identity.
     payload = run_lease.lease_payload(roots[0], owner="docwen.test", kind="scratch")
@@ -138,7 +141,9 @@ def test_fresh_automatic_scan_does_not_bypass_recorded_refusal(tmp_path: Path, m
     plan = workspace_cleanup.create_plan(
         workspace_root=workspace, explicit_targets=[roots[0]], reason="controlled refusal", disposition="delete"
     )
-    saved = workspace_cleanup.save_plan(plan, saved.with_name("refused.json"))
+    destination = saved.parent / relative
+    destination.parent.mkdir(exist_ok=True)
+    saved = workspace_cleanup.save_plan(plan, destination)
 
     def refuse(*args, **kwargs):
         raise PermissionError("controlled refusal")
@@ -149,6 +154,94 @@ def test_fresh_automatic_scan_does_not_bypass_recorded_refusal(tmp_path: Path, m
     preview = workspace_cleanup.create_plan(workspace_root=workspace)
     assert not preview["entries"]
     assert preview["observations"]["skipped"][0]["reason"] == "previous_apply_outcome_unconfirmed"
+
+
+@pytest.mark.parametrize("refused_level", ["parent", "lease", "child"])
+def test_pending_apply_protects_overlapping_lease_and_saved_plans(tmp_path, monkeypatch, refused_level):
+    workspace, _, roots = _plan(tmp_path)
+    parent = roots[0]
+    lease = parent / "lease"
+    child = lease / "child"
+    dependency = child / "node_modules"
+    dependency.mkdir(parents=True)
+    (dependency / "file").write_text("preserve")
+    payload = run_lease.lease_payload(lease, owner="docwen.test", kind="scratch")
+    payload.update(pid=999999999, state="completed-success")
+    payload.pop("processIdentity", None)
+    (lease / workspace_cleanup.LEASE_NAME).write_text(json.dumps(payload))
+    target = {"parent": parent, "lease": lease, "child": child}[refused_level]
+    plans = workspace / "diagnostics"
+
+    def preview(*targets, dependencies=()):
+        return workspace_cleanup.create_plan(
+            workspace_root=workspace,
+            explicit_targets=targets,
+            clean_dependency_targets=dependencies,
+            reason="synthetic refusal",
+            disposition="delete",
+        )
+
+    # With the lease itself refused, both A and B are independently saved automatic plans.
+    first = preview() if target == lease else preview(target)
+    assert [item["path"] for item in first["entries"]] == [str(target)]
+    saved_a = workspace_cleanup.save_plan(first, plans / "a.json")
+    saved_b = workspace_cleanup.save_plan(preview(), plans / "b.json")
+    # Put a non-overlapping entry first to prove the full preflight runs before any disposition.
+    earlier = parent.parent / "aaa"
+    earlier.mkdir()
+    saved_c = workspace_cleanup.save_plan(preview(earlier, child), plans / "c.json")
+    saved_d = workspace_cleanup.save_plan(preview(dependencies=[dependency]), plans / "d.json")
+    attempts = []
+
+    def refuse(path, **kwargs):
+        attempts.append(path)
+        raise PermissionError("controlled refusal")
+
+    monkeypatch.setattr(workspace_cleanup.shutil, "rmtree", refuse)
+    with pytest.raises(PermissionError, match="controlled refusal"):
+        workspace_cleanup.apply_saved_plan(saved_a, workspace_root=workspace)
+    progress = saved_a.with_suffix(".progress.json")
+    original = progress.read_bytes()
+    automatic = preview()
+    assert not automatic["entries"]
+    assert automatic["observations"]["skipped"][0]["reason"] == "previous_apply_outcome_unconfirmed"
+    for candidate in (parent, lease, child):
+        with pytest.raises(workspace_cleanup.HousekeepingError, match="previous_apply_outcome_unconfirmed"):
+            preview(candidate)
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="previous_apply_outcome_unconfirmed"):
+        preview(dependencies=[dependency])
+    for stale in (saved_b, saved_c, saved_d):
+        with pytest.raises(workspace_cleanup.HousekeepingError, match="previous_apply_outcome_unconfirmed"):
+            workspace_cleanup.apply_saved_plan(stale, workspace_root=workspace)
+        assert not stale.with_suffix(".progress.json").exists()
+    sibling = target.with_name(target.name + "-other")
+    sibling.mkdir()
+    assert [item["path"] for item in preview(sibling)["entries"]] == [str(sibling)]
+    assert len(attempts) == 1 and progress.read_bytes() == original
+    assert (dependency / "file").read_text() == "preserve"
+
+
+def test_progress_scan_refuses_redirect_before_descent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace, _, _ = _plan(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    redirect = workspace / "diagnostics" / "redirect"
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(redirect))
+    else:
+        redirect.symlink_to(outside, target_is_directory=True)
+    scan = os.scandir
+
+    def checked_scan(directory):
+        assert Path(directory) == workspace / "diagnostics"
+        return scan(directory)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", checked_scan)
+        with pytest.raises(workspace_cleanup.HousekeepingError, match="linked_diagnostics_entry"):
+            list(workspace_cleanup._pending_apply_targets(workspace))
 
 
 def test_failed_terminal_recording_holds_expired_active_run(tmp_path, monkeypatch):
@@ -260,16 +353,16 @@ def test_invalid_parent_marker_cannot_hide_child_recovery(tmp_path, marker_form)
 def test_failed_atomic_lease_update_preserves_original_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from scripts.release import build_production_candidate as production
 
-    production._write_work_lease(tmp_path, state="active")
-    marker = tmp_path / production.PRODUCTION_WORK_LEASE
+    owned = production._BuildLease.create(tmp_path.resolve() / "work", kind="production-build-work")
+    marker = owned.marker
     original = marker.read_bytes()
 
     def refuse(*args, **kwargs):
         raise OSError("controlled write failure")
 
-    monkeypatch.setattr(production, "atomic_write", refuse)
-    with pytest.raises(OSError):
-        production._update_work_lease(tmp_path, state="retained-interrupted")
+    monkeypatch.setattr(Path, "replace", refuse)
+    with pytest.raises(OSError, match="controlled write failure"):
+        owned.save("retained-interrupted")
     assert marker.read_bytes() == original
 
 

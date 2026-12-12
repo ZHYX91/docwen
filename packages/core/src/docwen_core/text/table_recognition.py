@@ -7,7 +7,6 @@ in reading order, including prose and unsuccessful table crops.
 from __future__ import annotations
 
 import hashlib
-import html
 import os
 import sys
 from collections.abc import Callable, Mapping
@@ -19,8 +18,9 @@ from pathlib import Path
 from typing import cast
 
 from docwen_core.errors import CancellationRequested
-from docwen_core.export_semantics import TableMergeRegion, build_table_semantic_grid, render_table_semantic_grid
-from docwen_core.text.ocr import OcrOutcome, OcrStatus
+from docwen_core.export_semantics import TableMergeRegion, TableSemanticCell, build_table_semantic_grid
+from docwen_core.text.ocr import OcrOutcome, OcrStatus, OcrTextRegion
+from docwen_core.text.ocr_markdown import render_ocr_blocks
 
 RAPIDTABLE_MODEL_FILENAME = "slanet-plus.onnx"
 RAPIDTABLE_MODEL_SHA256 = "d57a942af6a2f57d6a4a0372573c696a2379bf5857c45e2ac69993f3b334514b"
@@ -41,11 +41,26 @@ class TableRecognitionStatus(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class OcrTable:
+    region_indexes: tuple[int, ...]
+    grid: tuple[tuple[TableSemanticCell, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class TableRecognitionOutcome:
     status: TableRecognitionStatus
-    markdown: str = ""
+    blocks: tuple[OcrTextRegion | OcrTable, ...] = ()
     message: str = ""
-    table_count: int = 0
+    failed_crops: tuple[tuple[int, int, int, int], ...] = ()
+    merge_strategy: str = "fill"
+
+    @property
+    def table_count(self) -> int:
+        return sum(isinstance(block, OcrTable) for block in self.blocks)
+
+    @property
+    def markdown(self) -> str:
+        return render_ocr_blocks(self.blocks, self.merge_strategy) if self.recognized_table else ""
 
     @property
     def diagnostic_code(self) -> str:
@@ -57,7 +72,7 @@ class TableRecognitionOutcome:
 
     @property
     def recognized_table(self) -> bool:
-        return self.status is TableRecognitionStatus.SUCCESS and bool(self.markdown)
+        return self.status is TableRecognitionStatus.SUCCESS and self.table_count > 0
 
 
 class _TableHTMLParser(HTMLParser):
@@ -101,11 +116,7 @@ def _positive_span(value: str | None) -> int:
         return 1
 
 
-def _escape_markdown_cell(value: str) -> str:
-    return html.escape(value, quote=False).replace("\\", "\\\\").replace("|", "\\|").replace("\n", "<br>")
-
-
-def _html_table_to_markdown(table_html: str, *, minimum_matches: int = 2, merge_strategy: str = "fill") -> str:
+def _parse_table(table_html: str, region_indexes: tuple[int, ...]) -> OcrTable | None:
     parser = _TableHTMLParser()
     parser.feed(table_html)
     cells: dict[tuple[int, int], str] = {}
@@ -117,24 +128,23 @@ def _html_table_to_markdown(table_html: str, *, minimum_matches: int = 2, merge_
         for value, rowspan, colspan in values:
             while (row, col) in occupied:
                 col += 1
+            if max(height, row + rowspan) * max(width, col + colspan) > 65536:
+                return None
             covered = {(r, c) for r in range(row, row + rowspan) for c in range(col, col + colspan)}
             if covered & occupied:
-                return ""
+                return None
             occupied.update(covered)
             cells[row, col] = value
             if rowspan > 1 or colspan > 1:
                 merges.append(TableMergeRegion(row, col, row + rowspan - 1, col + colspan - 1))
             height, width = max(height, row + rowspan), max(width, col + colspan)
             col += colspan
-    if height < 2 or width < 2 or height * width > 65536 or sum(bool(v) for v in cells.values()) < minimum_matches:
-        return ""
-    grid = render_table_semantic_grid(
-        build_table_semantic_grid(row_count=height, col_count=width, cell_text_by_position=cells, merge_regions=merges),
-        strategy=merge_strategy,
+    if height < 2 or width < 2 or len(region_indexes) < 2 or sum(bool(v) for v in cells.values()) < 2:
+        return None
+    grid = build_table_semantic_grid(
+        row_count=height, col_count=width, cell_text_by_position=cells, merge_regions=merges
     )
-    lines = ["| " + " | ".join(_escape_markdown_cell(cell) for cell in row) + " |" for row in grid]
-    lines.insert(1, "| " + " | ".join("---" for _ in range(width)) + " |")
-    return "\n".join(lines)
+    return OcrTable(region_indexes, tuple(tuple(row) for row in grid))
 
 
 @lru_cache(maxsize=32)
@@ -185,7 +195,7 @@ def table_recognition_available(model_path: str | Path | None = None) -> bool:
     return resolve_rapidtable_model(model_path) is not None and resolve_table_layout_model() is not None
 
 
-def _request_table_options(context: object) -> tuple[bool, str, Callable[[], None] | None]:
+def request_table_options(context: object) -> tuple[bool, str, Callable[[], None] | None]:
     request = getattr(context, "request", None)
     options = getattr(request, "options", {})
     options = options if isinstance(options, Mapping) else {}
@@ -224,7 +234,9 @@ def enrich_ocr_table_structure(
         merge_strategy=merge_strategy,
         check_cancelled=check_cancelled,
     )
-    return (replace(outcome, structured_markdown=table.markdown) if table.recognized_table else outcome), table
+    if not table.recognized_table and outcome.table_structure is None:
+        return outcome, table
+    return replace(outcome, table_structure=table if table.recognized_table else None), table
 
 
 def recognize_table_markdown(
@@ -239,7 +251,7 @@ def recognize_table_markdown(
     check_cancelled: Callable[[], None] | None = None,
 ) -> TableRecognitionOutcome:
     if context is not None:
-        enabled, merge_strategy, check_cancelled = _request_table_options(context)
+        enabled, merge_strategy, check_cancelled = request_table_options(context)
     if not enabled:
         return TableRecognitionOutcome(TableRecognitionStatus.DISABLED)
     if ocr_outcome.status is not OcrStatus.SUCCESS:
@@ -271,8 +283,8 @@ def recognize_table_markdown(
         rectangles = add_borderless_candidates(rectangles, boxes, image.shape[:2])
         centers = (boxes.min(axis=1) + boxes.max(axis=1)) / 2
         consumed: set[int] = set()
-        blocks: list[tuple[float, float, str]] = []
-        failures = 0
+        blocks: dict[int, OcrTable | OcrTextRegion] = {}
+        failures: list[tuple[int, int, int, int]] = []
         for left, top, right, bottom in sorted(rectangles, key=lambda rect: (rect[1], rect[0])):
             check()
             indexes = [
@@ -289,33 +301,33 @@ def recognize_table_markdown(
                     scores=tuple(regions[i].confidence for i in indexes),
                 )
                 check()
-                markdown = _html_table_to_markdown(raw, merge_strategy=merge_strategy)
-                if not markdown or not matched or any(i < 0 or i >= len(indexes) for i in matched):
-                    failures += 1
+                if any(i < 0 or i >= len(indexes) for i in matched):
+                    raise ValueError("Invalid OCR region index")
+                matched_indexes = tuple(sorted(indexes[i] for i in matched))
+                table = _parse_table(raw, matched_indexes)
+                if table is None:
+                    failures.append((left, top, right, bottom))
                     continue
-                consumed.update(indexes[i] for i in matched)
-                blocks.append((float(min(indexes[i] for i in matched)), 0.0, markdown))
+                consumed.update(matched_indexes)
+                blocks[matched_indexes[0]] = table
             except CancellationRequested:
                 raise
             except Exception:
-                failures += 1
-        count = len(blocks)
-        if not count:
+                failures.append((left, top, right, bottom))
+        check()
+        if not blocks:
             return TableRecognitionOutcome(
                 TableRecognitionStatus.FAILED if failures else TableRecognitionStatus.NOT_TABLE,
                 message="Table structure was not usable; plain OCR text retained" if failures else "",
+                failed_crops=tuple(failures),
             )
-        blocks.extend(
-            (float(i), 0.0, html.escape(r.text, quote=False))
-            for i, r in enumerate(regions)
-            if i not in consumed and r.text
-        )
-        check()
+        blocks.update((i, region) for i, region in enumerate(regions) if i not in consumed and region.text)
         return TableRecognitionOutcome(
             TableRecognitionStatus.SUCCESS,
-            markdown="\n\n".join(value for _, _, value in sorted(blocks, key=lambda item: item[:2])),
+            blocks=tuple(blocks[i] for i in sorted(blocks)),
             message="Some table regions fell back to plain OCR" if failures else "",
-            table_count=count,
+            failed_crops=tuple(failures),
+            merge_strategy=merge_strategy,
         )
     except CancellationRequested:
         raise

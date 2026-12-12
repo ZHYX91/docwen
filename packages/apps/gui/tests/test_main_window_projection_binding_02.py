@@ -270,7 +270,7 @@ class TestMainWindowBatchSync:
             app_instance.processEvents()
 
         list_widget = window._batch_list._tabs["document"]
-        list_widget.setCurrentRow(0)
+        list_widget.setCurrentIndex(list_widget.model().index(0))
         assert window._batch_list._move_current_item_down() is True
 
         projection = MainWindowUiProjection(

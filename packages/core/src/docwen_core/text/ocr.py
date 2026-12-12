@@ -12,11 +12,14 @@ import threading
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from docwen_core._telemetry import ensure_onnxruntime_telemetry_disabled
 from docwen_core.formats.categories import CATEGORY_IMAGE, get_category
 from docwen_core.text import OCR_LANGUAGE_AUTO, OCR_LANGUAGE_CHINESE, OCR_LANGUAGE_MODELS, resolve_ocr_language
+
+if TYPE_CHECKING:
+    from docwen_core.text.table_recognition import TableRecognitionOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +53,12 @@ class OcrOutcome:
     text: str = ""
     message: str = ""
     regions: tuple[OcrTextRegion, ...] = ()
-    structured_markdown: str = ""
+    table_structure: TableRecognitionOutcome | None = None
+
+    @property
+    def structured_markdown(self) -> str:
+        """Project only verified structured content at the Markdown boundary."""
+        return self.table_structure.markdown if self.table_structure and self.status is OcrStatus.SUCCESS else ""
 
     @property
     def recognized_text(self) -> str:

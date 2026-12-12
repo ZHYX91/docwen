@@ -9,6 +9,7 @@ from typing import Any
 from docwen_application.controller import CapabilityUnavailableError
 from docwen_cli.capabilities import runtime_capability_projection, runtime_optimization_projection
 from docwen_cli.exit_codes import ExitCode
+from docwen_cli.i18n import cli_t
 from docwen_cli.parser import get_common_parser
 from docwen_cli.presenters.json_presenter import JsonPresenter
 
@@ -78,11 +79,11 @@ def execute_resources(args: argparse.Namespace, controller: Any | None = None) -
                 None,
             )
             if match is None:
-                message = f"Resource not found: {resource_type}/{resource_id}"
+                message = f"{cli_t('cli.messages.resource_missing')}: {resource_type}/{resource_id}"
                 if getattr(args, "json", False):
                     JsonPresenter().present_error(command, message, error_code="resource_not_found")
                 else:
-                    print(f"Error: {message}", file=sys.stderr)
+                    print(f"{cli_t('cli.messages.error_prefix')}: {message}", file=sys.stderr)
                 return int(ExitCode.NOT_FOUND)
             data = {
                 "resource": resource_type,
@@ -120,11 +121,11 @@ def execute_resources(args: argparse.Namespace, controller: Any | None = None) -
         resource_id = str(args.resource_id)
         match = next((item for item in entries if str(item.get("id", "")) == resource_id), None)
         if match is None:
-            message = f"Resource not found: {resource_type}/{resource_id}"
+            message = f"{cli_t('cli.messages.resource_missing')}: {resource_type}/{resource_id}"
             if getattr(args, "json", False):
                 JsonPresenter().present_error(command, message, error_code="resource_not_found")
             else:
-                print(f"Error: {message}", file=sys.stderr)
+                print(f"{cli_t('cli.messages.error_prefix')}: {message}", file=sys.stderr)
             return int(ExitCode.NOT_FOUND)
         data: dict[str, Any] = {"type": resource_type, "resource": match}
     else:
@@ -163,7 +164,7 @@ def _print_format_source(source: dict[str, Any]) -> None:
     actions = sorted(
         {str(route.get("action")) for route in routes if isinstance(route, dict) and route.get("operation") == "action"}
     )
-    summary = f"{source.get('id', '')}\t{available}/{total} available"
+    summary = f"{source.get('id', '')}\t{cli_t('cli.messages.available', count=available, total=total)}"
     if targets:
         summary += f"\ttargets={','.join(targets)}"
     if actions:
@@ -180,7 +181,7 @@ def register_resources_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser = subparsers.add_parser(
         "resources",
         parents=[get_common_parser()],
-        help="List or inspect stable DocWen resources.",
+        help=cli_t("cli.help.resources"),
     )
     commands = parser.add_subparsers(dest="resources_command", required=True)
 

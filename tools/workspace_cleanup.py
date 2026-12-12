@@ -9,7 +9,10 @@ import shutil
 import stat
 import subprocess
 import sys
-from collections.abc import Sequence
+import threading
+from collections.abc import Iterator, Sequence
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
@@ -21,13 +24,33 @@ if __package__ in {None, ""}:
 
 from tools import process_identity
 from tools.housekeeping_journal import ApplyJournal, exclusive_apply
-from tools.recycle_payload import require_payload_identity, snapshot_payload
-from tools.run_lease import manual_retention_observation, remove_owned_readonly_file
+from tools.recycle_payload import plain_reader, require_payload_identity, snapshot_payload
+from tools.run_lease import (
+    PRODUCTION_BUILD_OWNER,
+    PRODUCTION_OUTPUT_KIND,
+    PRODUCTION_OUTPUT_LEASE,
+    STATES,
+    manual_retention_observation,
+    remove_owned_readonly_file,
+)
 from tools.windows_short_path import ShortPathDriveError, unmount_short_drive
 from tools.workspace_root import WORKSPACE_ROOT_ENV as _WORKSPACE_ROOT_ENV
 from tools.workspace_root import is_governed_workspace_root, registered_repositories, resolve_workspace_root
 
 LEASE_NAME = ".docwen-temp-lease.json"
+PRODUCTION_WORK_KIND = "production-build-work"
+_PRODUCTION_OWNERS = {
+    PRODUCTION_WORK_KIND: PRODUCTION_BUILD_OWNER,
+    PRODUCTION_OUTPUT_KIND: PRODUCTION_BUILD_OWNER,
+    "msix-build-work": "docwen.release.msix",
+    "msix-publication": "docwen.release.msix",
+    "macos-package": "docwen.release.macos",
+    "macos-publication": "docwen.release.macos",
+    "macos-candidate": "docwen.release.macos",
+    "portable-smoke": "docwen.release.windows",
+    "packaged-gui-verification": "docwen.release.verify-packaged-gui",
+}
+_REVIEW_OUTPUTS = (PRODUCTION_OUTPUT_KIND, "msix-publication", "macos-publication", "macos-candidate")
 PLAN_SCHEMA = "docwen.housekeeping-plan.v1"
 WORKSPACE_ROOT_ENV = _WORKSPACE_ROOT_ENV
 DEFAULT_FAILURE_TTL = timedelta(hours=72)
@@ -112,18 +135,55 @@ def _sha256_bytes(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _read_lease(marker: Path, *, temp_root: Path) -> tuple[Path, dict[str, Any]]:
+@dataclass(frozen=True)
+class _LeaseRead:
+    root: Path
+    boundary: Path
+    payload: dict[str, Any]
+    sha256: str
+    root_id: tuple[int, int]
+    marker_id: tuple[int, int]
+
+    def verify(self, identity: dict[str, Any], lease: dict[str, Any]) -> None:
+        if (
+            self.sha256 != lease["sha256"]
+            or self.root_id != (identity["rootDevice"], identity["rootInode"])
+            or self.marker_id != (lease["markerDevice"], lease["markerInode"])
+        ):
+            raise HousekeepingError(f"automatic_root_lease_changed:{self.root}")
+
+
+def _valid_lease_pid(pid: object) -> bool:
+    return type(pid) is int and pid > 0
+
+
+def _read_lease(marker: Path, *, temp_root: Path) -> _LeaseRead:
     runtime_root = marker.parent
     if not _chain_is_plain(runtime_root, boundary=temp_root):
         raise ValueError("linked_or_reparse_path")
-    payload = _read_json_object(marker)
-    if payload.get("schemaVersion") != 1:
+    root_stat = runtime_root.lstat()
+    metadata = marker.lstat()
+    if _is_link_or_reparse(metadata) or not stat.S_ISREG(metadata.st_mode):
+        raise HousekeepingError(f"unsafe_lease_marker:{marker}")
+    with plain_reader(marker, metadata) as stream:
+        raw = stream.read()
+    payload = json.loads(raw.decode("utf-8"))
+    if not isinstance(payload, dict) or payload.get("schemaVersion") != 1:
         raise ValueError("invalid_schema")
     if not str(payload.get("owner", "")).startswith("docwen."):
         raise ValueError("foreign_owner")
     if payload.get("root") != str(runtime_root.resolve(strict=True)):
         raise ValueError("root_mismatch")
-    return runtime_root, payload
+    if not _valid_lease_pid(payload.get("pid")):
+        raise HousekeepingError(f"invalid_lease_pid:{marker}")
+    return _LeaseRead(
+        runtime_root,
+        temp_root,
+        payload,
+        _sha256_bytes(raw),
+        (root_stat.st_dev, root_stat.st_ino),
+        (metadata.st_dev, metadata.st_ino),
+    )
 
 
 def _created_at(payload: dict[str, Any]) -> datetime:
@@ -177,7 +237,18 @@ def _lease_markers(temp_root: Path, *, errors: list[dict[str, str]] | None = Non
             if not _is_link_or_reparse(metadata):
                 safe_directories.append(name)
         directories[:] = safe_directories
-        if LEASE_NAME in files:
+        if PRODUCTION_OUTPUT_LEASE in directories + files:
+            # Production output can contain a complete archive retained after
+            # a failed close. Never infer automatic retirement from its age.
+            directories[:] = []
+            try:
+                lease = _snapshot_lease(current_path / PRODUCTION_OUTPUT_LEASE, root=current_path)
+                reason = "owner_process_alive" if _lease_process_alive(lease) else "production_output_requires_review"
+            except (OSError, ValueError) as error:
+                reason = str(error)
+            if errors is not None:
+                errors.append({"path": str(current_path), "reason": reason})
+        elif LEASE_NAME in files:
             markers.append(current_path / LEASE_NAME)
             directories[:] = []
     return sorted(markers, key=lambda path: os.path.normcase(str(path)))
@@ -237,7 +308,10 @@ def cleanup(*, workspace_root: Path, max_age: timedelta, apply: bool, now: datet
     result["skipped"].extend(scan_observations)
     for marker in markers:
         try:
-            runtime_root, payload = _read_lease(marker, temp_root=temp_root)
+            discovered = _read_lease(marker, temp_root=temp_root)
+            runtime_root, payload = discovered.root, discovered.payload
+            if runtime_root == temp_root:
+                raise HousekeepingError(f"managed_root_forbidden:{runtime_root}")
             age = current_time - _created_at(payload)
             if age < max_age:
                 result["skipped"].append({"path": str(runtime_root), "reason": "not_expired"})
@@ -245,6 +319,9 @@ def cleanup(*, workspace_root: Path, max_age: timedelta, apply: bool, now: datet
             if _lease_process_alive(payload):
                 result["skipped"].append({"path": str(runtime_root), "reason": "owner_process_alive"})
                 continue
+            _validate_target_chain(runtime_root, boundary=temp_root)
+            _assert_no_pending_run_recovery(runtime_root)
+            _check_plan_leases(runtime_root, _snapshot_tree(runtime_root), source="lease-policy", discovery=discovered)
             result["eligible"].append(str(runtime_root))
         except (OSError, ValueError, json.JSONDecodeError) as error:
             result["skipped"].append({"path": str(marker.parent), "reason": str(error)})
@@ -354,6 +431,58 @@ def _owned_dangling_link(path: Path, metadata: os.stat_result, lease: dict[str, 
     return {"target": str(target), "rawTarget": raw, "tag": tag, "dangling": True}
 
 
+def _production_identity(lease: object) -> bool:
+    if not isinstance(lease, dict):
+        return False
+    owner, kind = lease.get("owner"), lease.get("kind")
+    return (isinstance(owner, str) and owner.startswith("docwen.release.")) or (
+        isinstance(kind, str) and kind in _PRODUCTION_OWNERS
+    )
+
+
+def _nested_run_record(path: Path, *, recovery: bool = False, qa_text_fixture: bool = False) -> bool:
+    """Distinguish a run at its declared location from copied fixture data."""
+    metadata = os.lstat(_windows_extended_path(path))
+    if _is_link_or_reparse(metadata) or not stat.S_ISREG(metadata.st_mode):
+        return True
+    with plain_reader(path, metadata) as stream:
+        try:
+            record = json.load(stream)
+        except json.JSONDecodeError as error:
+            # A managed recovery is written as a JSON object. Even an empty
+            # file or a prefix of that object may be its only surviving trace.
+            text = error.doc.strip()
+            return not (qa_text_fixture and text and text.isprintable() and not text.startswith(("{", "[")))
+        except (ValueError, RecursionError):
+            return True
+    if _production_identity(record):
+        return True
+    expected = path.parent
+    if recovery:
+        expected /= path.name.removesuffix(".recovery.json")
+        if isinstance(record, dict) and "lease" in record:
+            record = record["lease"]
+        if (
+            not isinstance(record, dict)
+            or record.get("schemaVersion") != 1
+            or not isinstance(record.get("owner"), str)
+            or not record["owner"]
+            or not isinstance(record.get("root"), str)
+            or not Path(record["root"]).is_absolute()
+        ):
+            return True
+        if _production_identity(record):
+            return True
+    return (
+        isinstance(record, dict)
+        and record.get("schemaVersion") == 1
+        and isinstance(record.get("owner"), str)
+        and record["owner"].startswith("docwen.")
+        and isinstance(record.get("root"), str)
+        and Path(record["root"]) == expected
+    )
+
+
 def _snapshot_tree(root: Path) -> dict[str, Any]:
     absolute_root = _absolute(root)
     root_metadata = os.lstat(_windows_extended_path(absolute_root))
@@ -367,7 +496,8 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
     latest_mtime_ns = root_metadata.st_mtime_ns
     reparse_points: list[dict[str, Any]] = []
     lease_marker_paths: list[Path] = []
-    lease_roots: list[Path] = []
+    fixture_markers: list[Path] = []
+    nested_recoveries: list[tuple[Path, dict[str, Any]]] = []
     owned_runs: dict[Path, dict[str, Any]] = {}
 
     def record(kind: str, relative: str, metadata: os.stat_result, extra: str = "") -> None:
@@ -399,27 +529,27 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
         onerror=_raise_walk_error,
     ):
         current_path = _logical_path(current)
-        owned_run = next(
-            (lease for lease_root, lease in owned_runs.items() if _is_within(current_path, lease_root)), None
-        )
-        inside_owned_run = any(
-            lease_root == current_path or lease_root in current_path.parents for lease_root in lease_roots
-        )
-        if not inside_owned_run and LEASE_NAME in directories + files:
-            marker = current_path / LEASE_NAME
-            marker_metadata = os.lstat(_windows_extended_path(marker))
-            if _is_link_or_reparse(marker_metadata) or not stat.S_ISREG(marker_metadata.st_mode):
-                raise HousekeepingError(f"unsafe_lease_marker:{marker}")
-            owned_run = _snapshot_lease(marker, root=absolute_root)
-            owned_runs[current_path] = owned_run
-            inside_owned_run = True
-        if not inside_owned_run:
-            # A grouping directory can contain recovery evidence even when a
-            # child's marker was lost. Inspect names without following links or
-            # trusting record contents; fixtures inside an owned run stay data.
-            for name in sorted(directories + files):
-                if name.endswith(".recovery.json"):
+        owned_run = next((owned_runs[parent] for parent in current_path.parents if parent in owned_runs), None)
+        # A leased parent may contain both fixture data and independently owned runs.
+        names = {os.path.normcase(name) for name in directories + files}
+        if PRODUCTION_OUTPUT_LEASE in names or LEASE_NAME in names:
+            if PRODUCTION_OUTPUT_LEASE in names and LEASE_NAME in names:
+                raise HousekeepingError(f"conflicting_lease_markers:{current_path}")
+            marker = current_path / (PRODUCTION_OUTPUT_LEASE if PRODUCTION_OUTPUT_LEASE in names else LEASE_NAME)
+            if owned_run is not None and marker.name == LEASE_NAME and not _nested_run_record(marker):
+                fixture_markers.append(marker)
+            else:
+                owned_run = _snapshot_lease(marker, root=absolute_root)
+                if _production_identity(owned_run):
+                    _assert_no_pending_run_recovery(current_path)
+                owned_runs[current_path] = owned_run
+                lease_marker_paths.append(marker)
+        # The sibling run has not yet been visited in this top-down walk.
+        for name in names:
+            if name.endswith(".recovery.json"):
+                if owned_run is None:
                     raise HousekeepingError(f"pending_run_recovery:{current_path / name}")
+                nested_recoveries.append((current_path / name, owned_run))
         safe_directories: list[str] = []
         for name in sorted(directories):
             child = current_path / name
@@ -485,13 +615,6 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
                 metadata.st_ctime_ns,
             ):
                 raise HousekeepingError(f"target_changed_during_snapshot:{child}")
-            if name == LEASE_NAME:
-                inside_leased_root = any(
-                    lease_root == current_path or lease_root in current_path.parents for lease_root in lease_roots
-                )
-                if not inside_leased_root:
-                    lease_marker_paths.append(child)
-                    lease_roots.append(current_path)
 
     after_root = os.lstat(_windows_extended_path(absolute_root))
     if (
@@ -510,6 +633,23 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
         raise HousekeepingError(f"target_changed_during_snapshot:{absolute_root}")
 
     leases = [_snapshot_lease(marker, root=absolute_root) for marker in sorted(lease_marker_paths, key=str)]
+    if any(lease != owned_runs[absolute_root / Path(lease["path"]).parent] for lease in leases) or any(
+        _nested_run_record(marker) for marker in fixture_markers
+    ):
+        raise HousekeepingError(f"target_changed_during_snapshot:{absolute_root}")
+    for recovery, parent in nested_recoveries:
+        sibling = owned_runs.get(recovery.parent / recovery.name.removesuffix(".recovery.json"))
+        # Nested pytest data can include plain text with a recovery suffix.
+        # A missing sibling lease cannot establish that exception.
+        qa_text_fixture = (
+            sibling is not None
+            and sibling is not parent
+            and sibling["owner"] == parent["owner"] == "docwen.tools.qa"
+            and sibling["kind"] == parent["kind"] == "pytest-runtime"
+            and sibling["state"] == "retained-failure"
+        )
+        if _nested_run_record(recovery, recovery=True, qa_text_fixture=qa_text_fixture):
+            raise HousekeepingError(f"pending_run_recovery:{recovery}")
     return {
         "bytes": total_bytes,
         "files": file_count,
@@ -526,13 +666,34 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
 
 
 def _snapshot_lease(marker: Path, *, root: Path) -> dict[str, Any]:
-    payload_bytes = marker.read_bytes()
+    metadata = os.lstat(_windows_extended_path(marker))
+    if _is_link_or_reparse(metadata) or not stat.S_ISREG(metadata.st_mode):
+        raise HousekeepingError(f"unsafe_lease_marker:{marker}")
+    with plain_reader(marker, metadata) as stream:
+        payload_bytes = stream.read()
     payload = json.loads(payload_bytes.decode("utf-8"))
     if not isinstance(payload, dict) or payload.get("schemaVersion") != 1:
         raise HousekeepingError(f"invalid_lease_schema:{marker}")
     owner = payload.get("owner")
     if not isinstance(owner, str) or not owner.startswith("docwen."):
         raise HousekeepingError(f"foreign_lease_owner:{marker}")
+    if not _valid_lease_pid(payload.get("pid")):
+        raise HousekeepingError(f"invalid_lease_pid:{marker}")
+    is_output = marker.name == PRODUCTION_OUTPUT_LEASE
+    if is_output or _production_identity(payload):
+        kind = payload.get("kind")
+        allowed_states = ("active", "retained-cleanup-failure") if is_output else STATES
+        if (
+            not isinstance(kind, str)
+            or _PRODUCTION_OWNERS.get(kind) != owner
+            or (kind == PRODUCTION_OUTPUT_KIND) != is_output
+            or metadata.st_nlink != 1
+            or not isinstance(payload.get("state"), str)
+            or payload["state"] not in allowed_states
+        ):
+            role = "output" if is_output else "work"
+            raise HousekeepingError(f"invalid_production_{role}_lease:{marker}")
+        _created_at(payload)
     lease_root = marker.parent.resolve(strict=True)
     if payload.get("root") != str(lease_root):
         raise HousekeepingError(f"lease_root_mismatch:{marker}")
@@ -541,6 +702,8 @@ def _snapshot_lease(marker: Path, *, root: Path) -> dict[str, Any]:
     return {
         "path": str(marker.relative_to(root)).replace(os.sep, "/"),
         "sha256": _sha256_bytes(payload_bytes),
+        "markerDevice": metadata.st_dev,
+        "markerInode": metadata.st_ino,
         "owner": owner,
         "kind": payload.get("kind"),
         "pid": payload.get("pid"),
@@ -582,13 +745,11 @@ def _openclaw_failure_boundary(target: Path, *, workspace: Path) -> Path | None:
     metadata = marker.lstat()
     if not stat.S_ISREG(metadata.st_mode) or _is_link_or_reparse(metadata):
         raise HousekeepingError(f"openclaw_failure_plain_lease_required:{target}")
-    _, lease = _read_lease(marker, temp_root=acceptance)
+    lease = _read_lease(marker, temp_root=acceptance).payload
     if (
         lease.get("owner") != "docwen.openclaw.release"
         or lease.get("kind") != "openclaw-release-work"
         or lease.get("state") not in {"retained-failure", "retained-cleanup-failure"}
-        or type(lease.get("pid")) is not int
-        or lease["pid"] <= 0
     ):
         raise HousekeepingError(f"openclaw_failure_lease_required:{target}")
     if os.name == "nt" and not re.fullmatch(r"windows-filetime:[0-9a-f]{16}", str(lease.get("processIdentity"))):
@@ -637,9 +798,18 @@ def _classify_target(
     if _is_within(absolute_target, repository_root):
         if not clean_dependencies or absolute_target.name not in DEPENDENCY_DIRECTORY_NAMES:
             raise HousekeepingError(f"repository_target_requires_clean_deps:{absolute_target}")
-        if absolute_target == repository_root:
-            raise HousekeepingError(f"repository_root_forbidden:{absolute_target}")
-        return "clean-deps", repository_root
+        repository = next((parent for parent in absolute_target.parents if parent.parent == repository_root), None)
+        if repository is None or repository not in registered_repositories(workspace):
+            raise HousekeepingError(f"unregistered_repository_dependency:{absolute_target}")
+        try:
+            git_metadata = (repository / ".git").lstat()
+        except FileNotFoundError as error:
+            raise HousekeepingError(f"repository_checkout_required:{repository}") from error
+        if _is_link_or_reparse(git_metadata) or not (
+            stat.S_ISDIR(git_metadata.st_mode) or stat.S_ISREG(git_metadata.st_mode)
+        ):
+            raise HousekeepingError(f"repository_checkout_required:{repository}")
+        return "clean-deps", repository
     for managed_root in _managed_roots(workspace):
         if _is_within(absolute_target, managed_root):
             if absolute_target == managed_root:
@@ -659,6 +829,35 @@ def _validate_target_chain(target: Path, *, boundary: Path) -> None:
         raise HousekeepingError(f"target_missing:{target}")
     if not _chain_is_plain(target, boundary=boundary):
         raise HousekeepingError(f"target_chain_linked_or_reparse:{target}")
+    # A child-only snapshot cannot bind an ancestor's marker or recovery hold.
+    for parent in target.parents:
+        if parent != boundary:
+            _assert_no_pending_run_recovery(parent)
+        marker = parent / PRODUCTION_OUTPUT_LEASE
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise HousekeepingError(f"production_output_subtree:{target}:{marker}")
+        work_marker = parent / LEASE_NAME
+        try:
+            work_marker.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            try:
+                lease = _snapshot_lease(work_marker, root=parent)
+            except (OSError, ValueError, RecursionError) as error:
+                raise HousekeepingError(f"invalid_ancestor_lease:{work_marker}:{error}") from error
+            if _production_identity(lease):
+                raise HousekeepingError(f"production_work_subtree:{target}:{work_marker}")
+            if _lease_process_alive(lease):
+                raise HousekeepingError(f"lease_process_alive:{parent}:{lease['pid']}")
+            if _manual_hold(lease):
+                raise HousekeepingError(f"manual_retention_held:{parent}")
+        if parent == boundary:
+            break
 
 
 def _assert_no_pending_run_recovery(root: Path) -> None:
@@ -674,12 +873,45 @@ def _assert_no_pending_run_recovery(root: Path) -> None:
     raise HousekeepingError(f"pending_run_recovery:{recovery}")
 
 
+def _manual_hold(lease: dict[str, Any]) -> bool:
+    return str(lease.get("state")).strip().casefold() == "retained-manual"
+
+
+def _check_plan_leases(
+    target: Path, identity: dict[str, Any], *, source: str, discovery: _LeaseRead | None = None
+) -> None:
+    leases = identity["leases"]
+    if source == "lease-policy":
+        roots = [lease for lease in leases if lease["path"] == LEASE_NAME]
+        if len(roots) != 1:
+            raise HousekeepingError(f"automatic_root_lease_missing:{target}")
+        if discovery is not None:
+            discovery.verify(identity, roots[0])
+        # Even a self-consistent saved snapshot cannot authorize automatic
+        # removal of an intentional hold. Recheck the live marker after scanning.
+        _read_lease(target / LEASE_NAME, temp_root=target).verify(identity, roots[0])
+    for lease in leases:
+        if "/" in lease["path"] and _snapshot_lease(target / lease["path"], root=target) != lease:
+            raise HousekeepingError(f"nested_lease_changed:{target}:{lease['path']}")
+        if _lease_process_alive(lease):
+            raise HousekeepingError(f"lease_process_alive:{target}:{lease.get('pid')}")
+    for lease in leases:
+        if (source == "lease-policy" or lease["path"] != LEASE_NAME) and _manual_hold(lease):
+            raise HousekeepingError(f"manual_retention_held:{target}")
+        if source == "lease-policy" and lease["kind"] in _REVIEW_OUTPUTS:
+            raise HousekeepingError(f"production_output_requires_review:{target}")
+        if lease["kind"] == "macos-candidate" and (source != "explicit" or lease["path"] != LEASE_NAME):
+            raise HousekeepingError(f"production_candidate_requires_exact_target:{target}")
+        if source == "lease-policy" and _production_identity(lease) and lease["path"] != LEASE_NAME:
+            raise HousekeepingError(f"nested_production_work_requires_review:{target}")
+
+
 def _entry_for_target(
     target: Path,
     *,
     workspace: Path,
     reason: str,
-    source: str | None = None,
+    discovery: _LeaseRead | None = None,
     clean_dependencies: bool = False,
 ) -> dict[str, Any]:
     normalized_reason = reason.strip()
@@ -690,16 +922,16 @@ def _entry_for_target(
         workspace=workspace,
         clean_dependencies=clean_dependencies,
     )
-    if source is None:
-        source = classified_source
+    source = "lease-policy" if discovery is not None else classified_source
     absolute_target = _absolute(target)
     _validate_target_chain(absolute_target, boundary=boundary)
     _assert_no_pending_run_recovery(absolute_target)
     print(f"[housekeeping] scan: {absolute_target}", file=sys.stderr)
     identity = _snapshot_tree(absolute_target)
-    for lease in identity["leases"]:
-        if _lease_process_alive(lease):
-            raise HousekeepingError(f"lease_process_alive:{absolute_target}:{lease.get('pid')}")
+    _check_plan_leases(absolute_target, identity, source=source, discovery=discovery)
+    # An ancestor can acquire a lease during a long content scan without
+    # changing a single byte or timestamp in the selected subtree.
+    _validate_target_chain(absolute_target, boundary=boundary)
     return {
         "path": str(absolute_target),
         "source": source,
@@ -737,6 +969,67 @@ def _bypass_observations(workspace: Path) -> list[dict[str, Any]]:
     return observations
 
 
+def _pending_apply_targets(workspace: Path) -> Iterator[tuple[Path, Path]]:
+    """Search the same plain diagnostics subtree accepted by save_plan and apply_saved_plan."""
+    root = _diagnostics_root(workspace)
+    try:
+        root.lstat()
+    except FileNotFoundError:
+        return
+    directories = [root]
+    while directories:
+        directory = directories.pop()
+        if not _chain_is_plain(directory, boundary=workspace):
+            raise HousekeepingError(f"unsafe_progress_directory:{directory}")
+        with os.scandir(directory) as entries:
+            for item in entries:
+                metadata = item.stat(follow_symlinks=False)
+                path = Path(item.path)
+                if _is_link_or_reparse(metadata):
+                    raise HousekeepingError(f"linked_diagnostics_entry:{path}")
+                if stat.S_ISDIR(metadata.st_mode):
+                    directories.append(path)
+                    continue
+                if not os.path.normcase(item.name).endswith((".progress.json", ".progress.json.tmp")):
+                    continue
+                _validate_plan_path(path, workspace=workspace, must_exist=True)
+                # Windows DirEntry.stat omits the file ID and link count.
+                metadata = path.lstat()
+                if metadata.st_nlink != 1:
+                    raise HousekeepingError(f"linked_apply_progress:{path}")
+                with plain_reader(path, metadata) as stream:
+                    journal = json.load(stream)
+                if not isinstance(journal, dict):
+                    raise HousekeepingError(f"invalid_apply_progress:{path}")
+                if journal.get("schema") != "docwen.housekeeping-progress.v1":
+                    continue
+                if "pending" not in journal:
+                    raise HousekeepingError(f"invalid_apply_progress:{path}")
+                pending = journal["pending"]
+                if pending is None:
+                    continue
+                target = pending.get("path") if isinstance(pending, dict) else None
+                if not isinstance(target, str) or not Path(target).is_absolute():
+                    raise HousekeepingError(f"invalid_pending_target:{path}")
+                yield path, _absolute(Path(target))
+
+
+def _overlaps_pending(target: Path, pending: Path) -> bool:
+    # Compare path components without resolving (possibly absent) recovery evidence.
+    return target.is_relative_to(pending) or pending.is_relative_to(target)
+
+
+def _assert_no_pending_apply(
+    workspace: Path, targets: Sequence[Path], *, reason: str = "previous_apply_outcome_unconfirmed_review_journal"
+) -> None:
+    if not targets:
+        return
+    candidates = tuple(_absolute(target) for target in targets)
+    for progress, pending in _pending_apply_targets(workspace):
+        if any(_overlaps_pending(target, pending) for target in candidates):
+            raise HousekeepingError(f"{reason}:{progress}")
+
+
 def _automatic_lease_candidates(
     *,
     workspace: Path,
@@ -744,19 +1037,13 @@ def _automatic_lease_candidates(
     failure_ttl: timedelta,
     failure_max_per_kind: int,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    discovered: list[tuple[Path, dict[str, Any], Path]] = []
+    discovered: list[_LeaseRead] = []
     skipped: list[dict[str, str]] = []
-    pending_targets: set[str] = set()
-    for progress in (workspace / "diagnostics").glob("*.progress.json"):
-        try:
-            _validate_plan_path(progress, workspace=workspace, must_exist=True)
-            record = _read_json_object(progress)
-            if record.get("schema") == "docwen.housekeeping-progress.v1" and record.get("pending"):
-                pending_targets.add(os.path.normcase(str(record["pending"]["path"])))
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            # An unreadable progress record may contain a prior refusal. Do not
-            # create a fresh automatic plan that bypasses that unknown outcome.
-            return [], [{"path": str(progress), "reason": f"unreadable_apply_progress:{error}"}]
+    try:
+        pending_targets = {target for _, target in _pending_apply_targets(workspace)}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        # A prior refusal cannot be ruled out when the inventory is incomplete.
+        return [], [{"path": str(_diagnostics_root(workspace)), "reason": f"unreadable_apply_progress:{error}"}]
     for managed_root in _managed_roots(workspace):
         if not managed_root.exists():
             continue
@@ -767,30 +1054,35 @@ def _automatic_lease_candidates(
         skipped.extend(scan_errors)
         for marker in markers:
             try:
-                leased_root, payload = _read_lease(marker, temp_root=managed_root)
-                discovered.append((leased_root, payload, managed_root))
+                candidate = _read_lease(marker, temp_root=managed_root)
+                _created_at(candidate.payload)
+                discovered.append(candidate)
             except (OSError, ValueError, json.JSONDecodeError) as error:
                 skipped.append({"path": str(marker.parent), "reason": str(error)})
 
-    failure_groups: dict[str, list[tuple[Path, dict[str, Any], Path]]] = {}
+    failure_groups: dict[str, list[_LeaseRead]] = {}
     for candidate in discovered:
-        state = str(candidate[1].get("state") or "").strip().casefold()
+        state = str(candidate.payload.get("state") or "").strip().casefold()
         if state in FAILURE_STATES or state in ABANDONED_STATES:
-            kind = str(candidate[1].get("kind") or candidate[1].get("owner") or "unknown")
+            kind = str(candidate.payload.get("kind") or candidate.payload.get("owner") or "unknown")
             failure_groups.setdefault(kind, []).append(candidate)
     failure_rank: dict[str, int] = {}
     for candidates in failure_groups.values():
-        candidates.sort(key=lambda item: _created_at(item[1]), reverse=True)
-        for rank, (path, _, _) in enumerate(candidates):
-            failure_rank[os.path.normcase(str(path))] = rank
+        candidates.sort(key=lambda item: _created_at(item.payload), reverse=True)
+        for rank, candidate in enumerate(candidates):
+            failure_rank[os.path.normcase(str(candidate.root))] = rank
 
     entries: list[dict[str, Any]] = []
-    for leased_root, payload, managed_root in discovered:
-        if os.path.normcase(str(leased_root)) in pending_targets:
+    for candidate in discovered:
+        leased_root, payload = candidate.root, candidate.payload
+        if any(_overlaps_pending(leased_root, pending) for pending in pending_targets):
             skipped.append({"path": str(leased_root), "reason": "previous_apply_outcome_unconfirmed"})
             continue
         if _lease_process_alive(payload):
             skipped.append({"path": str(leased_root), "reason": "owner_process_alive"})
+            continue
+        if payload.get("kind") in _REVIEW_OUTPUTS:
+            skipped.append({"path": str(leased_root), "reason": "production_output_requires_review"})
             continue
         if payload.get("state") == "retained-manual":
             skipped.append(
@@ -816,7 +1108,7 @@ def _automatic_lease_candidates(
                 leased_root,
                 workspace=workspace,
                 reason=str(decision["reason"]),
-                source="lease-policy",
+                discovery=candidate,
             )
         except (OSError, ValueError) as error:
             # An automatic sweep must preserve rejected roots and report the
@@ -824,7 +1116,7 @@ def _automatic_lease_candidates(
             # or preventing unrelated, safely owned QA runs from starting.
             skipped.append({"path": str(leased_root), "reason": str(error)})
             continue
-        entry["allowedBoundary"] = str(_absolute(managed_root))
+        entry["allowedBoundary"] = str(_absolute(candidate.boundary))
         entries.append(entry)
     return entries, skipped
 
@@ -897,6 +1189,7 @@ def create_plan(
     if explicit_targets or clean_dependency_targets:
         if explicit_targets and (reason is None or not reason.strip()):
             raise HousekeepingError("explicit_target_reason_required")
+        _assert_no_pending_apply(workspace, (*explicit_targets, *clean_dependency_targets))
         entries.extend(
             _entry_for_target(target, workspace=workspace, reason=str(reason), clean_dependencies=False)
             for target in explicit_targets
@@ -954,6 +1247,8 @@ def create_plan(
 
 def observation_action(reason: str) -> str:
     """Explain a refusal without weakening its boundary or mutating a lease."""
+    if "production_output_requires_review" in reason:
+        return "Preserve production output and publication records until the release owner verifies their disposition."
     if "run_recovery" in reason:
         return "Preserve the run and its sibling recovery record; reconcile them manually before retiring either."
     if "apply_progress" in reason or "apply_outcome" in reason:
@@ -1034,8 +1329,16 @@ def _revalidate_entry(entry: dict[str, Any], *, workspace: Path) -> dict[str, An
     clean_dependencies = source == "clean-deps"
     if source == "published-candidate":
         receipt = Path(str(entry.get("publicationReceipt", "")))
-        boundary = _published_candidate_boundary(path, workspace=workspace, receipt=receipt)
-        if _sha256_bytes(receipt.read_bytes()) != entry.get("publicationReceiptSha256"):
+        boundary, receipt_sha256, receipt_identity = _published_candidate_boundary(
+            path,
+            workspace=workspace,
+            receipt=receipt,
+            artifact_id=entry.get("artifactId"),
+            artifact_digest=entry.get("artifactDigest"),
+        )
+        if receipt_sha256 != entry.get("publicationReceiptSha256") or receipt_identity != entry.get(
+            "publicationReceiptIdentity"
+        ):
             raise HousekeepingError("publication_receipt_changed")
         classified_source = source
     else:
@@ -1057,9 +1360,8 @@ def _revalidate_entry(entry: dict[str, Any], *, workspace: Path) -> dict[str, An
         _bind_recycle_payload(current_identity, path)
     if current_identity != entry.get("identity"):
         raise HousekeepingError(f"target_identity_changed:{path}")
-    for lease in current_identity["leases"]:
-        if _lease_process_alive(lease):
-            raise HousekeepingError(f"lease_process_alive:{path}:{lease.get('pid')}")
+    _check_plan_leases(path, current_identity, source=source)
+    _validate_target_chain(path, boundary=boundary)
     return current_identity
 
 
@@ -1078,54 +1380,237 @@ def _unmount_entry_short_drives(entry: dict[str, Any]) -> None:
             raise HousekeepingError(str(error)) from error
 
 
-def _published_candidate_boundary(target: Path, *, workspace: Path, receipt: Path) -> Path:
+def _publication_owner() -> dict[str, str]:
+    # Only an explicitly configured local adapter can speak for consumers.
+    # Neither a plan nor an artifact may select the executable.
+    script = Path(os.environ.get("DOCWEN_PUBLICATION_GUARD", ""))
+    if (
+        not script.is_absolute()
+        or script.suffix != ".mjs"
+        or not _chain_is_plain(script, boundary=Path(script.anchor))
+        or not script.is_file()
+        or script.stat().st_nlink != 1
+    ):
+        raise HousekeepingError("publication_consumer_owner_required")
+    return {"path": str(script), "sha256": _sha256_bytes(script.read_bytes())}
+
+
+def _publication_recovery(target: Path, receipt: Path) -> None:
+    workspace = target.parent.parent
+    if not is_governed_workspace_root(workspace):
+        raise HousekeepingError("publication_workspace_unconfirmed")
+    _assert_no_pending_run_recovery(target)
+    for marker in (
+        target.parent / LEASE_NAME,
+        target.parent / ".docwen-temp-lease.next",
+        workspace / LEASE_NAME,
+        workspace / ".docwen-temp-lease.next",
+        receipt.parent / LEASE_NAME,
+        receipt.parent / ".docwen-temp-lease.next",
+        target.with_name(target.name + ".lease.json"),
+        receipt.with_suffix(".next"),
+    ):
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            continue
+        raise HousekeepingError(f"publication_candidate_still_owned:{marker}")
+    # A previous interrupted apply may be under another plan name.
+    _assert_no_pending_apply(workspace, (target,), reason="publication_recovery_pending")
+
+
+def _publication_receipt(receipt: Path) -> tuple[bytes, dict[str, int]]:
+    metadata = receipt.lstat()
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1 or _is_link_or_reparse(metadata):
+        raise HousekeepingError("publication_receipt_not_plain")
+    with plain_reader(receipt, metadata) as stream:
+        content = stream.read()
+    return content, {"device": metadata.st_dev, "inode": metadata.st_ino, "mtimeNs": metadata.st_mtime_ns}
+
+
+@contextmanager
+def _publication_guard(entry: dict[str, Any]) -> Iterator[subprocess.Popen[bytes]]:
+    """Keep the native catalog reservation alive through the plan write or disposition."""
+    owner = _publication_owner()
+    if owner != entry.get("publicationOwner"):
+        raise HousekeepingError("publication_consumer_owner_changed")
+    target, receipt = Path(entry["path"]), Path(entry["publicationReceipt"])
+    request = _canonical_json(
+        {
+            key: entry[key]
+            for key in (
+                "path",
+                "publicationReceipt",
+                "publicationReceiptSha256",
+                "artifactId",
+                "artifactDigest",
+                "publicationOwner",
+            )
+        }
+    )
+    with subprocess.Popen(
+        ["node", owner["path"]],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    ) as guard:
+        assert guard.stdin
+        timer = threading.Timer(90, guard.kill)
+        timer.start()
+        try:
+            guard.stdin.write(request + b"\n")
+            guard.stdin.flush()
+            assert guard.stdout
+            response = guard.stdout.readline(128)
+            timer.cancel()
+            if response != b"held " + _sha256_bytes(request).encode("ascii") + b"\n" or guard.poll() is not None:
+                raise HousekeepingError("publication_consumer_active_or_unconfirmed")
+            _publication_recovery(target, receipt)
+            raw, identity = _publication_receipt(receipt)
+            if (
+                identity != entry["publicationReceiptIdentity"]
+                or _sha256_bytes(raw) != entry["publicationReceiptSha256"]
+                or guard.poll() is not None
+            ):
+                raise HousekeepingError("publication_binding_changed")
+            yield guard
+        finally:
+            timer.cancel()
+            guard.stdin.close()
+            try:
+                guard.wait(timeout=15)
+            except subprocess.TimeoutExpired as error:
+                guard.kill()
+                raise HousekeepingError("publication_guard_release_unconfirmed") from error
+        if guard.returncode:
+            raise HousekeepingError("publication_guard_release_unconfirmed")
+
+
+def _verify_public_readback(state: dict[str, Any], producer: dict[str, Any]) -> None:
+    """Distinguish the anonymous v3 byte readback from a publish checkpoint."""
+    creation = state.get("draftCreationId")
+    basis = state.get("creationBasis")
+    if (
+        state.get("downloadAccess") != "anonymous"
+        or not isinstance(creation, str)
+        or not re.fullmatch("[0-9a-f]{32}", creation)
+        or basis not in ("created", "observed")
+    ):
+        raise HousekeepingError("publication_readback_incomplete")
+    if state["artifactId"] == producer["artifactId"] or state["artifactDigest"] == producer["artifactDigest"]:
+        raise HousekeepingError("publication_artifact_identity_conflict")
+    # A standalone verify observes the public release without acceptance
+    # arguments. A bound recheck of an existing release can also be observed.
+    if basis == "observed" and "acceptanceArtifactId" not in state and "acceptanceArtifactDigest" not in state:
+        return
+    acceptance = state.get("acceptanceArtifactId")
+    digest = state.get("acceptanceArtifactDigest")
+    if (
+        type(acceptance) is not int
+        or acceptance <= 0
+        or acceptance in (state["artifactId"], producer["artifactId"])
+        or not isinstance(digest, str)
+        or not re.fullmatch("sha256:[0-9a-f]{64}", digest)
+        or digest in (state["artifactDigest"], producer["artifactDigest"])
+    ):
+        raise HousekeepingError("publication_acceptance_identity_invalid")
+
+
+def _published_candidate_boundary(
+    target: Path, *, workspace: Path, receipt: Path, artifact_id: object, artifact_digest: object
+) -> tuple[Path, str, dict[str, int]]:
     boundary = workspace / "artifacts"
     if target.parent != boundary or receipt.parent != workspace / "acceptance":
         raise HousekeepingError("publication_closeout_boundary_mismatch")
     _validate_target_chain(target, boundary=workspace)
     if not _chain_is_plain(receipt, boundary=workspace):
         raise HousekeepingError("publication_receipt_not_plain")
-    state = _read_json_object(receipt)
+    from scripts.release.publication_contract import (
+        MANIFEST_NAME,
+        SCHEMA,
+        SOURCE_ROOT,
+        PublicationError,
+        file_identity,
+        parse_object,
+        publication_assets,
+        verify_inventory,
+    )
+
+    _publication_recovery(target, receipt)
+    receipt_bytes, receipt_identity = _publication_receipt(receipt)
+    state = parse_object(receipt_bytes)
     if state.get("schema") != "docwen-publication-progress-v1" or state.get("stage") != "verified":
         raise HousekeepingError("publication_not_verified")
-    if state.get("pending") is not None or not state.get("releaseId") or state.get("provenance") != "verified":
+    release_id = state.get("releaseId")
+    if (
+        "pending" not in state
+        or state["pending"] is not None
+        or type(artifact_id) is not int
+        or artifact_id <= 0
+        or not isinstance(artifact_digest, str)
+        or not re.fullmatch("sha256:[0-9a-f]{64}", artifact_digest)
+        or type(state.get("artifactId")) is not int
+        or state["artifactId"] != artifact_id
+        or state.get("artifactDigest") != artifact_digest
+        or type(release_id) is not int
+        or release_id <= 0
+        or state.get("provenance") != "verified"
+    ):
         raise HousekeepingError("publication_identity_incomplete")
     assets = state.get("assets")
-    from scripts.release.publication_contract import CHECKSUM_NAME, PublicationError, package_names
-
-    try:
-        expected_assets = {*package_names(str(state.get("version", ""))), CHECKSUM_NAME}
-    except PublicationError as error:
-        raise HousekeepingError("publication_inventory_incomplete") from error
-    if not isinstance(assets, dict) or set(assets) != expected_assets:
+    if not isinstance(assets, dict) or MANIFEST_NAME in assets or not state.get("version"):
         raise HousekeepingError("publication_inventory_incomplete")
-    if {p.name for p in target.iterdir()} != set(assets) | {"candidate.json"}:
-        raise HousekeepingError("publication_local_inventory_changed")
-    for name, identity in {**assets, "candidate.json": {"sha256": state.get("manifestSha256")}}.items():
-        file = target / name
-        if file.parent != target or not file.is_file() or not _chain_is_plain(file, boundary=target):
+    files = list(target.iterdir())
+    if {p.name for p in files} != set(assets) | {MANIFEST_NAME}:
+        raise HousekeepingError("publication_inventory_incomplete")
+    for file in files:
+        if not _chain_is_plain(file, boundary=target) or not file.is_file() or file.stat().st_nlink != 1:
             raise HousekeepingError("publication_asset_not_plain")
-        if "bytes" in identity and file.stat().st_size != identity["bytes"]:
+    # Authenticate the original manifest before choosing its inventory contract.
+    if file_identity(target / MANIFEST_NAME)["sha256"] != state.get("manifestSha256"):
+        raise HousekeepingError("publication_asset_changed")
+    try:
+        manifest = verify_inventory(
+            target,
+            repository=state["repository"],
+            version=state["version"],
+            commit=state["sourceCommit"],
+            source=SOURCE_ROOT,
+        )
+    except (PublicationError, KeyError, TypeError, ValueError) as exc:
+        raise HousekeepingError("publication_asset_changed") from exc
+    if manifest["schema"] == SCHEMA:
+        _verify_public_readback(state, manifest["client"]["producer"])
+    ids: set[int] = set()
+    for name, identity in publication_assets(target, manifest).items():
+        record = assets[name]
+        asset_id = record.get("id") if isinstance(record, dict) else None
+        if type(asset_id) is not int or asset_id <= 0 or asset_id in ids:
+            raise HousekeepingError("publication_identity_incomplete")
+        ids.add(asset_id)
+        if record != {"id": asset_id, **identity} or type(record["bytes"]) is not int:
             raise HousekeepingError("publication_asset_changed")
-        with file.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if digest != identity.get("sha256"):
-            raise HousekeepingError("publication_asset_changed")
-    return boundary
+    return boundary, _sha256_bytes(receipt_bytes), receipt_identity
 
 
-def plan_published_candidate(directory: Path, receipt: Path) -> Path | None:
+def plan_published_candidate(
+    directory: Path, receipt: Path, *, expected_artifact_id: int, expected_artifact_digest: str
+) -> Path | None:
     """Plan retirement only for a verified local publication; never delete on publish."""
     target, receipt = _absolute(directory), _absolute(receipt)
     workspace = target.parent.parent
     # Hosted CI artifacts are owned by the runner, not this workspace lifecycle.
     if target.parent.name != "artifacts" or not is_governed_workspace_root(workspace):
         return None
-    boundary = _published_candidate_boundary(target, workspace=workspace, receipt=receipt)
+    boundary, receipt_sha256, receipt_identity = _published_candidate_boundary(
+        target,
+        workspace=workspace,
+        receipt=receipt,
+        artifact_id=expected_artifact_id,
+        artifact_digest=expected_artifact_digest,
+    )
     print(f"[housekeeping] scan: {target}", file=sys.stderr)
     identity = _snapshot_tree(target)
-    if any(_lease_process_alive(lease) for lease in identity["leases"]):
-        raise HousekeepingError("publication_candidate_still_owned")
     if os.name == "nt":
         _bind_recycle_payload(identity, target)
     plan = {
@@ -1142,13 +1627,18 @@ def plan_published_candidate(directory: Path, receipt: Path) -> Path | None:
                 "reason": "immutable_publication_verified",
                 "identity": identity,
                 "publicationReceipt": str(receipt),
-                "publicationReceiptSha256": _sha256_bytes(receipt.read_bytes()),
+                "artifactId": expected_artifact_id,
+                "artifactDigest": expected_artifact_digest,
+                "publicationOwner": _publication_owner(),
+                "publicationReceiptSha256": receipt_sha256,
+                "publicationReceiptIdentity": receipt_identity,
             }
         ],
     }
     plan["planFingerprint"] = _plan_fingerprint(plan)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    return save_plan(plan, workspace / "diagnostics" / f"publication-closeout-{stamp}.json")
+    with _publication_guard(plan["entries"][0]):
+        return save_plan(plan, workspace / "diagnostics" / f"publication-closeout-{stamp}.json")
 
 
 def apply_saved_plan(plan_path: Path, *, workspace_root: Path) -> dict[str, Any]:
@@ -1164,12 +1654,14 @@ def apply_saved_plan(plan_path: Path, *, workspace_root: Path) -> dict[str, Any]
     lock = workspace / "diagnostics" / "housekeeping-apply.lock"
     for path in (progress, lock):
         _validate_plan_path(path, workspace=workspace, must_exist=path.exists() or path.is_symlink())
-    with exclusive_apply(lock):
+    with exclusive_apply(lock), ExitStack() as guards:
         journal = ApplyJournal(progress, str(plan["planFingerprint"]))
-        return _apply_with_journal(plan, plan_path=plan_path, journal=journal)
+        return _apply_with_journal(plan, plan_path=plan_path, journal=journal, guards=guards)
 
 
-def _apply_with_journal(plan: dict[str, Any], *, plan_path: Path, journal: ApplyJournal) -> dict[str, Any]:
+def _apply_with_journal(
+    plan: dict[str, Any], *, plan_path: Path, journal: ApplyJournal, guards: ExitStack
+) -> dict[str, Any]:
     disposition = plan.get("disposition", "delete")
     if disposition not in {"delete", "recycle"}:
         raise HousekeepingError("unsupported_disposition")
@@ -1179,6 +1671,10 @@ def _apply_with_journal(plan: dict[str, Any], *, plan_path: Path, journal: Apply
     entries = plan.get("entries")
     if not isinstance(entries, list):
         raise HousekeepingError("plan_entries_must_be_list")
+    if any(entry.get("source") == "published-candidate" for entry in entries) and (
+        len(entries) != 1 or (os.name == "nt" and disposition != "recycle")
+    ):
+        raise HousekeepingError("publication_closeout_scope_mismatch")
     if (
         os.name == "nt"
         and disposition != "recycle"
@@ -1226,6 +1722,12 @@ def _apply_with_journal(plan: dict[str, Any], *, plan_path: Path, journal: Apply
     remaining = entries[len(completed) :]
     if journal.payload.get("pending") is not None:
         raise HousekeepingError(f"previous_apply_outcome_unconfirmed_review_journal:{journal.path}")
+    # A different plan may have failed since this plan was saved. Check all
+    # outstanding targets under exclusive_apply before the first mutation.
+    # Published candidates already perform this check under their native guard.
+    _assert_no_pending_apply(
+        workspace, [Path(entry["path"]) for entry in remaining if entry["source"] != "published-candidate"]
+    )
     for index, entry in enumerate(remaining, start=len(completed) + 1):
         if not isinstance(entry, dict):
             raise HousekeepingError("plan_entry_must_be_object")
@@ -1233,8 +1735,17 @@ def _apply_with_journal(plan: dict[str, Any], *, plan_path: Path, journal: Apply
         _revalidate_entry(entry, workspace=workspace)
     for index, entry in enumerate(remaining, start=len(completed) + 1):
         print(f"[housekeeping] apply {index}/{len(entries)}: {entry['path']}", file=sys.stderr)
-        _revalidate_entry(entry, workspace=workspace)
         path = _absolute(Path(str(entry["path"])))
+        if entry["source"] == "published-candidate":
+            # The handshake can wait for another owner. Its preflight snapshot
+            # cannot authorize the target that exists after that wait.
+            guard = guards.enter_context(_publication_guard(entry))
+            _revalidate_entry(entry, workspace=workspace)
+            _publication_recovery(path, Path(entry["publicationReceipt"]))
+            if guard.poll() is not None:
+                raise HousekeepingError("publication_consumer_active_or_unconfirmed")
+        else:
+            _revalidate_entry(entry, workspace=workspace)
         journal.begin(path)
         try:
             _unmount_entry_short_drives(entry)

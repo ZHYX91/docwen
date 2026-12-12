@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -11,6 +13,8 @@ from jsonschema.exceptions import ValidationError
 pytestmark = pytest.mark.contract
 
 EXPECTED_SEMANTIC_CODES = {
+    "markdown_resource_requests": {"token_digest_mismatch", "definition_range_invalid"},
+    "markdown_resource_bindings": {"analysis_digest_mismatch", "binding_kind_invalid"},
     "bundle": {
         "dangling_entry",
         "dangling_relation",
@@ -51,6 +55,9 @@ EXPECTED_SEMANTIC_CODES = {
         "duplicate_input_logical_path",
         "duplicate_request_id",
         "duplicate_task_id",
+        "duplicate_plan_id",
+        "plan_capability_mismatch",
+        "unknown_execute_plan",
         "input_slot_cardinality_mismatch",
         "input_slot_kind_mismatch",
         "input_slot_media_type_mismatch",
@@ -84,9 +91,9 @@ def test_machine_protocol_v2_contract_set_is_conformant() -> None:
 
     summary = validator.validate_contract_set(contracts_root)
 
-    assert summary.schemas == 9
-    assert summary.valid_fixtures == 21
-    assert summary.invalid_fixtures == 73
+    assert summary.schemas == 11
+    assert summary.valid_fixtures == 28
+    assert summary.invalid_fixtures == 84
     manifest = validator_json(contracts_root / "conformance-manifest.json")
     assert {(record["name"], record["id"], record["path"]) for record in manifest["schemas"]} == {
         (
@@ -103,6 +110,16 @@ def test_machine_protocol_v2_contract_set_is_conformant() -> None:
             "machine_diagnostic_evidence",
             "urn:docwen:schema:machine-diagnostic-evidence:v1",
             "schemas/docwen.machine.diagnostic_evidence.v1.schema.json",
+        ),
+        (
+            "markdown_resource_requests",
+            "urn:docwen:schema:markdown-resource-requests:v1",
+            "schemas/docwen.markdown_resource_requests.v1.schema.json",
+        ),
+        (
+            "markdown_resource_bindings",
+            "urn:docwen:schema:markdown-resource-bindings:v1",
+            "schemas/docwen.markdown_resource_bindings.v1.schema.json",
         ),
         (
             "numbering_export_plan",
@@ -135,6 +152,29 @@ def test_machine_protocol_v2_contract_set_is_conformant() -> None:
             "schemas/docwen.semantic_bibliography.v1.schema.json",
         ),
     }
+
+
+def test_markdown_vectors_bind_exact_file_bytes_and_only_known_analyses(tmp_path: Path) -> None:
+    validator = _load_validator_module()
+    root = tmp_path / "contracts"
+    for directory in ("schemas", "fixtures"):
+        shutil.copytree(validator.DEFAULT_CONTRACTS_ROOT / directory, root / directory)
+    manifest = validator_json(validator.DEFAULT_CONTRACTS_ROOT / "conformance-manifest.json")
+    manifest["fixtures"].reverse()
+    inventory = root / "conformance-manifest.json"
+    inventory.write_text(json.dumps(manifest), encoding="utf-8")
+    validator.validate_contract_set(root)
+    analysis = root / "fixtures/valid/markdown-resource-requests.json"
+    original = analysis.read_bytes()
+    analysis.write_bytes(original + b"\n")
+    with pytest.raises(AssertionError, match="non-canonical"):
+        validator.validate_contract_set(root)
+    analysis.write_bytes(original)
+    binding = next(row for row in manifest["fixtures"] if row.get("analysis"))
+    binding["analysis"] = "fixtures/invalid/markdown-resource-requests.token-digest.json"
+    inventory.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="missing valid analysis"):
+        validator.validate_contract_set(root)
 
 
 def test_resolved_numbering_capability_is_exact_two_and_rejects_legacy_shape() -> None:
@@ -399,6 +439,108 @@ def test_offline_validator_rejects_page_resource_owned_by_nonentry_document() ->
         validator.validate_bundle(payload)
 
     assert rejected.value.code == "resource_page_mismatch"
+
+
+@pytest.mark.parametrize("only", [None, "analyze.markdown_source.resources", "convert.markdown_bound.to_docx"])
+def test_trace_limits_markdown_discovery_to_negotiated_2_1(only: str | None) -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    init = validator_json(valid / "machine.initialize.request.json")
+    reply = validator_json(valid / "machine.initialize.response.json")
+    listing = {"jsonrpc": "2.0", "id": 2, "method": "capability/list", "params": {}}
+    catalog = validator_json(valid / "machine.markdown-bound.response.json")
+    if only:
+        entries = catalog["result"]["capabilities"]
+        catalog["result"]["capabilities"] = [item for item in entries if item["capability_id"] == only]
+
+    legacy = validator_json(valid / "machine.capability-list.response.json")
+    validator.validate_trace([init, reply, listing, legacy], requires_terminal=False)
+    with pytest.raises(validator.SemanticContractError, match="protocol_mismatch"):
+        validator.validate_trace([init, reply, listing, catalog], requires_terminal=False)
+
+    upgrade = validator_json(valid / "machine.initialize.v2-1.request.json")
+    reply["result"]["protocol"]["minor"] = 1
+    validator.validate_trace([upgrade, reply, listing, catalog], requires_terminal=False)
+
+
+def test_trace_rejects_successful_renegotiation_only() -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    init = validator_json(valid / "machine.initialize.request.json")
+    reply = validator_json(valid / "machine.initialize.response.json")
+    upgrade = validator_json(valid / "machine.initialize.v2-1.request.json")
+    upgrade["id"] = 2
+    accepted = validator_json(valid / "machine.initialize.response.json")
+    accepted["id"] = 2
+    accepted["result"]["protocol"]["minor"] = 1
+    denied = {"jsonrpc": "2.0", "id": 2, "error": {"code": -32600, "message": "Already initialized"}}
+    validator.validate_trace([init, reply, upgrade, denied], requires_terminal=False)
+    with pytest.raises(validator.SemanticContractError, match="protocol_mismatch"):
+        validator.validate_trace([init, reply, upgrade, accepted], requires_terminal=False)
+
+
+@pytest.mark.parametrize("capability", ["analyze.markdown_source.resources", "convert.markdown_bound.to_docx"])
+def test_trace_allows_2_0_to_reject_but_never_accept_direct_markdown_plan(capability: str) -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    init = validator_json(valid / "machine.initialize.request.json")
+    reply = validator_json(valid / "machine.initialize.response.json")
+    plan, accepted = validator_json(valid / "machine.task-lifecycle.trace.json")[:2]
+    plan["params"]["capability_id"] = capability
+    accepted["result"]["capability_id"] = capability
+    denied = {"jsonrpc": "2.0", "id": plan["id"], "error": {"code": -32602, "message": "Unknown capability"}}
+    validator.validate_trace([init, reply, plan, denied], requires_terminal=False)
+    with pytest.raises(validator.SemanticContractError, match="protocol_mismatch"):
+        validator.validate_trace([init, reply, plan, accepted], requires_terminal=False)
+
+
+def test_trace_2_1_analysis_completes_with_the_canonical_analysis_file() -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    trace = validator_json(valid / "machine.markdown-analysis.trace.json")
+    init, reply, plan, issued, execute, accepted, terminal = trace
+    assert init == validator_json(valid / "machine.initialize.v2-1.request.json")
+    assert reply["result"]["protocol"] == init["params"]["protocol"]
+    assert plan["params"]["capability_id"] == "analyze.markdown_source.resources"
+    assert issued["result"]["plan_id"] == execute["params"]["plan_id"]
+    assert terminal["method"] == "task/completed"
+    assert terminal["params"]["task_id"] == accepted["result"]["task_id"]
+    [artifact] = terminal["params"]["bundle"]["artifacts"]
+    payload = (valid / "markdown-resource-requests.json").read_bytes()
+    assert artifact["size_bytes"] == len(payload)
+    assert artifact["sha256"] == hashlib.sha256(payload).hexdigest()
+    assert json.loads(payload)["source"]["sha256"] == plan["params"]["inputs"][0]["sha256"]
+
+
+def test_trace_only_accepts_plans_already_issued_at_request_time() -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    init, reply, plan, issued, execute, accepted, _ = validator_json(valid / "machine.markdown-analysis.trace.json")
+    with pytest.raises(validator.SemanticContractError, match="protocol_mismatch"):
+        validator.validate_trace([init, plan, reply, issued], requires_terminal=False)
+    for messages in (
+        [init, reply, execute, accepted],
+        [plan, execute, issued, accepted],
+        [init, reply, plan, execute, issued, accepted],
+    ):
+        with pytest.raises(validator.SemanticContractError, match="unknown_execute_plan"):
+            validator.validate_trace(messages, requires_terminal=False)
+
+
+def test_trace_rejected_execution_does_not_consume_a_plan_but_acceptance_does() -> None:
+    validator = _load_validator_module()
+    valid = validator.DEFAULT_CONTRACTS_ROOT / "fixtures" / "valid"
+    init, reply, plan, issued, execute, accepted, terminal = validator_json(
+        valid / "machine.markdown-analysis.trace.json"
+    )
+    retry = {**execute, "id": 5}
+    denied = {"jsonrpc": "2.0", "id": 5, "error": {"code": -32602, "message": "Task admission failed"}}
+    prefix = [init, reply, plan, issued]
+    validator.validate_trace([*prefix, retry, denied, execute, accepted, terminal], requires_terminal=True)
+    validator.validate_trace([*prefix, execute, accepted, terminal, retry, denied], requires_terminal=True)
+    second = {**accepted, "id": 5, "result": {"task_id": "task.second", "state": "accepted"}}
+    with pytest.raises(validator.SemanticContractError, match="unknown_execute_plan"):
+        validator.validate_trace([*prefix, execute, accepted, terminal, retry, second], requires_terminal=False)
 
 
 def test_typed_input_trace_rejects_in_stable_first_error_order() -> None:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -223,6 +223,18 @@ def _route_id(plugin_id: str, route: RouteSpec) -> str:
     return f"{plugin_id}:{route.source_format}:{route.target_format}:{operation}"
 
 
+class InputDependencyUnavailable(Exception):
+    """A required decoder or backend for one of the admitted sources is absent."""
+
+
+def require_input_capabilities(route: RouteSpec, formats: Iterable[str]) -> None:
+    """Recheck input-specific gates once per task, including non-primary merge inputs."""
+    required = {gate for fmt in formats for gate in route.input_requirements.get(fmt, ())}
+    missing = [gate for gate in sorted(required) if not _gate_status(gate)["available"]]
+    if missing:
+        raise InputDependencyUnavailable("Required input dependencies are unavailable: " + ", ".join(missing))
+
+
 def _matching_contract(
     manifest: PluginManifest,
     route: RouteSpec,
@@ -282,6 +294,7 @@ def _project_route(
         "platforms": platforms,
         "platform_supported": platform_supported,
         "required_capabilities": required,
+        "input_requirements": {fmt: list(ids) for fmt, ids in route.input_requirements.items()},
         "optional_capabilities": optional,
         "missing_required_capabilities": missing_required,
         "missing_optional_capabilities": missing_optional,
@@ -435,6 +448,8 @@ def build_runtime_capability_projection(
             _platforms, required, optional, _limitations = _matching_contract(manifest, route)
             referenced_gates.update(required)
             referenced_gates.update(optional)
+            for ids in route.input_requirements.values():
+                referenced_gates.update(ids)
 
     gate_map = {gate_id: _gate_status(gate_id) for gate_id in sorted(referenced_gates)}
     projected_routes = [

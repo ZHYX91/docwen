@@ -2,11 +2,11 @@
 
 [English](development.md)
 
-DocWen 使用 Python 3.12，通过 uv workspace 管理 core、application、runtime、apps、plugins 和 bundle 包。以下命令在仓库根目录运行。
+博文简记（DocWen）使用 Python 3.12，通过 uv workspace 管理 core、application、runtime、apps、plugins 和 bundle 包。以下命令在仓库根目录运行。
 
 ## 准备环境
 
-CI 与生产构建固定 **uv 0.12.0**。依赖和锁文件维护可以使用兼容的 **uv 0.12.x**，不改变生产工具链。
+CI 与生产构建固定 **uv 0.12.0**。依赖和锁文件维护可以使用兼容的 **uv 0.12.x 或 0.13.x**，范围以 `pyproject.toml` 中的 `tool.uv.required-version` 为准，不改变生产工具链。
 
 ```sh
 uv sync --frozen --all-extras
@@ -52,7 +52,7 @@ python scripts/maintenance/generate_app_icons.py --check
 
 ## 修改边界
 
-- 共享契约和纯逻辑放 core，编排放 application/runtime，格式行为放 plugins。
+- 共享契约和纯逻辑放 core，编排放 application/runtime，格式行为放 plugins。在 `packages/core/pyproject.toml` 声明直接依赖；共享 DOCX 语义使用 `python-docx` 和 `lxml`。
 - 行为、配置、输出或发布要求改变时，同步所属测试和文档；兼容性决策明确记录，新增兼容层或第二状态源须有明确的公开契约。
 - 保留输入和无关本地修改。批量文本修改应有明确范围并审阅，避免破坏 Windows 路径、编码或换行的原地 shell 替换。
 - 重命名同步更新导入、引用和打包。让 Git 识别重命名，不为整理差异删除、重建无关内容。

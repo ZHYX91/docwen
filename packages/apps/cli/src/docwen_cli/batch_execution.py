@@ -10,9 +10,11 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Any
 
+from docwen_application.execution_outcomes import BatchStopReason, stopped_result
 from docwen_cli.execution_deadline import Deadline, timeout_result
+from docwen_core.batch_output import BatchOutputGuard
 from docwen_core.models.request import ConversionRequest
-from docwen_core.models.result import ConversionErrorInfo, ConversionMetrics, ConversionResult
+from docwen_core.models.result import ConversionErrorInfo, ConversionResult
 
 _POLL_SECONDS = 0.05
 _CANCELLATION_WAIT_SECONDS = 5.0
@@ -49,31 +51,12 @@ class _BatchWork:
             self.released = True
 
 
-def stopped_result(task_id: str, *, timed_out: bool, state: str) -> ConversionResult:
-    """Keep unstarted work distinct from work whose cancellation is unconfirmed."""
-    unconfirmed = state == "cancellation_unconfirmed"
-    return ConversionResult(
-        task_id=task_id,
-        success=False,
-        error=ConversionErrorInfo(
-            error_type="operation_timeout" if timed_out else "operation_cancelled",
-            message=(
-                "Cancellation was requested, but the worker did not finish within the bounded wait."
-                if unconfirmed
-                else "Not started because the batch stopped before this input could execute."
-            ),
-            diagnostic_code="CLI_CANCELLATION_UNCONFIRMED" if unconfirmed else "CLI_NOT_STARTED",
-            recoverable=not unconfirmed,
-        ),
-        metrics=ConversionMetrics(extra={"execution_state": state}),
-    )
-
-
 def execute_batch_requests(
     controller: Any,
     requests: list[tuple[int, ConversionRequest]],
     *,
     deadline: Deadline,
+    batch_inputs: tuple[str, ...] = (),
     max_workers: int,
     stop_on_error: bool,
     on_result: Callable[[int, Any], None] | None = None,
@@ -89,6 +72,11 @@ def execute_batch_requests(
     Application reservation until their own finally block runs. This does not
     claim to forcibly terminate Python threads.
     """
+    guard = None
+    if any(request.output_policy.overwrite_mode == "overwrite" for _, request in requests):
+        guard = BatchOutputGuard(
+            batch_inputs or tuple(ref.path for _, request in requests for ref in request.input_refs)
+        )
     results: dict[int, Any] = {}
     works: dict[Future[Any], _BatchWork] = {}
     active: dict[Future[Any], _BatchWork] = {}
@@ -97,6 +85,9 @@ def execute_batch_requests(
     interrupted = False
     stop_submission = False
 
+    def cancellation_reason() -> BatchStopReason:
+        return "interrupted" if interrupted else "timeout"
+
     def convert_one(work: _BatchWork) -> None:
         # Cancellation can win while a pool wrapper is still queued. Never
         # enter Application after its reservation has been released.
@@ -104,7 +95,9 @@ def execute_batch_requests(
             work.release(deadline)
             return
         try:
-            result = controller.execute_single(work.request)
+            # Keep ownership until this worker exits, even after a bounded cancellation drain.
+            with guard.bind() if guard else contextlib.nullcontext():
+                result = controller.execute_single(work.request)
         except BaseException as exc:
             work.future.set_exception(exc)
         else:
@@ -121,7 +114,7 @@ def execute_batch_requests(
                 continue
             if future.cancelled():
                 work.release(deadline)
-                result = stopped_result(str(work.request.request_id), timed_out=deadline.timed_out, state="not_started")
+                result = stopped_result(str(work.request.request_id), reason=cancellation_reason())
             else:
                 try:
                     result = future.result()
@@ -133,7 +126,7 @@ def execute_batch_requests(
                     )
                 result = timeout_result(result, timed_out=deadline.timed_out)
             results[work.index] = result
-            if stop_on_error and not result.success:
+            if stop_on_error and not result.success and not interrupted and not deadline.timed_out:
                 stop_submission = True
             if on_result is not None:
                 on_result(work.index, result)
@@ -191,7 +184,7 @@ def execute_batch_requests(
             for work in works.values():
                 if work.index not in results:
                     results[work.index] = stopped_result(
-                        str(work.request.request_id), timed_out=deadline.timed_out, state="cancellation_unconfirmed"
+                        str(work.request.request_id), reason=cancellation_reason(), unconfirmed=True
                     )
     except BaseException:
         deadline.interrupt()
@@ -202,7 +195,10 @@ def execute_batch_requests(
         executor.shutdown(wait=False, cancel_futures=True)
 
     deadline.finish()
+    # Already running siblings can hit a deadline after an earlier error
+    # stopped submission. Preserve why the untouched inputs were skipped.
+    reason: BatchStopReason = "previous_failure" if stop_submission else cancellation_reason()
     for index, request in requests:
         if index not in results:
-            results[index] = stopped_result(str(request.request_id), timed_out=deadline.timed_out, state="not_started")
+            results[index] = stopped_result(str(request.request_id), reason=reason)
     return BatchExecution(results, interrupted, deadline.timed_out)

@@ -529,7 +529,7 @@ def test_gongwen_degraded_ocr_outcomes_warn_and_continue_later_images(
             ocr.OcrOutcome(ocr.OcrStatus.INITIALIZATION_FAILED, message="private init detail"),
             ocr.OcrOutcome(ocr.OcrStatus.RECOGNITION_FAILED, message="private recognition detail"),
             ocr.OcrOutcome(ocr.OcrStatus.NO_TEXT),
-            ocr.OcrOutcome(ocr.OcrStatus.SUCCESS, text="later gongwen OCR"),
+            ocr.OcrOutcome(ocr.OcrStatus.SUCCESS, text="later gongwen OCR\n[link](x) <b>"),
         ]
     )
     calls: list[str] = []
@@ -577,7 +577,7 @@ def test_gongwen_degraded_ocr_outcomes_warn_and_continue_later_images(
 
     assert result["success"] is True
     assert "gongwen base content" in result["markdown"]
-    assert "later gongwen OCR" in result["markdown"]
+    assert "> later gongwen OCR\n> &#91;link&#93;(x) &lt;b&gt;" in result["markdown"]
     assert len(calls) == 7
     assert sum(d[2] == "OCR-QUALITY-NOTICE" for d in progress.diagnostics) == 1
     progress.diagnostics = [d for d in progress.diagnostics if d[0] == "warning"]

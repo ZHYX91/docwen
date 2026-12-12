@@ -95,7 +95,7 @@ class ProofreadConfig:
     typos_rule: bool = True
     sensitive_word: bool = True
     skip_code_blocks: bool = True
-    skip_quote_blocks: bool = True
+    skip_quote_blocks: bool = False
     symbol_mappings: dict = field(default_factory=dict)
     typos_dict: dict = field(default_factory=dict)
     sensitive_words: dict = field(default_factory=dict)

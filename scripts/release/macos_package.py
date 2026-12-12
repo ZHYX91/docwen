@@ -21,9 +21,11 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.release.macos_archive import archive_payload, inventory, verify_extracted, write_inventory
-from scripts.release.macos_functional import run_cases
-from scripts.release.macos_functional_cases import MARKDOWN, TOKEN
+from scripts.release.macos_functional import run_cases, run_machine_case
+from scripts.release.macos_functional_cases import MARKDOWN, TOKEN, input_fingerprint
+from scripts.release.macos_profile import profile_checks_passed, run_profile_upgrade
 from scripts.release.publication_contract import PublicationError, canonical_json, file_identity, require
+from scripts.release.publication_destination import NewDestination
 from scripts.release.publication_download import atomic_record
 from tools.run_lease import OwnedRunLease, lease_payload, managed_run
 
@@ -250,7 +252,8 @@ def package(dist: Path, output: Path, report: Path) -> None:
     require(platform.system() == "Darwin" and platform.machine() == "arm64", "native Apple Silicon required")
     contract = read_contract(REPO / "release/macos-production-manifest.v1.json")
     version = contract["product"]["version"]
-    require(not output.exists() and not report.exists(), "package outputs must be new")
+    destination = NewDestination(output, "package outputs must be new")
+    receipt = NewDestination(report, "package report must be new")
     (REPO / "build").mkdir(exist_ok=True)
     with managed_run(
         REPO / "build", prefix="macos-release-", owner="docwen.release.macos", kind="macos-package"
@@ -272,6 +275,7 @@ def package(dist: Path, output: Path, report: Path) -> None:
                 "No browser quarantine or manual Gatekeeper exception acceptance",
                 "No interactive menu, drag/drop or physical-device acceptance",
                 "No Developer ID signing or notarization",
+                "Synthetic profile rollback checks original bytes without running older binaries",
             ],
         }
         archives = []
@@ -301,6 +305,8 @@ def package(dist: Path, output: Path, report: Path) -> None:
             require(verify_signatures(installed, app=extracted_app) == signatures, "signature drift after extraction")
             binary_dir = installed / "DocWen.app/Contents/Resources/payload" if app else installed
             cases = run_cases(binary_dir / "DocWenCLI", run.root / (artifact["id"] + "-cases"), REPO)
+            upgrade = run_profile_upgrade(binary_dir / "DocWenCLI", run.root / (artifact["id"] + "-upgrade"))
+            machine = run_machine_case(binary_dir / "DocWenCLI", run.root / (artifact["id"] + "-machine"))
             if app:
                 # Test the actual bundle launcher too, independent of the caller's cwd.
                 environment = os.environ.copy()
@@ -352,6 +358,7 @@ def package(dist: Path, output: Path, report: Path) -> None:
                 )
                 default_input = run.root / "default-profile.md"
                 default_input.write_text(MARKDOWN, encoding="utf-8")
+                default_original = input_fingerprint(default_input)
                 # User configs are sparse and deliberately not backfilled on read.
                 # Observe a seeded override instead of assuming startup creates configs/.
                 profile = default_home / "Library/Application Support/docwen"
@@ -378,6 +385,7 @@ def package(dist: Path, output: Path, report: Path) -> None:
                     timeout=90,
                 )
                 require(converted.returncode == 0, "default-profile conversion failed: " + converted.stderr[-2000:])
+                require(input_fingerprint(default_input) == default_original, "default-profile input changed")
                 default_payload = json.loads(converted.stdout)
                 from docx import Document
 
@@ -429,12 +437,13 @@ def package(dist: Path, output: Path, report: Path) -> None:
                 )
             verify_extracted(installed)
             verify_signatures(installed, app=extracted_app)
-            require(file_identity(archive) == archive_identity, "candidate archive changed during tests")
             results["packages"][artifact["id"]] = {
                 "asset": artifact["name"],
                 **archive_identity,
                 "signatures": signatures,
                 "cases": cases,
+                "machine": machine,
+                "profileUpgrade": upgrade,
                 "guiSettingsAndLauncher": "passed-offscreen-and-native-launchservices-cocoa"
                 if app
                 else "not-applicable",
@@ -442,17 +451,31 @@ def package(dist: Path, output: Path, report: Path) -> None:
                 "defaultUserProfile": "passed-with-isolated-home" if app else "not-applicable",
             }
             archives.append(archive)
-        _publish_archives(archives, output=output, report=report, results=results)
+        _publish_archives(archives, output=destination, report=receipt, results=results)
 
 
-def _publish_archives(archives: list[Path], *, output: Path, report: Path, results: dict[str, Any]) -> None:
+def _publish_archives(
+    archives: list[Path], *, output: Path | NewDestination, report: Path | NewDestination, results: dict[str, Any]
+) -> None:
     """Publish one already verified build without leaving anonymous partial archives."""
-    require(not output.exists() and not output.is_symlink(), "package outputs must be new")
-    require(not report.exists() and not report.is_symlink(), "package report must be new")
+    destination = NewDestination.bind(output, "package outputs must be new")
+    receipt = NewDestination.bind(report, "package report must be new")
+    output, report = destination.path, receipt.path
+    require(not output.is_relative_to(report), "package report conflicts with output")
     require(len({archive.name for archive in archives}) == len(archives), "archive names must be unique")
     require(report not in {output / archive.name for archive in archives}, "package report conflicts with archive")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    identities = {archive.name: file_identity(archive) for archive in archives}
+    destination.check(create_parents=True)
+    # Keep the identities measured during package checks across the publication boundary.
+    packages = results["packages"]
+    require(set(packages) == {"gui-cli", "cli-only"} and len(archives) == 2, "expected both verified packages")
+    identities = {}
+    for checked in packages.values():
+        require(checked["machine"]["status"] == "passed", "Machine verification missing")
+        require(profile_checks_passed(checked.get("profileUpgrade", {})), "profile upgrade verification missing")
+        identities[checked["asset"]] = {"bytes": checked["bytes"], "sha256": checked["sha256"]}
+    require(set(identities) == {archive.name for archive in archives}, "candidate archive names differ")
+    for archive in archives:
+        require(file_identity(archive) == identities[archive.name], "candidate archive changed during tests")
     with managed_run(
         output.parent, prefix=".docwen-macos-publish-", owner="docwen.release.macos", kind="macos-publication"
     ) as publication:
@@ -470,7 +493,8 @@ def _publish_archives(archives: list[Path], *, output: Path, report: Path, resul
             staged = publication.root / archive.name
             shutil.copyfile(archive, staged)
             require(file_identity(staged) == identities[archive.name], "candidate archive copy mismatch")
-        output.mkdir()
+        receipt.check()
+        destination.check().mkdir()
         root_identity = output.lstat()
         try:
             atomic_record(
@@ -515,9 +539,10 @@ def _publish_archives(archives: list[Path], *, output: Path, report: Path, resul
 
         try:
             for archive in archives:
+                candidate.check_root()
                 os.link(publication.root / archive.name, output / archive.name)
-            report.parent.mkdir(parents=True, exist_ok=True)
-            atomic_record(report, canonical_json(results))
+            candidate.check_root()
+            atomic_record(receipt.check(create_parents=True), canonical_json(results))
             for archive in archives:
                 require(file_identity(output / archive.name) == identities[archive.name], "published archive changed")
         except BaseException as error:
@@ -554,7 +579,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
-    package(args.dist.resolve(), args.output.resolve(), args.report.resolve())
+    package(args.dist.resolve(), args.output, args.report)
 
 
 if __name__ == "__main__":

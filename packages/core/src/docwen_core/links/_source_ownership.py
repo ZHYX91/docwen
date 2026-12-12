@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from itertools import pairwise
 
-from docwen_core.links._block_context import markdown_inline_regions, markdown_source_lines
+from docwen_core.links._block_context import markdown_source_lines
 from docwen_core.links._markdown_inline import (
     _ACTIVE_REFERENCE_LABELS,
+    MarkdownInlineLink,
     MarkdownInlineSourceOwner,
     _is_backslash_escaped,
 )
@@ -62,10 +63,15 @@ def _collect_source_owners(
     semantic_url_suffix: bool = False,
     structural_tables: bool = False,
     extended_headings: bool = False,
+    references: dict[str, MarkdownReferenceDefinition] | None = None,
+    constructs: dict[int, MarkdownInlineLink] | None = None,
+    note_indents: dict[int, int] | None = None,
+    max_inline_depth: int | None = None,
+    cancellation_check: Callable[[], None] | None = None,
 ) -> list[MarkdownInlineSourceOwner]:
     """Scan a document with its known body start, or an inline fragment (None)."""
     full_document = body_start is not None
-    definitions: dict[str, MarkdownReferenceDefinition] | None = {} if full_document else None
+    definitions = references if references is not None else ({} if full_document else None)
 
     def atoms_after(start: int) -> list[tuple[int, int, int, int, str]]:
         base = start
@@ -86,6 +92,8 @@ def _collect_source_owners(
                 remaining,
                 extended_headings=extended_headings,
                 source_prefixes=source_prefixes,
+                note_indents=note_indents,
+                source_base=base,
                 # The first block scan owns all definitions, including forward references.
                 # A resumed comment scan can change its suffix's block context only.
                 references=definitions if start == 0 else None,
@@ -102,28 +110,28 @@ def _collect_source_owners(
                         segment_line_start = line_offset - offset
                         masked[segment_line_start : segment_line_start + prefix] = line[:prefix]
                         line_offset += len(line)
-                    parts.append("".join(masked))
+                    # Preserve the initial BOM as zero-width block metadata.
+                    # A replacement space would change list continuation indentation.
+                    parts.append(segment if offset == 0 and segment == "\ufeff" else "".join(masked))
                 else:
                     parts.append(segment)
                 offset = end
             projection = "".join(parts)
         image_source = (
-            reference_image_source(projection, structural_tables=structural_tables, extended_headings=extended_headings)
-            if definitions or _ACTIVE_REFERENCE_DEFINITIONS.get()
+            reference_image_source(
+                projection,
+                structural_tables=structural_tables,
+                extended_headings=extended_headings,
+                note_indents=note_indents,
+                source_offset=base,
+            )
+            if full_document or _ACTIVE_REFERENCE_DEFINITIONS.get()
             else None
         )
-        regions = (
-            (
-                pairwise(image_source.boundaries)
-                if image_source
-                else markdown_inline_regions(
-                    projection, structural_tables=structural_tables, extended_headings=extended_headings
-                )
-            )
-            if full_document
-            else [(0, len(projection))]
-        )
+        regions = pairwise(image_source.boundaries) if full_document and image_source else [(0, len(projection))]
         for region_start, region_end in regions:
+            if cancellation_check is not None:
+                cancellation_check()
             reference_token = _ACTIVE_REFERENCE_LABELS.set(
                 frozenset(definitions) if definitions is not None else _ACTIVE_REFERENCE_LABELS.get()
             )
@@ -134,7 +142,11 @@ def _collect_source_owners(
             source_token = _ACTIVE_REFERENCE_IMAGE_SOURCE.set(region)
             try:
                 inline_owners = markdown_inline_source_owners(
-                    region.source if region else projection[region_start:region_end], include_link_syntax=full_document
+                    region.source if region else projection[region_start:region_end],
+                    include_link_syntax=full_document,
+                    constructs=constructs,
+                    offset=base + region_start,
+                    remaining_depth=max_inline_depth,
                 )
             finally:
                 _ACTIVE_REFERENCE_IMAGE_SOURCE.reset(source_token)
@@ -160,8 +172,14 @@ def _collect_source_owners(
     atoms = atoms_after(0)
     atom_index = 0
     cursor = 0
+    match = _COMMENT_RE.search(source)
     while cursor < len(source):
-        match = _COMMENT_RE.search(source, cursor)
+        if cancellation_check is not None:
+            cancellation_check()
+        # Reuse the next delimiter across adjacent owners. A fresh suffix
+        # search per link would be quadratic on long runs of references.
+        if match is not None and match.start() < cursor:
+            match = _COMMENT_RE.search(source, cursor)
         while match is not None and match.group(0) == "<!--" and _is_backslash_escaped(source, match.start()):
             match = _COMMENT_RE.search(source, match.end())
         atom = atoms[atom_index] if atom_index < len(atoms) else None

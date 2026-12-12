@@ -12,6 +12,7 @@ import sys
 import uuid
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from xml.etree import ElementTree
 
 import pytest
@@ -30,6 +31,12 @@ _FOUNDATION = "http://schemas.microsoft.com/appx/manifest/foundation/windows10"
 _UAP = "http://schemas.microsoft.com/appx/manifest/uap/windows10"
 _UAP5 = "http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
 _RESCAP = "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+
+
+def _expected_names(config):
+    expected = dict.fromkeys((language.casefold() for language in config["languages"]), "DocWen")
+    expected.update({"zh-cn": "DocWen · 博文简记", "zh-tw": "DocWen · 博文簡記"})
+    return expected
 
 
 def _fake_payload(path: Path) -> Path:
@@ -100,8 +107,13 @@ def test_store_config_and_manifest_bind_partner_center_identity() -> None:
     assert capability is not None and capability.attrib["Name"] == "runFullTrust"
     alias = manifest.find(".//uap5:ExecutionAlias", namespaces)
     assert alias is not None and alias.attrib["Alias"] == "docwen.exe"
+    assert manifest.findtext("f:Properties/f:DisplayName", namespaces=namespaces) == "DocWen"
+    app = manifest.find("f:Applications/f:Application", namespaces)
+    assert app is not None and app.attrib["Id"] == "DocWen" and app.attrib["Executable"] == "DocWen.exe"
+    visual = app.find("uap:VisualElements", namespaces)
+    assert visual is not None and visual.attrib["DisplayName"] == "ms-resource:AppDisplayName"
     default_tile = manifest.find(".//f:Application/uap:VisualElements/uap:DefaultTile", namespaces)
-    assert default_tile is not None and default_tile.attrib["ShortName"] == "DocWen"
+    assert default_tile is not None and default_tile.attrib["ShortName"] == "ms-resource:AppDisplayName"
     show_name = default_tile.find("uap:ShowNameOnTiles/uap:ShowOn", namespaces)
     assert show_name is not None and show_name.attrib["Tile"] == "square150x150Logo"
     languages = [resource.attrib["Language"] for resource in manifest.findall("f:Resources/f:Resource", namespaces)]
@@ -284,6 +296,7 @@ def test_makeappx_accepts_generated_layout_when_windows_sdk_is_available(tmp_pat
         names = set(package.namelist())
         assert "AppxManifest.xml" in names
         assert "resources.pri" in names
+        assert not any(name.endswith((".resw", ".resfiles")) for name in names)
         assert "assets/msix/StoreLogo.png" in names
         assert "DocWen.exe" in names
         assert "DocWenCLI.exe" in names
@@ -295,9 +308,10 @@ def test_shell_resource_index_contains_both_unplated_themes_and_start_sizes(tmp_
     except build_msix.MsixBuildError:
         pytest.skip("Windows SDK required for real PRI verification")
     config = build_msix.read_config(_CONFIG_PATH)
-    staging = tmp_path / "staging"
+    lease = build_msix._create_work_root(tmp_path / "pri-work")
+    staging = lease.root / "staging"
     build_msix.prepare_layout(_fake_payload(tmp_path / "payload"), staging, config)
-    build_msix.write_resource_index(staging, tmp_path, sdk / "makepri.exe")
+    build_msix.write_resource_index(staging, lease, sdk / "makepri.exe")
     dump = tmp_path / "pri.xml"
     subprocess.run(
         [str(sdk / "makepri.exe"), "dump", "/if", str(staging / "resources.pri"), "/of", str(dump), "/dt", "detailed"],
@@ -311,7 +325,14 @@ def test_shell_resource_index_contains_both_unplated_themes_and_start_sizes(tmp_
         if node.attrib.get("uri", "").endswith("/Files/assets/msix/Square44x44Logo.png")
     )
     assert not (staging / "docwen-shell.resfiles").exists()
-    assert all("/Files/assets/msix/" in node.attrib["uri"] for node in document.iter("NamedResource"))
+    assert not (staging / "Strings").exists()
+    (display,) = [node for node in document.iter("NamedResource") if "/Files/assets/msix/" not in node.attrib["uri"]]
+    assert display.attrib["uri"].casefold().endswith("/resources/appdisplayname")
+    values = {
+        candidate.find(".//Qualifier[@name='Language']").attrib["value"].casefold(): candidate.findtext("Value")
+        for candidate in display.findall("Candidate")
+    }
+    assert values == _expected_names(config)
     for size in (32, 40, 48, 64, 80, 96, 256):
         for variant in ("", "_altform-unplated", "_altform-lightunplated"):
             filename = f"Square44x44Logo.targetsize-{size}{variant}.png"
@@ -415,6 +436,33 @@ def test_checked_in_store_config_is_stable_json() -> None:
     assert config["sourceVersion"] == PRODUCT_VERSION
 
 
+def test_msix_content_verification_runs_without_site_packages(tmp_path: Path) -> None:
+    """The offline declaration process uses an isolated standard-library interpreter."""
+    package = tmp_path / "unsigned.msix"
+    with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("DocWen.exe", b"synthetic binary")
+        archive.writestr("resources.pri", b"synthetic index")
+    probe = """
+import json
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from scripts.release import publication_acceptance, publication_contract
+from scripts.release.build_msix import package_content_identity
+assert sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode
+print(json.dumps(package_content_identity(Path(sys.argv[2]))))
+assert not {"PIL", "PySide6"}.intersection(sys.modules)
+"""
+    checked = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", "-c", probe, str(_REPO_ROOT), str(package)],
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+    assert json.loads(checked.stdout) == list(build_msix.package_content_identity(package))
+
+
 def test_package_content_identity_ignores_zip_timestamps(tmp_path: Path) -> None:
     first = tmp_path / "first.msix"
     second = tmp_path / "second.msix"
@@ -433,9 +481,10 @@ def test_pri_candidates_resolve_through_native_package_reader(tmp_path: Path) ->
         sdk = build_msix.find_makeappx().parent
     except build_msix.MsixBuildError:
         pytest.skip("Windows SDK required for native package resource lookup")
-    staging = tmp_path / "staging"
+    lease = build_msix._create_work_root(tmp_path / "pri-work")
+    staging = lease.root / "staging"
     build_msix.prepare_layout(_fake_payload(tmp_path / "payload"), staging, build_msix.read_config(_CONFIG_PATH))
-    build_msix.write_resource_index(staging, tmp_path, sdk / "makepri.exe")
+    build_msix.write_resource_index(staging, lease, sdk / "makepri.exe")
     package = tmp_path / "test.msix"
     subprocess.run(
         [str(sdk / "makeappx.exe"), "pack", "/d", str(staging), "/p", str(package)], check=True, capture_output=True
@@ -446,7 +495,13 @@ def test_pri_candidates_resolve_through_native_package_reader(tmp_path: Path) ->
         check=True,
         capture_output=True,
     )
-    candidates = [node.findtext("Value", "") for node in ElementTree.parse(dump).iter("Candidate")]
+    candidates = [
+        candidate.findtext("Value", "")
+        for resource in ElementTree.parse(dump).iter("NamedResource")
+        if "/Files/assets/msix/" in resource.attrib["uri"]
+        for candidate in resource.findall("Candidate")
+    ]
+    assert {f"assets\\msix\\{name}" for name in build_msix._ASSET_SPECS} <= set(candidates)
     assert candidates
     pointer = ctypes.c_void_p
 
@@ -504,120 +559,72 @@ def test_pri_candidates_resolve_through_native_package_reader(tmp_path: Path) ->
         ole.CoUninitialize()
 
 
-@pytest.mark.parametrize("fault", ["partial_copy", "hash_mismatch", "metadata_link", "foreign_output", "success"])
-def test_msix_publication_owns_partial_files_until_package_and_metadata_commit(tmp_path, monkeypatch, fault):
-    """Real files/lease/publication; the SDK build is explicitly not executed here."""
-    import hashlib
-    import shutil
+@pytest.mark.parametrize("fault", ["none", "wrong-name", "missing-logo", "loose-string"])
+def test_msix_indexes_only_shell_names_and_icons_and_checks_sdk_readback(tmp_path, monkeypatch, fault):
+    config = build_msix.read_config(_CONFIG_PATH)
+    lease = build_msix._create_work_root(tmp_path / "work")
+    staging = lease.root / "staging"
+    build_msix.prepare_layout(_fake_payload(tmp_path / "payload"), staging, config)
+    sdk = tmp_path / "makepri.exe"
+    sdk.touch()
+    pri = staging / "resources.pri"
+    inputs = {}
 
-    output = tmp_path / "output" / "DocWen.msix"
-    metadata_path = tmp_path / "output" / "DocWen.json"
-    work = tmp_path / "work"
-    original_bytes = b"PK\x03\x04already-verified-msix-from-one-build"
-    digest = hashlib.sha256(original_bytes).hexdigest()
-    build_calls = []
-
-    def finished_build(**kwargs):
-        build_calls.append(kwargs["work"])
-        (kwargs["work"] / "built.msix").write_bytes(original_bytes)
-        return {"bytes": len(original_bytes), "sha256": digest, "assetName": output.name}
-
-    monkeypatch.setattr(build_msix, "_build_msix", finished_build)
-    copy_file = shutil.copyfileobj
-    link = os.link
-
-    def failing_copy(source, target):
-        if fault == "partial_copy":
-            target.write(source.read(7))
-            raise OSError("injected partial MSIX copy")
-        copy_file(source, target)
-        if fault == "hash_mismatch":
-            target.write(b"wrong trailing bytes")
-
-    def publication_link(source, target, **kwargs):
-        if Path(target) == metadata_path and fault == "metadata_link":
-            raise OSError("injected metadata commit failure")
-        if Path(target) == output and fault == "foreign_output":
-            output.write_bytes(b"foreign publication")
-        return link(source, target, **kwargs)
-
-    monkeypatch.setattr(shutil, "copyfileobj", failing_copy)
-    monkeypatch.setattr(os, "link", publication_link)
-    options = {
-        "payload_root": tmp_path / "payload",
-        "output": output,
-        "work_root": work,
-        "config": {},
-        "makeappx": tmp_path / "makeappx.exe",
-        "metadata_output": metadata_path,
-        "packaging_commit": "a" * 40,
-    }
-    if fault == "success":
-        metadata = build_msix.build_msix(**options)
-        assert output.read_bytes() == original_bytes
-        assert json.loads(metadata_path.read_text()) == metadata
-        assert metadata["packagingCommit"] == "a" * 40
-        assert not work.exists()
-        assert not list(output.parent.glob(".docwen-msix-publish-*"))
-    else:
-        with pytest.raises((OSError, build_msix.MsixBuildError)):
-            build_msix.build_msix(**options)
-        assert (work / "built.msix").read_bytes() == original_bytes
-        lease = json.loads((work / ".docwen-temp-lease.json").read_text())
-        assert lease["state"] == "retained-failure"
-        publications = list(output.parent.glob(".docwen-msix-publish-*"))
-        assert len(publications) == 1
-        publication = publications[0]
-        assert json.loads((publication / ".docwen-temp-lease.json").read_text())["state"] == "retained-failure"
-        recovery = json.loads((publication / "publication.json").read_text())
-        assert recovery["package"] == {"path": str(output), "bytes": len(original_bytes), "sha256": digest}
-        assert recovery["metadata"]["path"] == str(metadata_path)
-        assert recovery["metadata"]["content"]["packagingCommit"] == "a" * 40
-        assert not metadata_path.exists()
-        if fault == "metadata_link":
-            assert output.read_bytes() == original_bytes
-            assert hashlib.sha256(output.read_bytes()).hexdigest() == recovery["package"]["sha256"]
-        elif fault == "foreign_output":
-            assert output.read_bytes() == b"foreign publication"
-        else:
-            assert not output.exists()
-            staged = (publication / output.name).read_bytes()
-            assert staged == (
-                original_bytes[:7] if fault == "partial_copy" else original_bytes + b"wrong trailing bytes"
+    def simulate_sdk(args, **kwargs):
+        target = Path(args[args.index("/of") + 1]) if "/of" in args else None
+        if args[1] == "createconfig":
+            assert args[args.index("/dq") + 1] == "en-US"
+            Path(args[args.index("/cf") + 1]).write_text(
+                '<config><packaging/><index><indexer-config type="folder"/></index></config>'
             )
-    assert build_calls == [work]
+        elif args[1] == "new":
+            assert target == pri
+            tree = ElementTree.parse(args[args.index("/cf") + 1])
+            assert tree.find("packaging") is None
+            assert {node.get("type") for node in tree.findall("index/indexer-config")} == {"RESFILES", "RESW"}
+            files = (staging / tree.find("index").get("startIndexAt")).read_text().splitlines()
+            icons = {f"assets\\msix\\{name}" for name in build_msix._ASSET_SPECS}
+            strings = {f"Strings\\{language}\\Resources.resw" for language in config["languages"]}
+            assert sorted(files) == sorted(icons | strings)
+            for filename in strings:
+                path = staging.joinpath(*filename.split("\\"))
+                entry = ElementTree.parse(path).find("data")
+                assert entry.get("name") == "AppDisplayName"
+                inputs[path.parent.name.casefold()] = entry.findtext("value")
+            assert inputs == _expected_names(config)
+            pri.write_bytes(b"simulated SDK index")
+        else:
+            assert args[1] == "dump" and args[args.index("/if") + 1] == str(pri)
+            root = ElementTree.Element("PriInfo")
+            names = ElementTree.SubElement(
+                root, "NamedResource", uri="ms-resource://ZHYX.DocWen/Resources/AppDisplayName"
+            )
+            for lang, value in inputs.items():
+                candidate = ElementTree.SubElement(names, "Candidate", type="String")
+                qualifiers = ElementTree.SubElement(candidate, "QualifierSet")
+                ElementTree.SubElement(qualifiers, "Qualifier", name="Language", value=lang.upper())
+                ElementTree.SubElement(candidate, "Value").text = "DocWen" if fault == "wrong-name" else value
+            if fault == "loose-string":
+                ElementTree.SubElement(
+                    root, "NamedResource", uri="ms-resource://ZHYX.DocWen/Files/Strings/Resources.resw"
+                )
+            for name in build_msix._ASSET_SPECS:
+                if name == "StoreLogo.png" and fault == "missing-logo":
+                    continue
+                resource = ElementTree.SubElement(
+                    root, "NamedResource", uri=f"ms-resource://ZHYX.DocWen/Files/assets/msix/{name}"
+                )
+                candidate = ElementTree.SubElement(resource, "Candidate", type="Path")
+                ElementTree.SubElement(candidate, "Value").text = f"assets\\msix\\{name}"
+            ElementTree.ElementTree(root).write(target, encoding="utf-8")
+        return subprocess.CompletedProcess(args, 0)
 
-
-@pytest.mark.parametrize("existing", ["package", "metadata"])
-def test_msix_publication_refuses_unknown_preexisting_bytes(tmp_path, existing):
-    import hashlib
-
-    built = tmp_path / "built.msix"
-    built.write_bytes(b"verified package")
-    output = tmp_path / "final.msix"
-    metadata_path = tmp_path / "final.json"
-    foreign = output if existing == "package" else metadata_path
-    foreign.write_bytes(b"unknown owner bytes")
-    with pytest.raises(build_msix.MsixBuildError, match="must_be_new"):
-        build_msix._publish_msix(
-            built=built,
-            output=output,
-            metadata_output=metadata_path,
-            metadata={"bytes": len(built.read_bytes()), "sha256": hashlib.sha256(built.read_bytes()).hexdigest()},
-        )
-    assert foreign.read_bytes() == b"unknown owner bytes"
-    assert not list(tmp_path.glob(".docwen-msix-publish-*"))
-
-
-def test_msix_requested_metadata_cannot_be_discarded_with_build_work(tmp_path):
-    work = tmp_path / "work"
-    with pytest.raises(build_msix.MsixBuildError, match="metadata_must_be_outside_work"):
-        build_msix.build_msix(
-            payload_root=tmp_path / "payload",
-            output=tmp_path / "final.msix",
-            work_root=work,
-            config={},
-            makeappx=tmp_path / "makeappx.exe",
-            metadata_output=work / "receipt.json",
-        )
-    assert not work.exists()
+    monkeypatch.setattr(build_msix, "subprocess", SimpleNamespace(run=simulate_sdk))
+    if fault == "none":
+        build_msix.write_resource_index(staging, lease, sdk)
+        assert not (staging / "Strings").exists()
+        assert not (staging / "docwen-shell.resfiles").exists()
+        assert pri.is_file()
+    else:
+        with pytest.raises(build_msix.MsixBuildError, match=r"msix_.*shell"):
+            build_msix.write_resource_index(staging, lease, sdk)

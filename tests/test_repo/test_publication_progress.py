@@ -68,3 +68,31 @@ def test_digest_normalization_and_exact_release_notes(tmp_path: Path) -> None:
     assert publication.release_notes(notes, "0.11.0") == "## 0.11.0\nCurrent"
     with pytest.raises(PublicationError):
         publication.release_notes(notes, "0.10")
+
+
+def test_only_fresh_dispatch_can_consume_an_unclaimed_checkpoint():
+    records = []
+
+    class API:
+        repository = REPOSITORY
+
+        def get(self, path):
+            assert "name=docwen-publish-claim-20-80&" in path
+            return {"total_count": len(records), "artifacts": records}
+
+    def check(claim=None, run=90, attempt=1):
+        publication.check_publication_claim(
+            API(), candidate=20, progress=80, claim_id=claim, run_id=run, attempt=attempt
+        )
+
+    check()
+    with pytest.raises(PublicationError):
+        check(attempt=2)
+    records.append({"name": "docwen-publish-claim-20-80", "id": 91, "expired": False, "workflow_run": {"id": 90}})
+    check(91)
+    for kwargs in ({}, {"run": 92}, {"claim": 91, "attempt": 2}, {"claim": 91, "run": 92}):
+        with pytest.raises(PublicationError):
+            check(**kwargs)
+    records.append({**records[0], "id": 93})
+    with pytest.raises(PublicationError):
+        check(93)

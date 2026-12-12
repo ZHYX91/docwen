@@ -296,3 +296,28 @@ def test_optimization_argument_is_a_runtime_resource_id_not_a_static_choice(
     payload = json.loads(capsys.readouterr().out)
     optimization = next(item for item in payload["data"]["arguments"] if item["name"] == "optimization")
     assert optimization["choices"] is None
+
+
+@pytest.mark.parametrize(
+    ("command", "timeout"),
+    [("convert", 600), ("batch convert", 1800), ("batch validate", 1800), ("validate", 30), ("gui status", 5)],
+)
+def test_schema_exports_real_boolean_and_bounded_integer_contracts(capsys, command, timeout):
+    from docwen_cli.main import main
+
+    assert main(["schema", *command.split(), "--json"]) == 0
+    arguments = {item["name"]: item for item in json.loads(capsys.readouterr().out)["data"]["arguments"]}
+    for key, maximum, default in [("timeout", 1800, timeout), ("jobs", 32, 1)]:
+        if key == "jobs" and not command.startswith("batch "):
+            continue
+        option = arguments[key]
+        assert option["type"] == "integer"
+        assert (option["minimum"], option["maximum"], option["default"]) == (1, maximum, default)
+    if command.endswith("convert"):
+        tables = arguments["recognize_tables"]
+        assert tables["type"] == "boolean" and tables["default"] is None
+        assert tables["flags"] == ["--recognize-tables", "--no-recognize-tables"]
+        assert tables["nargs"] == 0
+    if command.startswith("batch "):
+        assert arguments["files"]["type"] == "array"
+        assert arguments["files"]["nargs"] == "+"

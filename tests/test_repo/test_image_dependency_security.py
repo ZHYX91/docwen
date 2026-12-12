@@ -30,7 +30,7 @@ def test_owned_pillow_requirements_exclude_affected_decoders(owner: str) -> None
 
 @pytest.mark.parametrize(
     "dependency,floor",
-    [("pillow", "13.0.0"), ("virtualenv", "21.14.13"), ("filelock", "4.2.1"), ("setuptools", "84.1.0")],
+    [("pillow", "13.0.0"), ("virtualenv", "21.14.13"), ("filelock", "4.3.0"), ("setuptools", "84.1.0")],
 )
 def test_locked_and_installed_dependencies_meet_security_floor(dependency: str, floor: str) -> None:
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))

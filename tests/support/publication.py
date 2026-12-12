@@ -133,8 +133,20 @@ class FakeGitHub(GitHub):
                     self.hidden_tag_reads = max(0, self.hidden_tag_reads - 1)
                     raise ApiError(404)
                 return copy.deepcopy(self.tag)
+            if "/releases?per_page=100&page=" in path:
+                if self.hidden_reads:
+                    self.hidden_reads -= 1
+                    return []
+                return [copy.deepcopy(self.release)] if self.release else []
+            if "/releases/tags/" in path and (self.release is None or self.release["draft"]):
+                raise ApiError(404)
             if self.release is None or self.hidden_reads:
                 self.hidden_reads = max(0, self.hidden_reads - 1)
+                raise ApiError(404)
+            if path not in {
+                f"/repos/{REPOSITORY}/releases/{self.release['id']}",
+                f"/repos/{REPOSITORY}/releases/tags/{self.release['tag_name']}",
+            }:
                 raise ApiError(404)
             return copy.deepcopy(self.release)
         self.writes.append((method, path))
@@ -182,8 +194,11 @@ class FakeGitHub(GitHub):
             raise TimeoutError("response lost after remote write")
         return copy.deepcopy(self.release)
 
-    def download_identity(self, path: str, *, timeout: float) -> dict:
+    def download_identity(self, path: str, *, timeout: float, size: int) -> dict:
         self.downloads.append(path)
-        data = self.bytes[int(path.rsplit("/", 1)[1])]
+        assert self.release and path.startswith(f"/{self.repository}/releases/download/{VERSION}/")
+        record = next(a for a in self.release["assets"] if a["name"] == path.rsplit("/", 1)[1])
+        data = self.bytes[record["id"]]
+        assert size == len(data)
         corrupt = self.bad_download and self.release is not None and self.release.get("draft") is False
         return {"bytes": len(data), "sha256": "0" * 64 if corrupt else hashlib.sha256(data).hexdigest()}

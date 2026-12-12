@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:docwen:schema:markdown-resource-requests:v1",
+  "title": "DocWen Markdown resource requests v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "grammar",
+    "source",
+    "consumption",
+    "markdown_extensions",
+    "source_segments",
+    "requests"
+  ],
+  "properties": {
+    "schema": {
+      "const": "docwen.markdown_resource_requests.v1"
+    },
+    "grammar": {
+      "const": "docwen.markdown_semantics.v3"
+    },
+    "source": {
+      "$ref": "urn:docwen:schema:machine-diagnostic-evidence:v1#/$defs/source"
+    },
+    "consumption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "template_id",
+        "template_sha256",
+        "policy_sha256"
+      ],
+      "properties": {
+        "template_id": {
+          "type": "string",
+          "pattern": "^template\\.docx\\.[0-9a-f]{64}$"
+        },
+        "template_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "policy_sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "markdown_extensions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input"
+      ],
+      "properties": {
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "structural_tables",
+            "captions_references",
+            "extended_headings",
+            "typed_endnotes"
+          ],
+          "properties": {
+            "structural_tables": {
+              "type": "boolean"
+            },
+            "captions_references": {
+              "type": "boolean"
+            },
+            "extended_headings": {
+              "type": "boolean"
+            },
+            "typed_endnotes": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "source_segments": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/segment"
+      },
+      "minItems": 1
+    },
+    "requests": {
+      "type": "array",
+      "maxItems": 16384,
+      "items": {
+        "$ref": "#/$defs/request"
+      }
+    }
+  },
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 33554432
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 33554432
+        }
+      }
+    },
+    "segment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "range",
+        "sha256"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^s[1-9][0-9]{0,2}$"
+        },
+        "range": {
+          "$ref": "#/$defs/range"
+        },
+        "sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "segment_id",
+        "kind",
+        "syntax",
+        "range",
+        "token_sha256",
+        "target_range",
+        "target"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^r[1-9][0-9]{0,4}$"
+        },
+        "segment_id": {
+          "type": "string",
+          "pattern": "^s[1-9][0-9]{0,2}$"
+        },
+        "kind": {
+          "enum": [
+            "image",
+            "wiki_navigation",
+            "wiki_embed"
+          ]
+        },
+        "syntax": {
+          "enum": [
+            "inline",
+            "full",
+            "collapsed",
+            "shortcut",
+            "wiki"
+          ]
+        },
+        "range": {
+          "$ref": "#/$defs/range"
+        },
+        "token_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "target_range": {
+          "$ref": "#/$defs/range"
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "definition_range": {
+          "$ref": "#/$defs/range"
+        },
+        "reference_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 33554432
+          }
+        },
+        "definition_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 33554432
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "wiki_navigation",
+                  "wiki_embed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "syntax": {
+                "const": "wiki"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "syntax": {
+                "enum": [
+                  "full",
+                  "collapsed",
+                  "shortcut"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "definition_range",
+              "reference_prefixes",
+              "definition_prefixes"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "definition_range"
+                  ]
+                },
+                {
+                  "required": [
+                    "reference_prefixes"
+                  ]
+                },
+                {
+                  "required": [
+                    "definition_prefixes"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

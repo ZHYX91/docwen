@@ -6,7 +6,7 @@
     "protocol": {
       "name": "docwen.machine",
       "major": 2,
-      "minor": 1
+      "minor": 2
     },
     "client": {
       "name": "DocWen Conformance Client",

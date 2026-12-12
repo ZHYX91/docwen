@@ -30,6 +30,7 @@ def _route(source: str, target: str, action: str = "", *, available: bool = True
 
 def _catalog(*routes: RuntimeRoute) -> RuntimeCapabilityCatalog:
     return RuntimeCapabilityCatalog(
+        gates={},
         contract_id="docwen.runtime-capabilities",
         contract_version=1,
         runtime_state="available",

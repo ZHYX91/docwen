@@ -18,6 +18,10 @@ from typing import Any
 from tools.process_identity import observe
 from tools.recycle_payload import assert_plain_chain
 
+PRODUCTION_OUTPUT_LEASE = ".docwen-partial-output.json"
+PRODUCTION_BUILD_OWNER = "docwen.release.build-production-candidate"
+PRODUCTION_OUTPUT_KIND = "partial-production-output"
+
 STATES = frozenset(
     {
         "active",

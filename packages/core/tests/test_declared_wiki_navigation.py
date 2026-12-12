@@ -65,6 +65,9 @@ def test_declared_wiki_navigation_is_authenticated_and_needs_no_file_lookup(
         (chr(96) + "[[Other]]" + chr(96), "[[Other]]"),
         ("~~~md\n[[Other]]\n~~~", "[[Other]]"),
         ("Plain text", "[[Other]]"),
+        ("![[Other]]", "[[Other]]"),
+        (r"\\![[Other]]", "[[Other]]"),
+        (r"\[[Other]]", "[[Other]]"),
     ],
 )
 def test_declared_wiki_binding_requires_visible_authored_token(source: str, token: str) -> None:

@@ -14,7 +14,7 @@ from docwen_core.export_semantics import (
     get_markdown_export_modes,
     resolve_markdown_request_policy,
 )
-from docwen_core.links import format_image_placeholder, normalize_link_target
+from docwen_core.links import format_image_placeholder
 from docwen_core.markdown_utils import (
     format_sanitized_image_link,
     sanitize_filename,
@@ -29,6 +29,7 @@ from docwen_core.text.ocr import (
     ocr_diagnostic_code,
     run_ocr_outcome,
 )
+from docwen_core.text.ocr_markdown import escape_ocr_text
 from docwen_core.text.table_recognition import TableRecognitionStatus, recognize_table_markdown
 from docwen_core.yaml_tools import extract_yaml, generate_basic_yaml_frontmatter
 from docwen_plugin_image._common import (
@@ -167,7 +168,7 @@ def _convert_tiff_physical_pages(
                         if table_outcome.status is TableRecognitionStatus.SUCCESS:
                             page_text = table_outcome.markdown.rstrip()
                         else:
-                            page_text = outcome.recognized_text.rstrip()
+                            page_text = escape_ocr_text(outcome.recognized_text).rstrip()
                         if table_outcome.fallback_required:
                             diagnostics.append(
                                 ConversionDiagnostic(
@@ -436,8 +437,9 @@ class ImageToMarkdownConverter:
                     lines_out.append(">")
                     continue
                 heading, body = split_ocr_heading_body(stripped)
+                heading = escape_ocr_text(heading)
                 if body:
-                    lines_out.append(f"> **{heading}** {body}")
+                    lines_out.append(f"> **{heading}** {escape_ocr_text(body)}")
                 else:
                     lines_out.append(f"> {heading}")
             return "\n".join(lines_out)
@@ -494,8 +496,9 @@ class ImageToMarkdownConverter:
                 if image_style in ("wiki_embed", "wiki_link"):
                     link = format_sanitized_image_link(image_filename, style=image_style)
                 else:
-                    target = normalize_link_target("./" + image_filename)
-                    link = format_image_link(context.request.source_stem, target, style=image_style)
+                    link = format_image_link(
+                        context.request.source_stem, "./" + image_filename, style=image_style, raw_resource_path=True
+                    )
             else:
                 raise ValueError(f"Unexpected state: image_mode={image_mode!r}, keep_images={keep_images!r}")
 

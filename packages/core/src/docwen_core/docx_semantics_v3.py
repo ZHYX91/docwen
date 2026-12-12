@@ -1,5 +1,6 @@
 """Public façade for the frozen Markdown-semantics v3 DOCX projection."""
 
+from docwen_core._docx_caption_carrier import append_resource_less_image_marker, resource_less_image_marker
 from docwen_core._docx_semantics_v3_fenced import (
     FENCED_SOURCE_MAP_NAMESPACE,
     FENCED_SOURCE_TAG_PREFIX,
@@ -67,6 +68,7 @@ __all__ = [
     "SourceAnchorV3",
     "TargetIdentityV3",
     "append_complex_field",
+    "append_resource_less_image_marker",
     "derive_anchor_identity_v3",
     "derive_anchor_topology_edge_v3",
     "derive_fenced_source_identity_v3",
@@ -75,4 +77,5 @@ __all__ = [
     "derive_target_identity_v3",
     "fenced_source_identity_from_mapping_v3",
     "fenced_source_mapping_v3",
+    "resource_less_image_marker",
 ]

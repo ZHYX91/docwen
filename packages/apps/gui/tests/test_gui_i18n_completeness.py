@@ -120,7 +120,7 @@ REVIEWED_DYNAMIC_KEYS = {
     ): "Layout format label map",
     ("widgets/batch_list.py", "f'components.file_drop.status.{filter_key}'"): "Batch status vocabulary",
     ("widgets/batch_list.py", "f'components.file_drop.batch_list.filter_{filter_key}'"): "Batch filter vocabulary",
-    ("widgets/batch_list.py", "f'components.file_drop.status.{entry.status}'"): "Validated batch status vocabulary",
+    ("widgets/batch_rows.py", "f'components.file_drop.status.{entry.status}'"): "Validated batch status vocabulary",
     ("widgets/batch_list.py", "f'file_types.{category}'"): "File category vocabulary",
     ("widgets/input_area.py", "label_key"): "File-input action label map passed through the local translation wrapper",
     ("widgets/settings/dialog.py", "value_key"): "Settings change-summary values",

@@ -215,3 +215,29 @@ def test_catalog_fails_closed_on_route_projection_drift(mutation: Any, message: 
 
     with pytest.raises(CapabilityUnavailableError, match=message):
         parse_runtime_capability_catalog(projection)
+
+
+def test_route_and_gate_facts_share_one_snapshot() -> None:
+    projection = _projection()
+    route = projection["sources"][0]["routes"][0]
+    route.update(required_capabilities=["excel"], optional_capabilities=["ocr"], limitations=["no OCR"])
+    route["options_schema"] = {"properties": {"locale": {"type": "string"}}}
+    projection["gates"] = [{"id": "excel", "available": True}, {"id": "ocr", "available": False}]
+    catalog = parse_runtime_capability_catalog(projection)
+    projection["gates"][0]["available"] = False
+    route["required_capabilities"].clear()
+    route["options_schema"]["properties"].clear()
+    parsed = catalog.routes_by_id["xlsx-to-md"]
+    assert catalog.gates == {"excel": True, "ocr": False}
+    assert parsed.required_capabilities == ("excel",)
+    assert parsed.optional_capabilities == ("ocr",)
+    assert parsed.limitations == ("no OCR",)
+    assert parsed.options_schema == {"properties": {"locale": {"type": "string"}}}
+
+
+@pytest.mark.parametrize("value", ["false", 1, None])
+def test_gate_availability_is_never_inferred_from_truthiness(value: object) -> None:
+    projection = _projection()
+    projection["gates"] = [{"id": "ocr", "available": value}]
+    with pytest.raises(CapabilityUnavailableError):
+        parse_runtime_capability_catalog(projection)

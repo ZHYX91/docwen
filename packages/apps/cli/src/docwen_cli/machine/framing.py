@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
+from decimal import Decimal, InvalidOperation
 from typing import Any, BinaryIO, Never
 
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
@@ -22,6 +24,40 @@ class FramingError(ValueError):
 
 def _reject_non_json_number(literal: str) -> Never:
     raise ValueError(f"Invalid JSON number: {literal}")
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate object key")
+    return result
+
+
+def _parse_decimal(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value) or (value.is_integer() and Decimal(token) != value):
+        raise ValueError("unrepresentable JSON number")
+    return value
+
+
+def _check_wire_value(value: Any, depth: int = 0) -> None:
+    if isinstance(value, (dict, list, tuple)):
+        if depth >= 128:
+            raise ValueError("excessive nesting")
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    raise ValueError("invalid key")
+                key.encode("utf-8")
+                _check_wire_value(item, depth + 1)
+        else:
+            for item in value:
+                _check_wire_value(item, depth + 1)
+    elif isinstance(value, str):
+        value.encode("utf-8")
+    elif isinstance(value, float) and value.is_integer() and Decimal(repr(value)) != value:
+        # The JSON encoder would emit an exponent token that _parse_decimal rejects.
+        raise ValueError("unrepresentable JSON number")
 
 
 def read_frame(stream: BinaryIO) -> dict[str, Any] | None:
@@ -46,8 +82,14 @@ def read_frame(stream: BinaryIO) -> dict[str, Any] | None:
         raise FramingError("frame_too_large", f"frame exceeds {MAX_MESSAGE_BYTES} bytes")
     body = _read_exact(stream, content_length)
     try:
-        payload = json.loads(body.decode("utf-8"), parse_constant=_reject_non_json_number)
-    except ValueError as exc:
+        payload = json.loads(
+            body.decode("utf-8"),
+            parse_constant=_reject_non_json_number,
+            parse_float=_parse_decimal,
+            object_pairs_hook=_unique_object,
+        )
+        _check_wire_value(payload)
+    except (ValueError, RecursionError, InvalidOperation) as exc:
         raise FramingError("invalid_frame_payload", "frame body must be one UTF-8 JSON object") from exc
     if not isinstance(payload, dict):
         raise FramingError("invalid_frame_payload", "frame body must be one JSON object")
@@ -67,6 +109,7 @@ def _read_exact(stream: BinaryIO, length: int) -> bytes:
 def encode_frame(payload: dict[str, Any]) -> bytes:
     """Validate the exact UTF-8 byte budget without writing to the transport."""
     try:
+        _check_wire_value(payload)
         body = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError) as exc:
         raise FramingError("invalid_frame_payload", "frame body must be one UTF-8 JSON object") from exc

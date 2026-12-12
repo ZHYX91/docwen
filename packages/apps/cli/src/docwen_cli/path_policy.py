@@ -15,6 +15,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
+from docwen_cli.i18n import cli_t
 from docwen_runtime.path_io import windows_utf16_units
 from docwen_runtime.templates import is_canonical_template_id
 
@@ -36,11 +37,22 @@ class PathPolicyIssue:
 
     path: str
     message: str
+    hint: str | None = "Shorten the path before retrying."
+
+
+def unwrap_path(path: str) -> str:
+    """Strip PowerShell drag-and-drop quoting: ``& 'path'`` or ``& \"path\"``."""
+    stripped = path.lstrip().removeprefix("& ").strip()
+    if len(stripped) >= 2 and stripped[0] in {"'", '"'} and stripped[-1] == stripped[0]:
+        stripped = stripped[1:-1]
+    return stripped
 
 
 def check_public_path(raw_path: str, *, platform_name: str | None = None) -> PathPolicyIssue | None:
     """Return a compatibility issue for one public CLI path, if any."""
 
+    if not unwrap_path(raw_path).strip():
+        return PathPolicyIssue(raw_path, cli_t("cli.messages.blank_path"), hint=None)
     platform = os.name if platform_name is None else platform_name
     if platform != "nt":
         return None
@@ -78,7 +90,7 @@ def first_namespace_path_issue(args: argparse.Namespace) -> PathPolicyIssue | No
         value: Any = getattr(args, field, None)
         values = value if isinstance(value, list) else [value]
         for item in values:
-            if not isinstance(item, str) or not item:
+            if not isinstance(item, str):
                 continue
             if field == "template" and is_canonical_template_id(item):
                 continue
@@ -93,4 +105,5 @@ __all__ = [
     "PathPolicyIssue",
     "check_public_path",
     "first_namespace_path_issue",
+    "unwrap_path",
 ]

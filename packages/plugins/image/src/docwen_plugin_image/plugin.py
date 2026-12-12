@@ -33,15 +33,11 @@ class ImagePlugin:
         return self.manifest.declares_route(source_format, target_format, action_name)
 
     def convert(self, context: PluginExecutionContext) -> ConversionResult:
+        from docwen_core.image_preprocessing import heic_preprocessing_failure, is_heic_format, preconvert_heic_to_png
         from docwen_core.models.file_ref import FileRef
         from docwen_core.models.request import ConversionRequest
-        from docwen_core.models.result import (
-            ConversionDiagnostic,
-            ConversionErrorInfo,
-            ConversionResult,
-        )
         from docwen_core.protocols.hub_context import HubConversionContext, HubWorkspaceHandle
-        from docwen_plugin_image._common import is_heic_format, preconvert_heic_to_png, source_format_from_context
+        from docwen_plugin_image._common import source_format_from_context
         from docwen_plugin_image.format_conversion.converter import ImageFormatConverter
         from docwen_plugin_image.merge.converter import ImageToTiffMerger
         from docwen_plugin_image.to_markdown.converter import ImageToMarkdownConverter
@@ -59,23 +55,7 @@ class ImagePlugin:
             try:
                 png_path = preconvert_heic_to_png(input_path, context.workspace.staging_dir)
             except RuntimeError as exc:
-                if exc.__cause__ is not None and isinstance(exc.__cause__, ImportError):
-                    error_type = "dependency_missing"
-                    code = "IMG-HEIC-DEPENDENCY-MISSING"
-                else:
-                    error_type = "conversion_failed"
-                    code = "IMG-HEIC-PREPROCESS-ERROR"
-                msg = (
-                    "Required HEIC/HEIF image support is unavailable."
-                    if error_type == "dependency_missing"
-                    else "HEIC/HEIF preprocessing failed."
-                )
-                return ConversionResult(
-                    task_id=context.request.request_id,
-                    success=False,
-                    error=ConversionErrorInfo(error_type=error_type, message=msg, diagnostic_code=code),
-                    diagnostics=[ConversionDiagnostic(level="error", message=msg, code=code)],
-                )
+                return heic_preprocessing_failure(context.request.request_id, exc)
             source_ref = context.request.input_refs[0]
             proxy_request = ConversionRequest(
                 request_id=context.request.request_id,

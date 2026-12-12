@@ -74,7 +74,7 @@ class TestImageToMarkdown:
     ) -> None:
         import docwen_plugin_image.to_markdown.converter as converter_mod
         from docwen_core.text.ocr import OcrOutcome, OcrStatus, OcrTextRegion
-        from docwen_core.text.table_recognition import TableRecognitionOutcome, TableRecognitionStatus
+        from docwen_core.text.table_recognition import TableRecognitionOutcome, TableRecognitionStatus, _parse_table
         from docwen_plugin_image.to_markdown.converter import ImageToMarkdownConverter
 
         outcome = OcrOutcome(
@@ -87,6 +87,11 @@ class TestImageToMarkdown:
                 OcrTextRegion(((30, 20), (50, 20), (50, 30), (30, 30)), "100", 0.99),
             ),
         )
+        table = _parse_table(
+            "<table><tr><td>姓名</td><td>金额</td></tr><tr><td>甲</td><td>100</td></tr></table>",
+            (0, 1, 2, 3),
+        )
+        assert table is not None
         table_markdown = "| 姓名 | 金额 |\n| --- | --- |\n| 甲 | 100 |"
         monkeypatch.setattr(converter_mod, "run_ocr_outcome", lambda *_args, **_kwargs: outcome)
         monkeypatch.setattr(
@@ -94,7 +99,7 @@ class TestImageToMarkdown:
             "recognize_table_markdown",
             lambda *_args, **_kwargs: TableRecognitionOutcome(
                 TableRecognitionStatus.SUCCESS,
-                markdown=table_markdown,
+                blocks=(table,),
             ),
         )
 

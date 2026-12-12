@@ -527,7 +527,7 @@ def _validate_table_geometry(table: ClipboardTable, *, where: str) -> None:
         row_count=table.row_count,
         column_count=table.column_count,
         cells=tuple(
-            SemanticTableCell(
+            SemanticTableCell.from_text(
                 row=cell.row,
                 column=cell.column,
                 text=clipboard_cell_text(cell),
@@ -577,7 +577,7 @@ def _native_header_candidate(table: ClipboardTable, header_rows: int, header_col
         elif in_columns:
             role = "row_header"
         semantic_cells.append(
-            SemanticTableCell(
+            SemanticTableCell.from_text(
                 row=cell.row,
                 column=cell.column,
                 text=clipboard_cell_text(cell),

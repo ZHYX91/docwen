@@ -46,7 +46,7 @@ def optimization_capability_projection() -> dict[str, object]:
         *(("et", "spreadsheet", target, "conversion", None, []) for target in ("xlsx", "xls", "ods", "csv", "pdf")),
         *(("csv", "spreadsheet", target, "conversion", None, []) for target in ("xlsx", "xls", "ods", "pdf")),
         ("tsv", "spreadsheet", "xlsx", "conversion", None, []),
-        ("xlsx", "spreadsheet", "xlsx", "action", "merge_tables", ["merge_mode"]),
+        ("spreadsheet", "spreadsheet", "xlsx", "action", "merge_tables", ["merge_mode"]),
         *(
             ("image", "image", target, "conversion", None, ["compress_mode", "size_limit"])
             for target in ("md", "png", "jpg", "bmp", "gif", "tif", "webp", "pdf")

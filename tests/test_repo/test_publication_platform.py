@@ -342,3 +342,65 @@ def test_complete_cache_does_not_require_new_receipt_links(platform_candidate, m
     monkeypatch.setattr(publication_download.os, "link", forbidden)
     assert publication.main(["fetch-platform", *args, "--platform", "windows"]) == 0
     assert api.downloads == []
+
+
+@pytest.mark.parametrize("fault", ["none", "truncated", "changed", "overlap", "limit", "duplicate-name"])
+def test_fetch_platform_checks_all_run_artifact_pages(platform_candidate, monkeypatch, fault: str) -> None:
+    api, _output, receipt, args = platform_candidate
+    original = api.get
+    rows = [{"id": i + 1000, "name": f"other-{i}"} for i in range(100)] + api.platform_artifacts
+    if fault == "duplicate-name":
+        rows[0] = {**rows[100], "id": 1000}
+
+    def read(path, **kwargs):
+        if path.endswith("/artifacts?per_page=100"):
+            return {"total_count": 1001 if fault == "limit" else 104, "artifacts": rows[:100]}
+        if path.endswith("/artifacts?per_page=100&page=2"):
+            tail = rows[100:]
+            if fault == "overlap":
+                tail[-1] = rows[0]
+            if fault == "truncated":
+                tail.pop()
+            return {"total_count": 105 if fault == "changed" else 104, "artifacts": tail}
+        return original(path, **kwargs)
+
+    monkeypatch.setattr(api, "get", read)
+    result = publication.main(["fetch-platform", *args, "--platform", "windows"])
+    assert result == (0 if fault == "none" else 1)
+    assert receipt.exists() == (fault == "none")
+    assert api.downloads == (["21", "22"] if fault == "none" else [])
+
+
+@pytest.mark.parametrize("platform", ["windows", "linux", "macos"])
+@pytest.mark.parametrize("change", ["directory", "member", "scratch", "receipt", "intact"])
+def test_completed_platform_never_resumes_a_transfer(platform_candidate, platform, change, monkeypatch):
+    api, output, receipt, args = platform_candidate
+    command = ["fetch-platform", *args, "--platform", platform]
+    marker = output / "transfer.json"
+    unlink = Path.unlink
+    with monkeypatch.context() as patch:
+
+        def leave_marker(path, *a, **kw):
+            if path != marker:
+                unlink(path, *a, **kw)
+
+        patch.setattr(Path, "unlink", leave_marker)
+        assert publication.main(command) == 0
+    assert marker.is_file()
+    history = api.downloads.copy()
+    if change == "directory":
+        output.rename(output.with_name("moved"))
+    elif change == "member":
+        (output / MANIFEST_NAME).unlink()
+    elif change == "scratch":
+        (output / "download-21.json").write_bytes(b"foreign")
+    elif change == "receipt":
+        receipt.write_bytes(b"{}")
+    original = receipt.read_bytes()
+    assert publication.main(command) == (0 if change == "intact" else 1)
+    assert receipt.read_bytes() == original
+    assert api.downloads == history
+    assert output.exists() == (change != "directory")
+    assert marker.exists() == (change not in {"directory", "intact"})
+    if change == "scratch":
+        assert (output / "download-21.json").read_bytes() == b"foreign"

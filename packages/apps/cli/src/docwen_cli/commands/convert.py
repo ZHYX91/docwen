@@ -13,7 +13,7 @@ import sys
 from typing import Any
 
 from docwen_application.controller import CapabilityUnavailableError
-from docwen_application.conversion_routes import resolve_conversion_route_plan
+from docwen_application.execution_outcomes import execution_state, stopped_result
 from docwen_application.runtime_capability_catalog import RuntimeCapabilityCatalog, RuntimeRoute
 from docwen_cli.batch_execution import execute_batch_requests
 from docwen_cli.capabilities import normalize_target_format, runtime_route_catalog
@@ -25,6 +25,7 @@ from docwen_cli.commands.execution_errors import (
     print_unavailable as _print_unavailable,
 )
 from docwen_cli.commands.execution_options import build_execution_options, validate_execution_options
+from docwen_cli.commands.execution_routes import resolve_runtime_route
 from docwen_cli.execution_deadline import Deadline, ExecutionDeadline, NoopDeadline, timeout_result
 from docwen_cli.exit_codes import ExitCode, exit_code_from_error_code
 from docwen_cli.file_admission_i18n import (
@@ -35,13 +36,14 @@ from docwen_cli.file_admission_i18n import (
 from docwen_cli.i18n import cli_t
 from docwen_cli.utils import (
     create_progress_callback,
-    expand_paths,
+    freeze_inputs,
     validate_files,
 )
 from docwen_core.detection import admission_error_type, inspect_file
 from docwen_core.errors import DocWenError
 from docwen_core.models.file_inspection import FileInspection
 from docwen_core.models.request import ConversionRequest, FileRef
+from docwen_core.models.result import ConversionErrorInfo, ConversionResult
 
 # ── Execution through application layer ────────────────────────────
 
@@ -53,60 +55,30 @@ def _resolve_runtime_routes(
     inspections: dict[str, FileInspection],
     action: str,
     target_format: str,
+    batch_failures: dict[str, ConversionResult] | None = None,
+    continue_on_error: bool = False,
 ) -> dict[str, RuntimeRoute]:
-    """Resolve every admitted file through the canonical route projection."""
-
+    """Keep route failures local to an explicit batch item, before scheduling."""
     resolved: dict[str, RuntimeRoute] = {}
-    for file_path in files:
-        inspection = _inspection_for(file_path, inspections)
-        if action and not target_format:
-            route = catalog.resolve_action_route(
-                detected_format=inspection.detected_format,
-                workflow_category=inspection.workflow_category,
-                action_name=action,
+    stopped = False
+    for index, path in enumerate(files):
+        if stopped:
+            assert batch_failures is not None
+            batch_failures[path] = stopped_result(f"batch-route-{index}", reason="previous_failure")
+            continue
+        inspection = _inspection_for(path, inspections)
+        try:
+            resolved[path] = resolve_runtime_route(catalog, inspection, action, target_format)
+        except (CapabilityUnavailableError, ValueError) as exc:
+            if batch_failures is None:
+                raise
+            code = "capability_unavailable" if isinstance(exc, CapabilityUnavailableError) else "invalid_input"
+            batch_failures[path] = ConversionResult(
+                task_id=f"batch-route-{index}",
+                success=False,
+                error=ConversionErrorInfo(error_type=code, message=str(exc)),
             )
-        else:
-            if not target_format:
-                raise ValueError("Conversion target must be explicit.")
-            route = None
-        resolved_target = target_format or (route.target if route is not None else "")
-        plan = (
-            resolve_conversion_route_plan(
-                catalog,
-                source_format=inspection.detected_format,
-                source_category=inspection.workflow_category,
-                action_name=action,
-                target_format=resolved_target,
-            )
-            if resolved_target
-            else None
-        )
-        route = plan.final_route if plan is not None else None
-        if route is None:
-            requested_operation = "action" if action else "conversion"
-            valid_targets = sorted(
-                {
-                    candidate.target
-                    for candidate in catalog.effective_routes(
-                        inspection.detected_format,
-                        inspection.workflow_category,
-                    )
-                    if candidate.available
-                    and candidate.operation == requested_operation
-                    and candidate.action_name == action
-                }
-            )
-            target_hint = f" Available targets: {', '.join(valid_targets)}." if valid_targets else ""
-            requested_target = target_format or "<runtime-owned>"
-            raise ValueError(
-                "No canonical runtime route for "
-                f"{inspection.detected_format} -> {requested_target} (action={action!r})."
-                f"{target_hint}"
-            )
-        if plan is not None and not plan.available:
-            unavailable = next(step for step in plan.routes if not step.available)
-            raise CapabilityUnavailableError(f"Runtime route is unavailable: {unavailable.id} ({unavailable.state}).")
-        resolved[file_path] = route
+            stopped = not continue_on_error
     return resolved
 
 
@@ -139,7 +111,11 @@ def execute_convert(
         raw_files = list(args.files)
     elif hasattr(args, "file") and args.file:
         raw_files = [str(args.file)]
-    files = expand_paths(raw_files)
+    frozen = getattr(args, "_docwen_expanded_inputs", None)
+    if frozen is None:
+        frozen = freeze_inputs(args, raw_files)
+    files = list(frozen)
+    unreadable = getattr(args, "_docwen_unreadable_inputs", frozenset())
 
     if not files:
         return _print_invalid_input(
@@ -153,13 +129,18 @@ def execute_convert(
         files,
         use_detected_format=bool(getattr(args, "use_detected_format", False)),
         inspection_cache=inspections,
+        unreadable=unreadable,
     )
 
-    if invalid_files and execution_request.public_command(args).startswith("merge "):
+    aggregate = execution_request.public_command(args).startswith("merge ")
+    if invalid_files and aggregate:
         return _print_invalid_input(
             action,
             args,
-            "Aggregate operations require every requested input to be admitted.",
+            "Aggregate operations require every requested input to be admitted."
+            if getattr(args, "json", False)
+            else cli_t("cli.messages.need_input"),
+            input_file=", ".join(path for path, _ in invalid_files if path in unreadable),
             details={"invalid_inputs": [{"path": file_path, "reason": reason} for file_path, reason in invalid_files]},
         )
 
@@ -173,12 +154,42 @@ def execute_convert(
         )
         for file, reason in invalid_files:
             print(f"  - {file}: {reason}", file=out)
+            if (
+                getattr(args, "batch", False)
+                and (inspection := inspections.get(file))
+                and inspection.requires_explicit_acceptance
+            ):
+                print(f"    {detected_format_acceptance_hint()}", file=out)
 
     if admission_messages and not getattr(args, "quiet", False) and not getattr(args, "json", False):
         for file, message in admission_messages:
-            print(f"WARNING: {file}: {message}", file=sys.stderr)
+            print(f"{cli_t('cli.result.warning')}: {file}: {message}", file=sys.stderr)
+
+    explicit_batch = bool(getattr(args, "batch", False))
+    is_batch = len(files) > 1 or explicit_batch
+    continue_on_error = bool(getattr(args, "continue_on_error", False))
+    preflight: dict[str, ConversionResult] = {}
+    if is_batch and invalid_files and not getattr(args, "dry_run", False):
+        # Admission has already inspected every input. Keep all known failures,
+        # but only plan the eligible prefix before touching routes or workers.
+        rejected = dict(invalid_files)
+        for index, path in enumerate(files):
+            if path in rejected:
+                preflight[path] = _invalid_file_result(
+                    index, rejected[path], inspections.get(path), unreadable=path in unreadable
+                )
+            elif preflight and explicit_batch and not continue_on_error:
+                preflight[path] = stopped_result(f"batch-{index}", reason="previous_failure")
+        valid_files = [path for path in valid_files if path not in preflight]
+        if not valid_files:
+            return _present_batch(args, files, [preflight[path] for path in files], inspections)
 
     if not valid_files:
+        if unreadable:
+            path = next(path for path in files if path in unreadable)
+            return _print_invalid_input(
+                action, args, cli_t("cli.messages.scan_failed"), input_file=path, details={"path": path}
+            )
         inspection = inspections.get(os.path.abspath(files[0])) if len(files) == 1 else None
         if inspection is not None:
             return _print_invalid_input(
@@ -211,7 +222,11 @@ def execute_convert(
             inspections=inspections,
             action=action,
             target_format=target_format,
+            batch_failures=preflight if explicit_batch and not getattr(args, "dry_run", False) else None,
+            continue_on_error=continue_on_error,
         )
+        if not routes_by_file and preflight:
+            return _present_batch(args, files, [preflight[path] for path in files], inspections)
     except ValueError as exc:
         return _print_invalid_input(action, args, str(exc))
     except CapabilityUnavailableError as exc:
@@ -233,12 +248,15 @@ def execute_convert(
         return _print_invalid_input(action, args, str(exc), error_code="capability_unavailable")
 
     # ── dry-run path ─────────────────────────────────────────────
-    if getattr(args, "dry_run", False):
-        if len(valid_files) != 1:
+    dry_run = bool(getattr(args, "dry_run", False))
+    if dry_run and not aggregate:
+        if len(files) != 1:
             return _print_invalid_input(
                 action,
                 args,
-                "--dry-run 当前仅支持单文件请求",
+                "--dry-run 当前仅支持单文件请求"
+                if getattr(args, "json", False)
+                else cli_t("cli.messages.single_dry_run"),
                 input_file=valid_files[0] if valid_files else "",
             )
         try:
@@ -258,30 +276,20 @@ def execute_convert(
     # ── Convert path ─────────────────────────────────────────────
     json_mode = bool(getattr(args, "json", False))
     include_timing = bool(getattr(args, "timing", False))
-    continue_on_error = bool(getattr(args, "continue_on_error", False))
-    # Dispatch based on the *requested* inputs: an invalid sibling must not
-    # turn a multi-input request into a successful single-file request.
-    is_batch = len(files) > 1 or bool(getattr(args, "batch", False))
     jobs = max(1, int(getattr(args, "jobs", 1) or 1))
-    batch_invalid_files = invalid_files if is_batch else []
-    batch_input_files = files if batch_invalid_files else None
 
     progress_cb = create_progress_callback(
         quiet=getattr(args, "quiet", False),
         verbose=getattr(args, "verbose", False),
         json_mode=json_mode,
     )
-    deadline = ExecutionDeadline(controller, float(getattr(args, "timeout", 600))).start()
+    deadline = ExecutionDeadline(controller, float(getattr(args, "timeout", 600)))
+    if not dry_run:
+        deadline.start()
 
     try:
         # ── Aggregate path (merge-* actions: many-to-one) ──────────
-        if execution_request.public_command(args).startswith("merge "):
-            if len(valid_files) < 2:
-                return _print_invalid_input(
-                    action,
-                    args,
-                    cli_t("cli.messages.error_aggregate_need_two", count=len(valid_files)),
-                )
+        if aggregate:
             return _execute_aggregate(
                 controller,
                 action,
@@ -317,18 +325,13 @@ def execute_convert(
         else:
             return _execute_batch(
                 controller,
-                action,
-                valid_files,
-                target_format,
+                files,
                 options,
                 args,
-                json_mode=json_mode,
-                include_timing=include_timing,
                 continue_on_error=continue_on_error,
                 max_workers=jobs,
                 progress_cb=progress_cb,
-                invalid_files=batch_invalid_files,
-                original_input_files=batch_input_files,
+                preflight=preflight,
                 deadline=deadline,
                 inspections=inspections,
                 routes_by_file=routes_by_file,
@@ -345,7 +348,7 @@ def execute_convert(
                 execution_request.public_command(args), "用户中断", error_code="operation_cancelled"
             )
         else:
-            print("错误: 用户中断", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {cli_t('cli.messages.program_interrupted')}", file=sys.stderr)
         return int(ExitCode.CANCELLED)
     finally:
         deadline.close()
@@ -453,7 +456,7 @@ def _execute_single(
                 error_code="invalid_input",
             )
         else:
-            print(f"错误: {exc}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {exc}", file=sys.stderr)
         return int(ExitCode.INVALID_INPUT)
     except DocWenError as exc:
         error_code = getattr(exc, "error_type", "conversion_failed")
@@ -472,12 +475,12 @@ def _execute_single(
         else:
             msg = str(exc)
             if request_action:
-                msg += (
-                    f"\n提示: 当前 source/target/action 组合 '{request_action}' 无匹配插件支持。"
-                    " 请运行 `docwen resources list optimizations` 查看可用动作，"
-                    "或运行 `docwen inspect <file>` 查看文件支持的操作。"
+                msg += "\n" + cli_t(
+                    "cli.messages.action_hint",
+                    inspect="docwen inspect <file>",
+                    list="docwen resources list optimizations",
                 )
-            print(f"错误: {msg}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {msg}", file=sys.stderr)
         return int(exit_code_from_error_code(str(error_code)))
     except Exception as exc:
         error_code = str(getattr(exc, "code", "conversion_failed"))
@@ -488,7 +491,7 @@ def _execute_single(
             _add_json_warnings(presenter, [inspection])
             presenter.present_error(execution_request.public_command(args), str(exc), error_code=error_code)
         else:
-            print(f"错误: {exc}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {exc}", file=sys.stderr)
         return int(exit_code_from_error_code(error_code))
     finally:
         deadline.release(request, reservation)
@@ -516,8 +519,8 @@ def _execute_single(
         )
         presenter.present_single(result)
 
-    if progress_cb:
-        progress_cb("完成")
+    if progress_cb and getattr(result, "success", False):
+        progress_cb(cli_t("info_area.task_state_success"))
 
     return (
         int(ExitCode.OK)
@@ -528,19 +531,14 @@ def _execute_single(
 
 def _execute_batch(
     controller: Any,
-    action: str,
     files: list[str],
-    target_format: str,
     options: dict[str, Any],
     args: argparse.Namespace,
     *,
-    json_mode: bool = False,
-    include_timing: bool = False,
     continue_on_error: bool = False,
     max_workers: int = 1,
     progress_cb: Any = None,
-    invalid_files: list[tuple[str, str]] | None = None,
-    original_input_files: list[str] | None = None,
+    preflight: dict[str, ConversionResult],
     deadline: Deadline | None = None,
     inspections: dict[str, FileInspection] | None = None,
     routes_by_file: dict[str, RuntimeRoute],
@@ -561,17 +559,9 @@ def _execute_batch(
     if max_workers < 1:
         max_workers = 1
 
-    invalid_by_file = dict(invalid_files or [])
-    presentation_files = list(original_input_files or files)
-    results: list[Any] = [None] * len(presentation_files)
-    files_to_convert: list[tuple[int, str]] = []
-    for index, file_path in enumerate(presentation_files):
-        invalid_reason = invalid_by_file.get(file_path)
-        if invalid_reason is not None:
-            results[index] = _invalid_file_result(index, invalid_reason)
-        else:
-            files_to_convert.append((index, file_path))
-    seen_result_count = 0
+    results: list[Any] = [preflight.get(path) for path in files]
+    files_to_convert = [(i, path) for i, path in enumerate(files) if path not in preflight]
+    seen_result_count = failed_count = 0
 
     def _build_request(file_path: str) -> ConversionRequest:
         inspection = _inspection_for(file_path, inspections)
@@ -598,22 +588,51 @@ def _execute_batch(
             output_policy=execution_request.output_policy(args),
         )
 
-    requests_to_convert = [(result_index, _build_request(file_path)) for result_index, file_path in files_to_convert]
+    requests_to_convert = []
+    stopped = False
+    for index, path in files_to_convert:
+        if stopped:
+            results[index] = stopped_result(f"batch-options-{index}", reason="previous_failure")
+            continue
+        try:
+            request = _build_request(path)
+        except ValueError as exc:
+            if not getattr(args, "batch", False):
+                raise
+            results[index] = ConversionResult(
+                task_id=f"batch-options-{index}",
+                success=False,
+                error=ConversionErrorInfo(error_type="invalid_input", message=str(exc)),
+            )
+            stopped = not continue_on_error
+        else:
+            requests_to_convert.append((index, request))
 
     def _on_result(index: int, result: Any) -> None:
-        nonlocal seen_result_count
+        nonlocal seen_result_count, failed_count
         results[index] = result
+        if execution_state(result):
+            return
         seen_result_count += 1
+        failed_count += int(not result.success)
         if progress_cb:
-            progress_cb(f"... {seen_result_count}/{len(files)}")
+            progress_cb(
+                cli_t(
+                    "info_area.task_progress_detail",
+                    completed=seen_result_count,
+                    total=len(requests_to_convert),
+                    failed=failed_count,
+                )
+            )
 
     def _on_submit(count: int) -> None:
         if progress_cb:
-            progress_cb(f"... {count}/{len(files_to_convert)}")
+            progress_cb(cli_t("cli.result.submitted", count=count, total=len(requests_to_convert)))
 
     batch = execute_batch_requests(
         controller,
         requests_to_convert,
+        batch_inputs=tuple(files),
         deadline=deadline,
         max_workers=max_workers,
         stop_on_error=not continue_on_error,
@@ -623,18 +642,36 @@ def _execute_batch(
     for index, result in batch.results.items():
         results[index] = result
 
-    if json_mode:
+    exit_code = _present_batch(
+        args, files, results, inspections, interrupted=batch.interrupted, timed_out=batch.timed_out
+    )
+    if progress_cb and exit_code == ExitCode.OK:
+        progress_cb(cli_t("info_area.task_state_success"))
+
+    return exit_code
+
+
+def _present_batch(
+    args: argparse.Namespace,
+    presentation_files: list[str],
+    results: list[Any],
+    inspections: dict[str, FileInspection],
+    *,
+    interrupted: bool = False,
+    timed_out: bool = False,
+) -> int:
+    if getattr(args, "json", False):
         from docwen_cli.presenters.json_presenter import JsonPresenter
 
-        presenter = JsonPresenter(include_timing=include_timing)
-        _add_json_warnings(presenter, [_inspection_for(path, inspections) for path in files])
+        presenter = JsonPresenter(include_timing=getattr(args, "timing", False))
+        _add_json_warnings(presenter, list(inspections.values()))
         presenter.present_batch(
             results,
             command=execution_request.public_command(args),
-            action_name=action,
-            interrupted=batch.interrupted,
-            timed_out=batch.timed_out,
+            interrupted=interrupted,
+            timed_out=timed_out,
             input_files=presentation_files,
+            inspections=inspections,
         )
     else:
         from docwen_cli.presenters.text_presenter import TextPresenter
@@ -645,12 +682,9 @@ def _execute_batch(
         )
         presenter.present_batch(results, input_files=presentation_files)
 
-    if progress_cb:
-        progress_cb("完成")
-
-    if batch.interrupted:
+    if interrupted:
         return int(ExitCode.CANCELLED)
-    if batch.timed_out:
+    if timed_out:
         return int(ExitCode.TIMEOUT)
     return _batch_exit_code(results)
 
@@ -673,18 +707,21 @@ def _batch_exit_code(results: list[Any]) -> int:
     return int(exit_code_from_error_code(first_error_type))
 
 
-def _invalid_file_result(index: int, reason: str) -> Any:
-    from docwen_core.models.result import ConversionErrorInfo, ConversionMetrics, ConversionResult
-
+def _invalid_file_result(
+    index: int, reason: str, inspection: FileInspection | None, *, unreadable: bool = False
+) -> ConversionResult:
+    code = _admission_error_code(inspection) if inspection else "invalid_input"
+    diagnostic = (
+        inspection.reason_code
+        if inspection
+        else ("unsupported_extension" if "扩展名" in reason or "extension" in reason else "invalid_input")
+    )
+    if unreadable:
+        diagnostic = "DIRECTORY_SCAN_FAILED"
     return ConversionResult(
         task_id=f"batch-invalid-{index}",
         success=False,
-        error=ConversionErrorInfo(
-            error_type="invalid_input",
-            message=reason,
-            diagnostic_code="unsupported_extension" if "扩展名" in reason or "extension" in reason else "invalid_input",
-        ),
-        metrics=ConversionMetrics(),
+        error=ConversionErrorInfo(error_type=code, message=reason, diagnostic_code=diagnostic),
     )
 
 
@@ -727,7 +764,9 @@ def _execute_aggregate(
         return _print_invalid_input(
             action,
             args,
-            "Aggregate inputs do not resolve to one canonical runtime route.",
+            "Aggregate inputs do not resolve to one canonical runtime route."
+            if getattr(args, "json", False)
+            else cli_t("cli.messages.merge_route"),
         )
     request_action, request_target = route.action_name, route.target
 
@@ -758,6 +797,31 @@ def _execute_aggregate(
         output_policy=execution_request.output_policy(args),
     )
 
+    if getattr(args, "dry_run", False):
+        effective = execution_request.redacted_options(request_options)
+        if json_mode:
+            from docwen_cli.presenters.json_presenter import JsonPresenter
+
+            presenter = JsonPresenter()
+            _add_json_warnings(presenter, [_inspection_for(path, inspections) for path in files])
+            presenter.present_data(
+                command=execution_request.public_command(args),
+                data={
+                    "inputs": files,
+                    "routing": {"target_format": request_target, "action_name": request_action},
+                    "expected_output": request_target,
+                    "effective_options": effective,
+                },
+                success=True,
+            )
+        elif not getattr(args, "quiet", False):
+            print(f"{execution_request.public_command(args)} ({len(files)}) → {request_target}")
+            for path in files:
+                print(path)
+            if effective:
+                print(effective)
+        return int(ExitCode.OK)
+
     deadline = deadline or NoopDeadline()
     reservation = deadline.register(request)
     try:
@@ -779,12 +843,12 @@ def _execute_aggregate(
         else:
             msg = str(exc)
             if action:
-                msg += (
-                    f"\n提示: 当前 source/target/action 组合 '{action}' 无匹配插件支持。"
-                    " 请运行 `docwen resources list optimizations` 查看可用动作，"
-                    "或运行 `docwen inspect <file>` 查看文件支持的操作。"
+                msg += "\n" + cli_t(
+                    "cli.messages.action_hint",
+                    inspect="docwen inspect <file>",
+                    list="docwen resources list optimizations",
                 )
-            print(f"错误: {msg}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {msg}", file=sys.stderr)
         return int(exit_code_from_error_code(str(error_code)))
     except Exception as exc:
         error_code = str(getattr(exc, "code", "conversion_failed"))
@@ -795,7 +859,7 @@ def _execute_aggregate(
             _add_json_warnings(presenter, [_inspection_for(path, inspections) for path in files])
             presenter.present_error(execution_request.public_command(args), str(exc), error_code=error_code)
         else:
-            print(f"错误: {exc}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {exc}", file=sys.stderr)
         return int(exit_code_from_error_code(error_code))
     finally:
         deadline.release(request, reservation)
@@ -823,8 +887,8 @@ def _execute_aggregate(
         )
         presenter.present_single(result)
 
-    if progress_cb:
-        progress_cb("完成")
+    if progress_cb and getattr(result, "success", False):
+        progress_cb(cli_t("info_area.task_state_success"))
 
     return (
         int(ExitCode.OK)
@@ -897,21 +961,21 @@ def _execute_dry_run(
             },
             success=True,
         )
-    else:
-        print(f"格式: {inspection.detected_format}")
-        print(f"检测类别: {inspection.detected_category}")
-        print(f"工作流类别: {inspection.workflow_category}")
-        print(f"准入决定: {inspection.decision.value}")
+    elif not getattr(args, "quiet", False):
+        print(f"{cli_t('cli.messages.format')}: {inspection.detected_format}")
+        print(f"{cli_t('cli.messages.category')}: {inspection.detected_category}")
+        print(f"{cli_t('cli.messages.workflow')}: {inspection.workflow_category}")
+        print(f"{cli_t('cli.messages.admission')}: {inspection.decision.value}")
         if inspection.warning_message:
-            print(f"WARNING: {render_file_inspection_warning(inspection)}", file=sys.stderr)
-        print(f"路由候选（按顺序）: {' -> '.join(source_candidates) or '无'}")
+            print(f"{cli_t('cli.result.warning')}: {render_file_inspection_warning(inspection)}", file=sys.stderr)
+        print(f"{cli_t('cli.messages.candidates')}: {' -> '.join(source_candidates) or '—'}")
         if category_fallback:
-            print(f"类别回退: {category_fallback}")
-        print("路由解析: 执行时由 runtime 确定")
-        print(f"目标输出: {request_target}")
+            print(f"{cli_t('cli.messages.fallback')}: {category_fallback}")
+        print(cli_t("cli.messages.routing"))
+        print(f"{cli_t('cli.messages.target')}: {request_target}")
         effective = execution_request.redacted_options(effective_options)
         if effective:
-            print("有效选项:", effective)
+            print(f"{cli_t('cli.messages.options')}:", effective)
 
     return int(ExitCode.OK)
 

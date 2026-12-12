@@ -378,12 +378,20 @@ def test_gongwen_fields_gui_gate_cannot_share_a_live_profile(other_gate: str) ->
 
 
 def test_release_workflow_runs_field_behavior_on_both_platforms_and_entrypoints() -> None:
+    from scripts.release.windows_candidate import SMOKE_COMMANDS
+
     workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "scripts/release/windows_candidate.py" in workflow
+    assert {script for script, *flags in SMOKE_COMMANDS if "--gongwen-fields-smoke" in flags} == {
+        "verify_packaged_cli.py",
+        "verify_packaged_gui.py",
+    }
+    # Linux invokes both entry points directly.
     cli_commands = [line for line in workflow.splitlines() if "scripts/release/verify_packaged_cli.py" in line]
     gui_commands = [
         line
         for line in workflow.splitlines()
         if "scripts/release/verify_packaged_gui.py" in line and "--gongwen-fields-smoke" in line
     ]
-    assert len(cli_commands) == 2 and all("--gongwen-fields-smoke" in command for command in cli_commands)
-    assert len(gui_commands) == 2
+    assert len(cli_commands) == 1 and "--gongwen-fields-smoke" in cli_commands[0]
+    assert len(gui_commands) == 1

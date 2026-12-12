@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
+
+from docwen_core.docx_parsing.compatibility import ALTERNATE_CONTENT, compatible_branches
 
 if TYPE_CHECKING:
     from docwen_core.export_semantics import TableSemanticCell
@@ -15,9 +18,10 @@ DocxCellTextResolver = Callable[[Any, int, int], str]
 class DocxTableGeometryError(ValueError):
     """One deterministic malformed-geometry failure from a DOCX table."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, location: str = "") -> None:
         super().__init__(message)
         self.code = code
+        self.location = location
 
 
 def iter_docx_table_origin_cells(
@@ -33,18 +37,11 @@ def iter_docx_table_origin_cells(
     Keep only the preceding row's active spans while walking physical cells in
     document order. Coordinates include omitted leading grid columns.
     """
-    from docx.oxml.ns import qn
-
     active_spans: dict[int, int] = {}
-    for row_index, row in enumerate(_logical_children(tbl_element, target_tag=qn("w:tr"))):
+    for row_index, row in enumerate(logical_table_rows(tbl_element)):
         column, _after = _row_grid_offsets(row)
         next_spans: dict[int, int] = {}
-        for cell in _logical_children(row, target_tag=qn("w:tc")):
-            if check_cancelled is not None:
-                check_cancelled()
-            properties = cell.find(qn("w:tcPr"))
-            span = _grid_span(properties)
-            merge = _vertical_merge_state(properties)
+        for cell, span, merge in _row_anchors(row, check_cancelled):
             if merge == "continue":
                 if active_spans.get(column) != span:
                     raise DocxTableGeometryError(
@@ -60,139 +57,138 @@ def iter_docx_table_origin_cells(
         active_spans = next_spans
 
 
-def build_docx_table_semantic_grid(
-    tbl_element: Any,
-    *,
-    cell_text_resolver: DocxCellTextResolver,
-) -> list[list[TableSemanticCell]]:
-    """Build one merge-aware semantic grid from an OOXML ``w:tbl``.
+# Only for consumers that must materialize every position (including covered
+# positions). Use the same projected area as other dense Office grids. Sparse
+# semantic import below has no logical-area allocation or truncation.
+MAX_DOCX_GRID_CELLS = 1_000_000
 
-    Consumers own cell-content rendering through ``cell_text_resolver``;
-    Core owns only row/column positioning and ``gridSpan``/``vMerge`` geometry.
-    """
 
+@dataclass(frozen=True, slots=True)
+class DocxTableAnchor:
+    row: int
+    column: int
+    row_span: int
+    column_span: int
+    element: Any | None  # None represents an omitted leading/trailing interval.
+
+
+@dataclass(frozen=True, slots=True)
+class DocxTableLayout:
+    row_count: int
+    column_count: int
+    anchors: tuple[DocxTableAnchor, ...]
+
+    def anchors_for_headers(self, header_columns: int) -> Iterator[DocxTableAnchor]:
+        """Split omitted intervals at a role change. Never split an authored merge."""
+        for anchor in self.anchors:
+            right = anchor.column + anchor.column_span
+            if anchor.element is None and anchor.column < header_columns < right:
+                yield replace(anchor, column_span=header_columns - anchor.column)
+                yield replace(anchor, column=header_columns, column_span=right - header_columns)
+            else:
+                yield anchor
+
+
+def docx_table_layout(tbl_element: Any, *, check_cancelled: Callable[[], None] | None = None) -> DocxTableLayout:
+    """Resolve wrappers, offsets and vertical continuations before reading contents."""
     from docx.oxml.ns import qn
 
-    from docwen_core.export_semantics import TableMergeRegion, build_table_semantic_grid
-
-    rows = _logical_children(tbl_element, target_tag=qn("w:tr"))
+    rows = logical_table_rows(tbl_element)
     if not rows:
         raise DocxTableGeometryError("rows_missing", "DOCX table has no rows.")
 
     table_grid = tbl_element.find(qn("w:tblGrid"))
     declared_grid_width = len(table_grid.findall(qn("w:gridCol"))) if table_grid is not None else 0
-    row_layouts: list[tuple[Any, list[Any], list[int], int, int]] = []
+    row_layouts: list[list[tuple[Any, int, str | None]]] = []
+    widths: list[tuple[int, int, int]] = []
     for row_index, row in enumerate(rows):
-        cells = _logical_children(row, target_tag=qn("w:tc"))
+        if check_cancelled is not None:
+            check_cancelled()
+        cells = list(_row_anchors(row, check_cancelled))
         if not cells:
             raise DocxTableGeometryError(
                 "cells_missing",
                 f"DOCX table row {row_index} has no cells.",
             )
-        spans = [_grid_span(cell.find(qn("w:tcPr"))) for cell in cells]
         grid_before, grid_after = _row_grid_offsets(row)
-        row_layouts.append((row, cells, spans, grid_before, grid_after))
+        row_layouts.append(cells)
+        widths.append((grid_before, sum(span for _, span, _ in cells), grid_after))
 
     if declared_grid_width > 0:
-        grid_width = max(declared_grid_width, *(sum(spans) for _row, _cells, spans, _before, _after in row_layouts))
-        while True:
-            effective_grid_befores = [
-                grid_before if grid_before <= grid_width else 0
-                for _row, _cells, _spans, grid_before, _grid_after in row_layouts
-            ]
-            expanded_grid_width = max(
-                grid_width,
-                *(
-                    grid_before + sum(spans)
-                    for grid_before, (_row, _cells, spans, _raw_before, _after) in zip(
-                        effective_grid_befores, row_layouts, strict=True
-                    )
-                ),
-            )
-            if expanded_grid_width == grid_width:
+        # As a short grid expands, previously conflicting offsets can become
+        # admissible. Resolve each offset once in increasing order.
+        grid_width = max(declared_grid_width, max(width for _, width, _ in widths))
+        for before, width, _ in sorted(widths):
+            if before > grid_width:
                 break
-            grid_width = expanded_grid_width
+            grid_width = max(grid_width, before + width)
+        effective_grid_befores = [before if before <= grid_width else 0 for before, _, _ in widths]
     else:
-        effective_grid_befores = [grid_before for _row, _cells, _spans, grid_before, _grid_after in row_layouts]
-        grid_width = max(
-            grid_before + sum(spans) + grid_after
-            for grid_before, (_row, _cells, spans, _raw_before, grid_after) in zip(
-                effective_grid_befores, row_layouts, strict=True
-            )
-        )
+        effective_grid_befores = [before for before, _, _ in widths]
+        grid_width = max(before + width + after for before, width, after in widths)
 
-    cell_text_by_position: dict[tuple[int, int], str] = {}
-    merge_regions: list[TableMergeRegion] = []
-    active_vertical_merges: dict[int, tuple[int, int]] = {}
-
-    for row_index, ((_row, cells, spans, _raw_grid_before, _grid_after), grid_before) in enumerate(
-        zip(row_layouts, effective_grid_befores, strict=True)
-    ):
-        virtual_col = grid_before
-        continued_vertical_merges: set[int] = set()
-        next_vertical_merges: dict[int, tuple[int, int]] = {}
-        for cell, colspan in zip(cells, spans, strict=True):
-            tc_pr = cell.find(qn("w:tcPr"))
-            vertical_merge = _vertical_merge_state(tc_pr)
-
-            if vertical_merge == "continue":
-                active_merge = active_vertical_merges.get(virtual_col)
-                if active_merge is None or active_merge[1] != colspan:
+    anchors: list[DocxTableAnchor] = []
+    active: dict[int, int] = {}
+    for row_index, (cells, column) in enumerate(zip(row_layouts, effective_grid_befores, strict=True)):
+        pending: dict[int, int] = {}
+        if column:
+            anchors.append(DocxTableAnchor(row_index, 0, 1, column, None))
+        for cell, span, merge in cells:
+            if check_cancelled is not None:
+                check_cancelled()
+            if merge == "continue":
+                index = active.get(column)
+                if index is None or anchors[index].column_span != span:
                     raise DocxTableGeometryError(
                         "vmerge_invalid",
                         f"DOCX table row {row_index} has an orphan or mismatched vertical merge continuation.",
                     )
-                continued_vertical_merges.add(virtual_col)
-                next_vertical_merges[virtual_col] = active_merge
-                for column in range(virtual_col, virtual_col + colspan):
-                    cell_text_by_position[(row_index, column)] = ""
+                origin = anchors[index]
+                anchors[index] = replace(origin, row_span=origin.row_span + 1)
+                pending[column] = index
             else:
-                cell_text = cell_text_resolver(cell, row_index, virtual_col)
-                for column in range(virtual_col, virtual_col + colspan):
-                    cell_text_by_position[(row_index, column)] = cell_text if column == virtual_col else ""
+                if merge == "restart":
+                    pending[column] = len(anchors)
+                anchors.append(DocxTableAnchor(row_index, column, 1, span, cell))
+            column += span
+        if column < grid_width:
+            anchors.append(DocxTableAnchor(row_index, column, 1, grid_width - column, None))
+        active = pending
+    return DocxTableLayout(len(rows), grid_width, tuple(anchors))
 
-            if vertical_merge == "restart":
-                next_vertical_merges[virtual_col] = (row_index, colspan)
-            elif colspan > 1 and vertical_merge is None:
-                merge_regions.append(
-                    TableMergeRegion(
-                        start_row=row_index,
-                        start_col=virtual_col,
-                        end_row=row_index,
-                        end_col=virtual_col + colspan - 1,
-                    )
-                )
 
-            virtual_col += colspan
-        for start_col, (start_row, colspan) in active_vertical_merges.items():
-            if start_col not in continued_vertical_merges:
-                merge_regions.append(
-                    TableMergeRegion(
-                        start_row=start_row,
-                        start_col=start_col,
-                        end_row=row_index - 1,
-                        end_col=start_col + colspan - 1,
-                    )
-                )
-        active_vertical_merges = next_vertical_merges
+def build_docx_table_semantic_grid(
+    tbl_element: Any, *, cell_text_resolver: DocxCellTextResolver
+) -> list[list[TableSemanticCell]]:
+    """Materialize a bounded grid only for consumers requiring dense projection."""
+    from docwen_core.export_semantics import TableMergeRegion, build_table_semantic_grid
 
-    for start_col, (start_row, colspan) in active_vertical_merges.items():
-        merge_regions.append(
-            TableMergeRegion(
-                start_row=start_row,
-                start_col=start_col,
-                end_row=len(rows) - 1,
-                end_col=start_col + colspan - 1,
-            )
+    layout = docx_table_layout(tbl_element)
+    if layout.row_count * layout.column_count > MAX_DOCX_GRID_CELLS:
+        raise DocxTableGeometryError(
+            "grid_budget_exceeded", f"Dense DOCX table projection exceeds {MAX_DOCX_GRID_CELLS} grid positions."
         )
-
-    if not cell_text_by_position:
-        raise DocxTableGeometryError("cells_missing", "DOCX table has no usable cells.")
+    texts: dict[tuple[int, int], str] = {}
+    regions: list[TableMergeRegion] = []
+    for cell in layout.anchors:
+        if cell.element is None:
+            continue
+        texts[cell.row, cell.column] = cell_text_resolver(cell.element, cell.row, cell.column)
+        if cell.row_span > 1 or cell.column_span > 1:
+            regions.append(
+                TableMergeRegion(
+                    start_row=cell.row,
+                    start_col=cell.column,
+                    end_row=cell.row + cell.row_span - 1,
+                    end_col=cell.column + cell.column_span - 1,
+                )
+            )
     return build_table_semantic_grid(
-        row_count=len(rows),
-        col_count=grid_width,
-        cell_text_by_position=cell_text_by_position,
-        merge_regions=merge_regions,
+        row_count=layout.row_count,
+        col_count=layout.column_count,
+        cell_text_by_position=texts,
+        merge_regions=regions,
+        max_cells=MAX_DOCX_GRID_CELLS,
     )
 
 
@@ -270,6 +266,51 @@ def markdown_table_lines(
     return lines
 
 
+def logical_table_rows(table: Any) -> list[Any]:
+    from docx.oxml.ns import qn
+
+    return _logical_children(table, target_tag=qn("w:tr"))
+
+
+def logical_row_cells(row: Any) -> list[Any]:
+    from docx.oxml.ns import qn
+
+    return _logical_children(row, target_tag=qn("w:tc"))
+
+
+def _alternate_children(element: Any, target_tag: str) -> list[Any]:
+    """Never silently compact coordinates when no representation can supply the grid."""
+    from docx.oxml.ns import qn
+
+    nested_loss = None
+    for branch in compatible_branches(element):
+        try:
+            selected = _logical_children(branch, target_tag=target_tag)
+        except DocxTableGeometryError as exc:
+            if exc.code != "alternate_unsupported":
+                raise
+            # A nested unsupported branch disqualifies this representation,
+            # but a complete outer Fallback can still supply the geometry.
+            nested_loss = exc
+            continue
+        if selected:
+            return selected
+    if nested_loss is not None:
+        raise nested_loss
+    # Property alternatives are legal siblings of physical rows/cells and
+    # require no placeholders. Unknown structural content has no provable span.
+    properties = {qn(name) for name in ("w:tblPr", "w:tblPrEx", "w:trPr", "w:tcPr", "w:tblGrid")}
+    if all(child.tag in properties for branch in element for child in branch):
+        return []
+    path = element.getroottree().getpath(element)
+    kind = "rows" if target_tag == qn("w:tr") else "cells"
+    raise DocxTableGeometryError(
+        "alternate_unsupported",
+        f"No supported representation for DOCX table {kind} at {path}.",
+        location=path,
+    )
+
+
 def _logical_children(parent: Any, *, target_tag: str) -> list[Any]:
     """Return ordered logical rows or cells through only legal OOXML wrappers."""
 
@@ -284,6 +325,8 @@ def _logical_children(parent: Any, *, target_tag: str) -> list[Any]:
         child = pending.pop()
         if child.tag == target_tag:
             logical_children.append(child)
+        elif child.tag == ALTERNATE_CONTENT:
+            logical_children.extend(_alternate_children(child, target_tag))
         elif child.tag == custom_xml_tag:
             pending.extend(reversed(list(child)))
         elif child.tag == sdt_tag:
@@ -331,23 +374,74 @@ def _grid_offset(element: Any, *, name: str) -> int:
     return offset
 
 
-def _vertical_merge_state(tc_pr: Any) -> str | None:
-    """Return one strict OOXML vertical-merge state."""
+def _row_anchors(row: Any, check_cancelled: Callable[[], None] | None) -> Iterator[tuple[Any, int, str | None]]:
+    """Fold legacy hMerge runs into grid spans before validating vertical merges."""
+    from docx.oxml.ns import qn
+
+    pending: tuple[Any, int, str | None] | None = None
+    for cell in logical_row_cells(row):
+        if check_cancelled is not None:
+            check_cancelled()
+        properties = cell.find(qn("w:tcPr"))
+        span = _grid_span(properties)
+        vertical = _merge_state(properties, "vMerge")
+        horizontal = _merge_state(properties, "hMerge")
+        if horizontal == "continue":
+            if pending is None or pending[2] != vertical or not _empty_continuation(cell):
+                path = cell.getroottree().getpath(cell)
+                raise DocxTableGeometryError(
+                    "hmerge_invalid",
+                    f"Orphan, mismatched or nonempty DOCX horizontal merge continuation at {path}.",
+                    location=path,
+                )
+            pending = (pending[0], pending[1] + span, vertical)
+            continue
+        if pending is not None:
+            yield pending
+            pending = None
+        if horizontal == "restart":
+            pending = (cell, span, vertical)
+        else:
+            yield cell, span, vertical
+    if pending is not None:
+        yield pending
+
+
+def _empty_continuation(cell: Any) -> bool:
+    """Discard only formatting and empty paragraphs, never authored content or resources."""
+    from docx.oxml.ns import qn
+
+    pending = list(cell)
+    while pending:
+        node = pending.pop()
+        if node.tag in {qn("w:tcPr"), qn("w:pPr"), qn("w:rPr")}:
+            continue
+        if node.tag in {qn("w:p"), qn("w:r")}:
+            pending.extend(node)
+        elif node.tag != qn("w:t") or node.text:
+            return False
+    return True
+
+
+def _merge_state(tc_pr: Any, name: str) -> str | None:
+    """Return one strict OOXML merge state."""
 
     from docx.oxml.ns import qn
 
     if tc_pr is None:
         return None
-    vertical_merge = tc_pr.find(qn("w:vMerge"))
-    if vertical_merge is None:
+    merge = tc_pr.find(qn(f"w:{name}"))
+    if merge is None:
         return None
-    raw_value = vertical_merge.get(qn("w:val"))
+    raw_value = merge.get(qn("w:val"))
     if raw_value is None:
         return "continue"
     if raw_value not in {"continue", "restart"}:
+        path = merge.getroottree().getpath(merge)
         raise DocxTableGeometryError(
-            "vmerge_invalid",
-            "DOCX table vMerge must be continue, restart, or omitted.",
+            f"{name.lower()}_invalid",
+            f"DOCX table {name} must be continue, restart, or omitted at {path}.",
+            location=path,
         )
     return raw_value
 

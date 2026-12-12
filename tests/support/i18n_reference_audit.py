@@ -421,9 +421,9 @@ DYNAMIC_CALL_CONTRACTS: Mapping[tuple[str, str], DynamicCallContract] = {
         "f'components.file_drop.batch_list.filter_{filter_key}'",
     ): _contract(1, _BATCH_FILTER_KEYS, "FILTER_OPTIONS finite filter domain"),
     (
-        "packages/apps/gui/src/docwen_gui/widgets/batch_list.py",
+        "packages/apps/gui/src/docwen_gui/widgets/batch_rows.py",
         "f'components.file_drop.status.{entry.status}'",
-    ): _contract(2, _BATCH_STATUS_KEYS, "BatchFileEntry validates BATCH_FILE_STATUSES"),
+    ): _contract(1, _BATCH_STATUS_KEYS, "BatchFileEntry validates BATCH_FILE_STATUSES"),
     (
         "packages/apps/gui/src/docwen_gui/widgets/batch_list.py",
         "f'file_types.{category}'",

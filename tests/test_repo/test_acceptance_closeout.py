@@ -21,8 +21,8 @@ def _workspace(tmp_path: Path) -> Path:
     return workspace
 
 
-def _leased_run(workspace: Path, *, state: str, pid: int = 999_999_999) -> Path:
-    run = (workspace / "temp" / "acceptance-run").resolve()
+def _leased_run(workspace: Path, *, state: str, pid: int = 999_999_999, name: str = "acceptance-run") -> Path:
+    run = (workspace / "temp" / name).resolve()
     run.mkdir()
     (run / workspace_cleanup.LEASE_NAME).write_text(
         json.dumps(
@@ -146,6 +146,29 @@ def test_closeout_writes_compact_receipt_and_removes_raw_run(tmp_path: Path) -> 
     assert progress["completed"][0]["path"] == str(run)
 
 
+@pytest.mark.parametrize("pid", [None, 0, -1, "123", True, 1.0])
+def test_closeout_rejects_invalid_lease_pid_before_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pid
+) -> None:
+    workspace = _workspace(tmp_path)
+    run = _leased_run(workspace, state="completed-success")
+    marker = run / workspace_cleanup.LEASE_NAME
+    marker.write_text(json.dumps({**json.loads(marker.read_bytes()), "pid": pid}), encoding="utf-8")
+    monkeypatch.setattr(workspace_cleanup, "create_plan", lambda **kwargs: pytest.fail("unexpected plan"))
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="invalid_lease_pid"):
+        acceptance_closeout.close_run(
+            workspace_root=workspace,
+            run_root=run,
+            candidate_id="invalid",
+            gate="test",
+            subject_name="candidate.zip",
+            subject_sha256="0" * 64,
+            subject_bytes=0,
+        )
+    assert not list((workspace / "acceptance").iterdir())
+    assert marker.exists()
+
+
 def test_closeout_rejects_nonterminal_or_live_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace = _workspace(tmp_path)
     run = _leased_run(workspace, state="active", pid=1234)
@@ -245,6 +268,87 @@ def test_closeout_rejects_unsafe_evidence_before_cleanup(tmp_path: Path, relativ
     assert not list((workspace / "acceptance").iterdir())
 
 
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ("unleased-root", "root_changed"),
+        ("cloned-root", "root_changed"),
+        ("no-marker", "lease_changed"),
+        ("marker-digest", "lease_changed"),
+        ("marker-copy", "input_changed"),
+        ("evidence-copy", "input_changed"),
+        ("evidence-digest", "input_changed"),
+        ("after-save", "input_changed"),
+        ("another-plan", "plan_changed"),
+    ],
+)
+def test_closeout_binds_original_run_before_apply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, error: str
+) -> None:
+    workspace = _workspace(tmp_path)
+    run = _leased_run(workspace, state="retained-failure")
+    marker = run / workspace_cleanup.LEASE_NAME
+    summary = run / "summary.log"
+    original = marker.read_bytes()
+    create = workspace_cleanup.create_plan
+    save = workspace_cleanup.save_plan
+
+    def plan_with_change(**kwargs):
+        if change in {"unleased-root", "cloned-root"}:
+            run.rename(tmp_path / "original-run")
+            run.mkdir()
+            if change == "cloned-root":
+                marker.write_bytes(original)
+            summary.write_bytes(b"passed\n")
+        elif change == "no-marker":
+            marker.rename(tmp_path / "original-marker")
+        elif change == "marker-digest":
+            marker.write_bytes(original + b" ")
+        elif change in {"marker-copy", "evidence-copy"}:
+            path = marker if change == "marker-copy" else summary
+            old = path.rename(tmp_path / "original-file")
+            path.write_bytes(old.read_bytes())
+        elif change == "evidence-digest":
+            summary.write_bytes(b"failed\n")
+        plan = create(**kwargs)
+        if change in {"unleased-root", "no-marker"}:
+            assert plan["entries"][0]["identity"]["leases"] == []
+        return plan
+
+    def save_with_change(plan, path):
+        if change == "another-plan":
+            plan = create(workspace_root=workspace, explicit_targets=(run,), reason="another plan")
+        saved = save(plan, path)
+        if change == "after-save":
+            summary.write_bytes(b"failed\n")
+        return saved
+
+    monkeypatch.setattr(workspace_cleanup, "create_plan", plan_with_change)
+    monkeypatch.setattr(workspace_cleanup, "save_plan", save_with_change)
+    monkeypatch.setattr(workspace_cleanup, "apply_saved_plan", lambda *a, **kw: pytest.fail("unexpected apply"))
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match=error):
+        acceptance_closeout.close_run(
+            workspace_root=workspace,
+            run_root=run,
+            candidate_id="changed",
+            gate="test",
+            subject_name="candidate.zip",
+            subject_sha256="0" * 64,
+            subject_bytes=0,
+            result="failed",
+            reason="original failure",
+            evidence_files=("summary.log",),
+        )
+    payload = json.loads((workspace / "acceptance/changed--test.json").read_text())
+    assert payload["cleanupStage"] == "preflight"
+    assert error in payload["cleanupError"]
+    assert payload["originalLease"] == json.loads(original)
+    assert payload["result"] == "failed" and payload["reason"] == "original failure"
+    assert payload["evidence"][0]["text"] == "passed\n"
+    assert payload["rawRunRemoved"] is False and payload["runSummary"] is None
+    assert summary.exists()
+
+
 def test_preflight_failure_keeps_evidence_and_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace = _workspace(tmp_path)
     run = _leased_run(workspace, state="completed-success")
@@ -271,3 +375,188 @@ def test_preflight_failure_keeps_evidence_and_stage(tmp_path: Path, monkeypatch:
     assert payload["runSummary"] is None
     assert payload["evidence"][0]["text"] == "passed\n"
     assert run.exists()
+
+
+def _close_fixture(workspace: Path, run: Path) -> Path:
+    return acceptance_closeout.close_run(
+        workspace_root=workspace,
+        run_root=run,
+        candidate_id="failure",
+        gate="test",
+        subject_name="candidate.zip",
+        subject_sha256="0" * 64,
+        subject_bytes=0,
+        result="failed",
+        reason="original failure",
+        evidence_files=("summary.log",),
+    )
+
+
+@pytest.mark.parametrize("name", [".failure--test.json.tmp", "failure--test.json"])
+def test_preexisting_closeout_files_are_never_reused(tmp_path, monkeypatch, name):
+    workspace = _workspace(tmp_path)
+    run = _leased_run(workspace, state="retained-failure")
+    original = workspace / "acceptance" / name
+    original.write_bytes(b"original")
+    monkeypatch.setattr(workspace_cleanup, "create_plan", lambda **kw: pytest.fail("unexpected plan"))
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match=r"receipt_.*exists"):
+        _close_fixture(workspace, run)
+    assert original.read_bytes() == b"original"
+    assert run.is_dir()
+
+
+def test_first_publication_refuses_an_entry_added_after_claim(tmp_path, monkeypatch):
+    workspace = _workspace(tmp_path)
+    run = _leased_run(workspace, state="retained-failure")
+    receipt = workspace / "acceptance" / "failure--test.json"
+    publish = acceptance_closeout._atomic_json
+
+    def competing_publish(path, payload, **kwargs):
+        if path == receipt:
+            receipt.write_bytes(b"competing receipt")
+        return publish(path, payload, **kwargs)
+
+    monkeypatch.setattr(acceptance_closeout, "_atomic_json", competing_publish)
+    monkeypatch.setattr(workspace_cleanup, "create_plan", lambda **kw: pytest.fail("unexpected plan"))
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="receipt_exists"):
+        _close_fixture(workspace, run)
+    assert receipt.read_bytes() == b"competing receipt"
+    assert list(receipt.parent.iterdir()) == [receipt]
+    assert run.is_dir()
+
+
+def test_same_key_excludes_other_runs_from_initial_write_through_apply(tmp_path, monkeypatch):
+    workspace = _workspace(tmp_path)
+    first = _leased_run(workspace, state="retained-failure")
+    second = _leased_run(workspace, state="retained-failure", name="other")
+    publish = acceptance_closeout._atomic_json
+    stages = []
+
+    def check_competitor(stage):
+        stages.append(stage)
+        with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="receipt_claim_exists"):
+            _close_fixture(workspace, second)
+
+    def checked_publish(path, payload, **kwargs):
+        if path.parent == workspace / "acceptance":
+            check_competitor(payload.get("cleanupStage", "initial"))
+        return publish(path, payload, **kwargs)
+
+    def apply_fixture(*args, **kwargs):
+        check_competitor("during-apply")
+        first.rename(tmp_path / "preserved-fixture")
+        return {"status": "fixture-completed"}
+
+    monkeypatch.setattr(acceptance_closeout, "_atomic_json", checked_publish)
+    monkeypatch.setattr(workspace_cleanup, "apply_saved_plan", apply_fixture)
+    receipt = _close_fixture(workspace, first)
+    assert stages == ["initial", "apply", "during-apply", "complete"]
+    assert second.is_dir()
+    assert json.loads(receipt.read_bytes())["originalLease"]["root"] == str(first)
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="receipt_exists"):
+        _close_fixture(workspace, second)
+
+
+@pytest.mark.parametrize("stage", ["preflight", "apply-error", "complete"])
+@pytest.mark.parametrize("change", ["copy", "modify"])
+def test_closeout_never_overwrites_replaced_receipt(tmp_path, monkeypatch, stage, change):
+    workspace = _workspace(tmp_path)
+    run = _leased_run(workspace, state="retained-failure")
+    receipt = workspace / "acceptance" / "failure--test.json"
+    create = workspace_cleanup.create_plan
+    changed = []
+
+    def replace_receipt():
+        if change == "copy":
+            saved = receipt.rename(tmp_path / "original")
+            receipt.write_bytes(saved.read_bytes())
+        else:
+            receipt.write_bytes(b"changed")
+        changed.append(receipt.read_bytes())
+
+    def plan(**kwargs):
+        if stage == "preflight":
+            replace_receipt()
+        return create(**kwargs)
+
+    def apply_fixture(*args, **kwargs):
+        assert stage != "preflight"
+        replace_receipt()
+        if stage == "apply-error":
+            raise PermissionError("fixture failure")
+        return {"status": "fixture-completed"}
+
+    monkeypatch.setattr(workspace_cleanup, "create_plan", plan)
+    monkeypatch.setattr(workspace_cleanup, "apply_saved_plan", apply_fixture)
+    if stage == "apply-error":
+        with pytest.raises(PermissionError, match="fixture failure"):
+            _close_fixture(workspace, run)
+    else:
+        with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="closeout_record_changed"):
+            _close_fixture(workspace, run)
+    assert changed == [receipt.read_bytes()]
+    assert list(receipt.parent.iterdir()) == [receipt]
+    assert run.is_dir()
+    (provisional,) = (workspace / "diagnostics").glob("acceptance-closeout-failure-*.json")
+    assert json.loads(provisional.read_bytes())["originalLease"]["root"] == str(run)
+
+
+def test_replaced_claim_stops_before_apply_and_preserves_new_directory(tmp_path, monkeypatch):
+    workspace = _workspace(tmp_path)
+    run = _leased_run(workspace, state="retained-failure")
+    claim = workspace / "acceptance" / ".failure--test.json.tmp"
+    create = workspace_cleanup.create_plan
+
+    def change_claim(**kwargs):
+        claim.rename(tmp_path / "old-claim")
+        claim.mkdir()
+        return create(**kwargs)
+
+    monkeypatch.setattr(workspace_cleanup, "create_plan", change_claim)
+    monkeypatch.setattr(workspace_cleanup, "apply_saved_plan", lambda *a, **kw: pytest.fail("unexpected apply"))
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="receipt_claim_changed"):
+        _close_fixture(workspace, run)
+    assert claim.is_dir() and run.is_dir()
+
+
+@pytest.mark.parametrize("area", ["temp", "build", "acceptance"])
+@pytest.mark.parametrize("alias", ["root", "ancestor"])
+def test_run_alias_cannot_select_another_terminal_lease(tmp_path, monkeypatch, area, alias):
+    workspace = _workspace(tmp_path)
+    other = _leased_run(workspace, state="retained-failure")
+    requested = workspace / area / "requested"
+    if alias == "ancestor":
+        requested /= other.name
+    resolve = Path.resolve
+
+    def redirect(path, strict=False):
+        return other if path == requested else resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", redirect)
+    monkeypatch.setattr(acceptance_closeout, "_read_input", lambda *a, **kw: pytest.fail("read another lease"))
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="linked_acceptance_run"):
+        _close_fixture(workspace, requested)
+    assert (other / "summary.log").read_bytes() == b"passed\n"
+    assert not list((workspace / "acceptance").glob("*.json"))
+
+
+def test_drive_root_relative_evidence_cannot_name_a_sibling_run(tmp_path, monkeypatch):
+    workspace = _workspace(tmp_path)
+    run = _leased_run(workspace, state="completed-success")
+    sibling = _leased_run(workspace, state="completed-success", name="another-run")
+    log = sibling / "summary.log"
+    rooted = "\\" + "\\".join(log.parts[1:])
+    monkeypatch.setattr(workspace_cleanup, "create_plan", lambda **kw: pytest.fail("unexpected cleanup"))
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="evidence_path_outside_run"):
+        acceptance_closeout.close_run(
+            workspace_root=workspace,
+            run_root=run,
+            candidate_id="sibling",
+            gate="test",
+            subject_name="candidate.zip",
+            subject_sha256="0" * 64,
+            subject_bytes=0,
+            evidence_files=(rooted,),
+        )
+    assert run.exists() and log.is_file()
+    assert not list((workspace / "acceptance").iterdir())

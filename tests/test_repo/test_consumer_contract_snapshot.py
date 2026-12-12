@@ -14,11 +14,16 @@ def test_snapshot_normalizes_only_json_and_binds_original_blobs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     commit = "a" * 40
-    manifest = {"schemas": [{"path": "schemas/example.json"}], "fixtures": []}
+    vectors = [
+        {"schema": f"markdown_resource_{kind}", "path": f"fixtures/valid/markdown-resource-{kind}.json"}
+        for kind in ("requests", "bindings")
+    ]
+    manifest = {"schemas": [{"path": "schemas/example.json"}], "fixtures": vectors}
     blobs = {
         "contracts/conformance-manifest.json": json.dumps(manifest).encode(),
         "contracts/schemas/example.json": '{"title":"原合同", "required":[]}\n'.encode(),
         "LICENSE": b"Original license\n",
+        **{"contracts/" + item["path"]: b'{"id":"r1"}' for item in vectors},
     }
 
     def git_blob(_repo: Path, *args: str) -> bytes:
@@ -37,6 +42,8 @@ def test_snapshot_normalizes_only_json_and_binds_original_blobs(
         assert record["source_sha256"] == hashlib.sha256(blobs[record["source_path"]]).hexdigest()
         assert record["sha256"] == hashlib.sha256(files[record["path"]]).hexdigest()
     assert files["LICENSE"] == blobs["LICENSE"]
+    for item in vectors:
+        assert files[item["path"]] == blobs["contracts/" + item["path"]]
     assert files["schemas/example.json"] != blobs["contracts/schemas/example.json"]
     assert json.loads(files["schemas/example.json"]) == json.loads(blobs["contracts/schemas/example.json"])
     destination = tmp_path / "snapshot"

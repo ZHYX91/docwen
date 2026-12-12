@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from tools.validate_contracts import validate_trace
+from tools.validate_contracts import SemanticContractError, validate_trace
 
 from docwen_application.conversion_contracts import (
     ConversionTaskOutcome,
@@ -268,6 +268,37 @@ def _run(
     return exit_code, responses
 
 
+@pytest.mark.parametrize("minor", [0, 1])
+def test_server_echoes_distinct_large_integer_ids_across_negotiation(minor: int) -> None:
+    init = _initialize()
+    init["params"]["protocol"]["minor"] = minor
+    init["id"] = 2**53
+    requests = [init, _request("capability/list", 2**53 + 1, {}), _request("capability/list", -(2**53 + 1), {})]
+    exit_code, responses = _run(requests, _Service())
+
+    assert exit_code == 0
+    assert responses[0]["result"]["protocol"] == init["params"]["protocol"]
+    assert [reply["id"] for reply in responses] == [request["id"] for request in requests]
+    assert all("result" in reply and type(reply["id"]) is int for reply in responses)
+    validate_trace([item for pair in zip(requests, responses, strict=True) for item in pair], requires_terminal=False)
+
+
+@pytest.mark.parametrize("minor", [0, 1])
+def test_integral_decimal_ids_are_echoed_without_losing_the_session(minor: int) -> None:
+    init = _initialize()
+    init["params"]["protocol"]["minor"] = minor
+    init["id"] = 2.0
+    listing = _request("capability/list", 3, {})
+    listing["id"] = 1e18
+    invalid = _request("capability/list", 4, {})
+    invalid["id"] = 2.5
+    exit_code, replies = _run([init, listing, invalid, _request("capability/list", 5, {})], _Service())
+    assert exit_code == 0
+    assert [reply["id"] for reply in replies] == [2, 10**18, None, 5]
+    assert all(type(replies[i]["id"]) is int and "result" in replies[i] for i in (0, 1, 3))
+    assert replies[2]["error"]["code"] == -32602
+
+
 def test_initialize_discovery_plan_execute_and_terminal_trace() -> None:
     requests = [
         _initialize(),
@@ -285,10 +316,52 @@ def test_initialize_discovery_plan_execute_and_terminal_trace() -> None:
     validator = MachineContractValidator()
     for message in responses:
         validator.validate_message(message)
-    validate_trace([*requests, *responses], requires_terminal=True)
+    trace = [item for pair in zip(requests, responses[:4], strict=True) for item in pair]
+    validate_trace([*trace, *responses[4:]], requires_terminal=True)
 
 
-@pytest.mark.parametrize(("major", "minor"), [(1, 0), (2, 1), (3, 0)])
+@pytest.mark.parametrize("minor", [0, 1])
+@pytest.mark.parametrize("capability", ["analyze.markdown_source.resources", "convert.markdown_bound.to_docx"])
+def test_session_selects_one_view_for_discovery_and_direct_planning(minor, capability):
+    class DualView(_Service):
+        def list_capabilities(self):
+            base = super().list_capabilities()
+            return (*base, _WireObject({**base[0].to_dict(), "capability_id": capability}))
+
+    init = _initialize()
+    init["params"]["protocol"]["minor"] = minor
+    again = _initialize()
+    again["id"] = 6
+    again["params"]["protocol"]["minor"] = 1 - minor
+    plan = _plan()
+    plan["params"]["capability_id"] = capability
+    _, responses = _run([init, again, _request("capability/list", 2, {}), plan], DualView())
+    assert responses[0]["result"]["protocol"] == init["params"]["protocol"]
+    assert responses[1]["error"]["code"] == -32600
+    ids = [entry["capability_id"] for entry in responses[2]["result"]["capabilities"]]
+    assert (capability in ids) == bool(minor)
+    if minor:
+        assert responses[3]["result"]["plan_id"] == "plan.test"
+    else:
+        assert responses[3]["error"]["data"]["task_error"]["code"] == "capability_not_found"
+
+
+def test_trace_rejects_silent_protocol_downgrade():
+    init = _initialize()
+    init["params"]["protocol"]["minor"] = 1
+    _, responses = _run([init], _Service())
+    validate_trace([init, *responses], requires_terminal=False)
+    responses[0]["result"]["protocol"]["minor"] = 0
+    with pytest.raises(SemanticContractError, match="echo"):
+        validate_trace([init, *responses], requires_terminal=False)
+
+
+def test_execute_cannot_claim_another_sessions_plan():
+    _, responses = _run([_initialize(), _request("task/execute", 4, {"plan_id": "plan.test"})], _Service())
+    assert responses[1]["error"]["data"]["task_error"]["code"] == "plan_not_found"
+
+
+@pytest.mark.parametrize(("major", "minor"), [(1, 0), (2, 2), (3, 0)])
 def test_incompatible_handshake_does_not_initialize_session(major: int, minor: int) -> None:
     request = _initialize()
     request["params"]["protocol"].update(major=major, minor=minor)
@@ -300,7 +373,7 @@ def test_incompatible_handshake_does_not_initialize_session(major: int, minor: i
         "code": "incompatible_protocol",
         "phase": "initialize",
         "received_protocol": {"name": "docwen.machine", "major": major, "minor": minor},
-        "supported_protocol": {"name": "docwen.machine", "major": 2, "minor": 0},
+        "supported_protocol": {"name": "docwen.machine", "major": 2, "minor": 1},
         "server": {"name": "DocWen", "version": PRODUCT_VERSION},
     }
     assert responses[1]["error"]["message"] == "initialize must be called first"
@@ -311,6 +384,8 @@ def test_incompatible_handshake_does_not_initialize_session(major: int, minor: i
     [
         {"name": "docwen.machine", "major": 2, "minor": 0, "extra": True},
         {"name": "docwen.machine", "major": "2", "minor": 0},
+        {"name": "docwen.machine", "major": 2, "minor": True},
+        {"name": "docwen.machine", "major": 2, "minor": 1.0},
         {"name": "docwen.machine", "major": 2},
     ],
 )

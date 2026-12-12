@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from docwen_core.models.clipboard_document import CLIPBOARD_DOCUMENT_FORMAT
 from docwen_core.models.manifest import RouteSpec
+
+
+def route_source_candidates(source_format: str, category: str) -> tuple[str, ...]:
+    """Structured clipboard snapshots share the Markdown UI, not its input encoding."""
+    if source_format == CLIPBOARD_DOCUMENT_FORMAT:
+        return (source_format,)
+    return tuple(dict.fromkeys(value for value in (source_format, category) if value and value != "unknown"))
 
 
 @dataclass(slots=True)
@@ -55,7 +63,7 @@ class RouteRegistry:
                 continue
             if r.action_name == action_name:
                 return entry  # exact match — return immediately
-            if not r.action_name:
+            if not r.action_name and source_format != CLIPBOARD_DOCUMENT_FORMAT:
                 best = entry  # generic route — keep looking for exact match
         return best
 

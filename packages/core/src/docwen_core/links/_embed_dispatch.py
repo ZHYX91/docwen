@@ -28,14 +28,12 @@ from docwen_core.links._error_semantics import (
     dispatch_error_output,
 )
 from docwen_core.links._markdown_inline import encode_markdown_destination_escapes, format_generated_link_text
-from docwen_core.links._patterns import WIKI_EMBED_PATTERN, WIKI_EMBED_SIZE_PATTERN
+from docwen_core.links._patterns import WIKI_EMBED_SIZE_PATTERN
 from docwen_core.links._resolver import get_file_type, resolve_file_path
+from docwen_core.links._wiki import iter_wiki_embeds
 
 logger = logging.getLogger(__name__)
 
-# Compiled regex for wiki embed link matching, derived from the canonical
-# pattern in ``_patterns.py``.
-_WIKI_EMBED_RE = re.compile(WIKI_EMBED_PATTERN)
 _WIKI_EMBED_SIZE_RE = re.compile(WIKI_EMBED_SIZE_PATTERN)
 
 
@@ -201,14 +199,18 @@ def process_single_embed(
 
     if declared_image is not None:
         # A declared-input request must never reach path search or embed recursion.
-        image_path = declared_image(original_link, link_target)
-        if get_file_type(image_path) != "image":
-            raise ValueError("declared embed is not an image")
+        image_path = ""
+        if image_mode is EmbeddedImageMode.EMBED:
+            image_path = declared_image(original_link, link_target)
+            if get_file_type(image_path) != "image":
+                raise ValueError("declared embed is not an image")
+        if display_text is None and image_mode in {EmbeddedImageMode.EMBED, EmbeddedImageMode.EXTRACT_TEXT}:
+            display_text = "" if link_target[:5].lower() == "data:" else Path(unquote(link_target)).name
         return process_embedded_image(
             image_path,
             original_link,
             mode=image_mode,
-            display_text=display_text if display_text is not None else Path(unquote(link_target)).name,
+            display_text=display_text,
             width=width,
             height=height,
             image_scope=image_scope,
@@ -507,7 +509,7 @@ def resolve_embedded_links(
     # Rebuild from source positions.  Mutating and then calling ``replace``
     # can replace an identical construct inside inline code instead of the
     # later visible match that was actually scanned.
-    for match in _WIKI_EMBED_RE.finditer(content):
+    for match in iter_wiki_embeds(content):
         original_link = match.group(0)
         link_target = match.group(1).strip()
         raw_display = match.group(2)

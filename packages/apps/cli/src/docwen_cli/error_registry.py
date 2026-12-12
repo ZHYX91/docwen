@@ -49,6 +49,7 @@ ERROR_SPECS: dict[str, ErrorSpec] = {
     "output_collision": _spec("conflict", 7),
     "operation_timeout": _spec("timeout", 8),
     "control_timeout": _spec("timeout", 8),
+    "batch_stopped_on_error": _spec("partial_failure", 9),
     "batch_partial_failure": _spec("partial_failure", 9),
     "operation_cancelled": _spec("cancelled", 130),
     "conversion_failed": _spec("internal", 1),

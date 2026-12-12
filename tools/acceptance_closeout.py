@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 if __package__ in {None, ""}:
@@ -15,6 +20,7 @@ if __package__ in {None, ""}:
         sys.path.insert(0, str(_BOOTSTRAP_ROOT))
 
 from tools import workspace_cleanup
+from tools.recycle_payload import plain_reader
 from tools.workspace_root import resolve_workspace_root
 
 RECEIPT_SCHEMA = "docwen.acceptance-receipt.v1"
@@ -26,14 +32,74 @@ class AcceptanceCloseoutError(ValueError):
     """A raw acceptance run could not be closed without weakening identity."""
 
 
-def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    temporary.replace(path)
+_Identity = tuple[int, int, str]
+
+
+@contextmanager
+def _claim_receipt(receipt: Path) -> Iterator[Callable[[], None]]:
+    # Claim the actual filename, including case and delimiter aliases. An old
+    # staging file or interrupted claim is evidence, never reusable scratch.
+    claim = receipt.with_name(f".{receipt.name}.tmp")
+    try:
+        claim.mkdir(mode=0o700)
+    except FileExistsError as error:
+        raise AcceptanceCloseoutError(f"receipt_claim_exists:{claim}") from error
+    original = claim.lstat()
+
+    def verify() -> None:
+        if not os.path.samestat(original, claim.lstat()):
+            raise AcceptanceCloseoutError(f"receipt_claim_changed:{claim}")
+
+    try:
+        if os.path.lexists(receipt):
+            raise AcceptanceCloseoutError(f"receipt_exists:{receipt}")
+        yield verify
+    finally:
+        verify()
+        claim.rmdir()
+
+
+def _require_version(path: Path, expected: _Identity) -> None:
+    try:
+        observed = _read_input(path, boundary=path.parent, evidence=False)[1]
+    except (OSError, ValueError) as error:
+        raise AcceptanceCloseoutError(f"closeout_record_changed:{path}") from error
+    if observed != expected:
+        raise AcceptanceCloseoutError(f"closeout_record_changed:{path}")
+
+
+def _atomic_json(path: Path, payload: dict[str, Any], *, previous: _Identity | None = None) -> _Identity:
+    content = (json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".closeout-", suffix=".tmp", delete=False) as stream:
+        temporary = Path(stream.name)
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+        metadata = os.fstat(stream.fileno())
+    version = (metadata.st_dev, metadata.st_ino, hashlib.sha256(content).hexdigest())
+    _require_version(temporary, version)
+    try:
+        if previous is None:
+            # Publish complete bytes without ever replacing an existing entry.
+            try:
+                os.link(temporary, path)
+            except FileExistsError as error:
+                raise AcceptanceCloseoutError(f"receipt_exists:{path}") from error
+            if not os.path.samestat(metadata, temporary.lstat()):
+                raise AcceptanceCloseoutError(f"closeout_record_changed:{temporary}")
+            temporary.unlink()
+        else:
+            _require_version(path, previous)
+            temporary.replace(path)
+    except OSError as error:
+        error.add_note(f"Closeout staging path: {temporary}")
+        raise
+    except AcceptanceCloseoutError:
+        _require_version(temporary, version)
+        temporary.unlink()
+        raise
+    _require_version(path, version)
+    return version
 
 
 def _validate_token(value: str, *, field: str) -> str:
@@ -67,6 +133,52 @@ def _managed_boundary(run_root: Path, *, workspace_root: Path) -> Path:
     raise AcceptanceCloseoutError(f"run_outside_managed_scratch:{run_root}")
 
 
+def _read_input(path: Path, *, boundary: Path, evidence: bool) -> tuple[bytes, tuple[int, int, str]]:
+    try:
+        metadata = path.lstat()
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_nlink != 1
+            or not workspace_cleanup._chain_is_plain(path, boundary=boundary)
+        ):
+            raise AcceptanceCloseoutError(f"plain_closeout_file_required:{path}")
+        with plain_reader(path, metadata) as stream:
+            content = stream.read(65537 if evidence else -1)
+    except OSError as error:
+        raise AcceptanceCloseoutError(f"closeout_input_unreadable:{path}") from error
+    if evidence and len(content) > 65536:
+        raise AcceptanceCloseoutError("evidence_too_large")
+    return content, (metadata.st_dev, metadata.st_ino, hashlib.sha256(content).hexdigest())
+
+
+def _bind_run(
+    plan: dict[str, Any],
+    *,
+    run: Path,
+    root: os.stat_result,
+    boundary: Path,
+    inputs: dict[Path, tuple[int, int, str]],
+) -> dict[str, Any]:
+    entries = plan["entries"]
+    if len(entries) != 1 or entries[0]["path"] != str(run):
+        raise AcceptanceCloseoutError("closeout_target_changed")
+    identity = entries[0]["identity"]
+    if (identity["rootDevice"], identity["rootInode"]) != (root.st_dev, root.st_ino):
+        raise AcceptanceCloseoutError("closeout_root_changed")
+    marker = run / workspace_cleanup.LEASE_NAME
+    leases = [lease for lease in identity["leases"] if lease["path"] == marker.name]
+    if len(leases) != 1 or leases[0]["root"] != str(run) or leases[0]["sha256"] != inputs[marker][2]:
+        raise AcceptanceCloseoutError("closeout_lease_changed")
+    # Housekeeping revalidates the planned tree. Bind its baseline to the original
+    # receipt inputs, including replacements with equal bytes.
+    if not os.path.samestat(root, run.lstat()):
+        raise AcceptanceCloseoutError("closeout_root_changed")
+    for path, expected in inputs.items():
+        if _read_input(path, boundary=boundary if path == marker else run, evidence=path != marker)[1] != expected:
+            raise AcceptanceCloseoutError(f"closeout_input_changed:{path}")
+    return identity
+
+
 def close_run(
     *,
     workspace_root: Path,
@@ -88,19 +200,25 @@ def close_run(
     subject = _validate_subject(name=subject_name, sha256=subject_sha256, size=subject_bytes)
     requested_run = Path(os.path.abspath(run_root))
     run = requested_run.resolve(strict=True)
-    if (workspace / "acceptance") in run.parents and requested_run != run:
+    if requested_run != run or ".." in run_root.parts:
         raise AcceptanceCloseoutError(f"linked_acceptance_run:{requested_run}")
-    _managed_boundary(run, workspace_root=workspace)
+    root = run.lstat()
+    boundary = _managed_boundary(run, workspace_root=workspace)
+    if not workspace_cleanup._chain_is_plain(requested_run, boundary=boundary):
+        raise AcceptanceCloseoutError(f"linked_acceptance_run:{requested_run}")
 
     marker = run / workspace_cleanup.LEASE_NAME
     try:
-        lease = json.loads(marker.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+        raw, marker_identity = _read_input(marker, boundary=boundary, evidence=False)
+        lease = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise AcceptanceCloseoutError(f"run_lease_unreadable:{run}") from error
     if not isinstance(lease, dict):
         raise AcceptanceCloseoutError(f"run_lease_not_object:{run}")
     if lease.get("root") != str(run) or not str(lease.get("owner", "")).startswith("docwen."):
         raise AcceptanceCloseoutError(f"run_lease_identity_mismatch:{run}")
+    if not workspace_cleanup._valid_lease_pid(lease.get("pid")):
+        raise AcceptanceCloseoutError(f"invalid_lease_pid:{run}")
     state = str(lease.get("state", "")).casefold()
     if result not in {"passed", "failed", "superseded"}:
         raise AcceptanceCloseoutError("invalid_result")
@@ -118,24 +236,23 @@ def close_run(
     if len(evidence_files) > 8:
         raise AcceptanceCloseoutError("too_many_evidence_files")
     evidence: list[dict[str, Any]] = []
+    inputs = {marker: marker_identity}
     for relative in evidence_files:
         path = run / relative
-        if Path(relative).is_absolute() or Path(relative).drive or ".." in Path(relative).parts or ":" in relative:
+        if (
+            PureWindowsPath(relative).anchor
+            or ".." in PureWindowsPath(relative).parts
+            or ":" in relative
+            or run not in path.parents
+        ):
             raise AcceptanceCloseoutError("evidence_path_outside_run")
         if any(part.casefold().startswith(".env") for part in Path(relative).parts):
             raise AcceptanceCloseoutError("credential_evidence_forbidden")
-        if not path.is_file() or not workspace_cleanup._chain_is_plain(path, boundary=run):
-            raise AcceptanceCloseoutError("evidence_must_be_plain_file")
-        if path.stat().st_size > 65536:
-            raise AcceptanceCloseoutError("evidence_too_large")
-        with path.open("rb") as stream:
-            content = stream.read(65537)
-        if len(content) > 65536:
-            raise AcceptanceCloseoutError("evidence_too_large")
+        content, observed = _read_input(path, boundary=run, evidence=True)
+        if inputs.setdefault(path, observed) != observed:
+            raise AcceptanceCloseoutError("closeout_input_changed")
         evidence.append({"path": relative, "bytes": len(content), "text": content.decode("utf-8")})
     receipt = workspace / "acceptance" / f"{candidate}--{gate_name}.json"
-    if receipt.exists():
-        raise AcceptanceCloseoutError(f"receipt_exists:{receipt}")
     generated_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     payload: dict[str, Any] = {
         "schema": RECEIPT_SCHEMA,
@@ -156,34 +273,53 @@ def close_run(
     diagnostics = workspace / "diagnostics"
     provisional = diagnostics / f"acceptance-closeout-{candidate}-{gate_name}-{stamp}.json"
     plan_path = diagnostics / f"acceptance-closeout-plan-{candidate}-{gate_name}-{stamp}.json"
-    _atomic_json(provisional, payload)
-    _atomic_json(receipt, payload)
-    try:
-        payload["cleanupStage"] = "preflight"
-        plan = workspace_cleanup.create_plan(
-            workspace_root=workspace,
-            explicit_targets=(run,),
-            reason=f"acceptance closeout {candidate}/{gate_name}: {result} {reason}",
-            disposition=disposition,
-        )
-        identity = plan["entries"][0]["identity"]
-        payload["runSummary"] = {
-            key: identity[key] for key in ("bytes", "files", "directories", "contentSha256", "metadataSha256")
-        }
-        workspace_cleanup.save_plan(plan, plan_path)
-        payload["cleanupStage"] = "apply"
-        _atomic_json(receipt, payload)
-        payload["cleanup"] = workspace_cleanup.apply_saved_plan(plan_path, workspace_root=workspace)
-    except Exception as error:
-        payload["cleanupError"] = f"{type(error).__name__}: {error}"
-        payload["rawRunRemoved"] = not run.exists()
-        _atomic_json(receipt, payload)
-        raise
-    payload["rawRunRemoved"] = True
-    payload["cleanupStage"] = "complete"
-    _atomic_json(receipt, payload)
-    plan_path.unlink()
-    provisional.unlink()
+    with _claim_receipt(receipt) as verify_claim:
+        original = _atomic_json(provisional, payload)
+        version = _atomic_json(receipt, payload)
+        try:
+            payload["cleanupStage"] = "preflight"
+            plan = workspace_cleanup.create_plan(
+                workspace_root=workspace,
+                explicit_targets=(run,),
+                reason=f"acceptance closeout {candidate}/{gate_name}: {result} {reason}",
+                disposition=disposition,
+            )
+            _bind_run(plan, run=run, root=root, boundary=boundary, inputs=inputs)
+            fingerprint = plan["planFingerprint"]
+            workspace_cleanup.save_plan(plan, plan_path)
+            plan_version = _read_input(plan_path, boundary=diagnostics, evidence=False)[1]
+            saved = workspace_cleanup.load_plan(plan_path, workspace_root=workspace)
+            if saved["planFingerprint"] != fingerprint:
+                raise AcceptanceCloseoutError("closeout_plan_changed")
+            identity = _bind_run(saved, run=run, root=root, boundary=boundary, inputs=inputs)
+            payload["runSummary"] = {
+                key: identity[key] for key in ("bytes", "files", "directories", "contentSha256", "metadataSha256")
+            }
+            payload["cleanupStage"] = "apply"
+            _require_version(provisional, original)
+            _require_version(plan_path, plan_version)
+            verify_claim()
+            version = _atomic_json(receipt, payload, previous=version)
+            verify_claim()
+            _require_version(receipt, version)
+            payload["cleanup"] = workspace_cleanup.apply_saved_plan(plan_path, workspace_root=workspace)
+        except Exception as error:
+            payload["cleanupError"] = f"{type(error).__name__}: {error}"
+            payload["rawRunRemoved"] = payload["cleanupStage"] == "apply" and not run.exists()
+            try:
+                verify_claim()
+                _atomic_json(receipt, payload, previous=version)
+            except (OSError, ValueError) as recording_error:
+                error.add_note(f"Could not update closeout receipt: {recording_error}")
+            raise
+        verify_claim()
+        payload["rawRunRemoved"] = True
+        payload["cleanupStage"] = "complete"
+        _atomic_json(receipt, payload, previous=version)
+        _require_version(plan_path, plan_version)
+        _require_version(provisional, original)
+        plan_path.unlink()
+        provisional.unlink()
     return receipt
 
 

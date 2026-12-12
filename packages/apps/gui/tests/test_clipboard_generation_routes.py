@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QMimeData, Qt
+from tests.support.gui import shutdown_main_window
 
 from docwen_application.controller import ApplicationController
 from docwen_bundle.runtime_factory import create_runtime_port
@@ -20,7 +21,7 @@ def test_rich_paste_and_mixed_batch_refresh_visible_targets(qapp, qtbot, tmp_pat
     window = MainWindow(
         view_model=MainWindowViewModel(controller=controller), clipboard_input_root=tmp_path / "clipboard"
     )
-    qtbot.addWidget(window)
+    qtbot.addWidget(window, before_close_func=shutdown_main_window)
     window.show()
     try:
         mime = QMimeData()
@@ -32,7 +33,11 @@ def test_rich_paste_and_mixed_batch_refresh_visible_targets(qapp, qtbot, tmp_pat
         selected = window.view_model.selected_file
         assert selected is not None and selected.format == "clipboard_document"
         combo = window._action_area.md_document_format_combo
-        assert combo.findData("md") >= 0
+        assert {combo.itemData(i) for i in range(combo.count())} == {"docx", "md"}
+        combo.setCurrentIndex(combo.findData("docx"))
+        assert window._action_area.md_remove_numbering_cb is None
+        assert window._action_area._proofread_grid_widget is None
+        assert window._action_area_vm.collect_options() == {}
         combo.setCurrentIndex(combo.findData("md"))
         assert window._action_area_vm.target_format == "md"
         window._action_area_vm.set_template_ready(False)
@@ -47,8 +52,10 @@ def test_rich_paste_and_mixed_batch_refresh_visible_targets(qapp, qtbot, tmp_pat
         window.view_model.set_selected_file(selected)
         window._show_template_target_mode("docx", selected.path)
         combo = window._action_area.md_document_format_combo
-        assert combo.findData("md") == -1
-        assert combo.findData("docx") >= 0
+        assert [combo.itemData(i) for i in range(combo.count())] == ["docx"]
+        assert window._action_area.md_remove_numbering_cb is None
+        assert window._action_area._proofread_grid_widget is None
+        assert window._action_area_vm.collect_options() == {}
     finally:
         window.view_model.cancel_inspection()
         window.close()

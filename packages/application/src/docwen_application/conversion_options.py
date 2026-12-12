@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from copy import deepcopy
 from typing import Any
 
@@ -12,6 +13,9 @@ from docwen_application.conversion_capabilities import (
 from docwen_application.conversion_contracts import (
     ConversionServiceError,
 )
+from docwen_core.options import matches_option_enum
+
+_KNOWN_PATTERNS = frozenset({r"^template\.docx\.[0-9a-f]{64}$", r"^template\.xlsx\.[0-9a-f]{64}$", "^[0-9a-f]{64}$"})
 
 
 def resolve_conversion_options(
@@ -54,6 +58,8 @@ def resolve_conversion_options(
         if property_schema is None:
             continue
         _validate_option_value(key, value, property_schema)
+    if binding.resolve_options is not None:
+        effective = binding.resolve_options(provided, effective)
     return deepcopy(effective)
 
 
@@ -69,8 +75,17 @@ def _validate_option_value(key: str, value: Any, schema: dict[str, Any]) -> None
         "object": isinstance(value, dict),
     }.get(expected_type, True)
     invalid = not valid_type
+    if not invalid and "const" in schema:
+        invalid = type(value) is not type(schema["const"]) or value != schema["const"]
+    if not invalid and isinstance(value, str):
+        pattern = schema.get("pattern")
+        invalid = (
+            len(value) < schema.get("minLength", 0)
+            or len(value) > schema.get("maxLength", math.inf)
+            or (pattern in _KNOWN_PATTERNS and re.fullmatch(pattern, value) is None)
+        )
     if not invalid and "enum" in schema:
-        invalid = value not in schema["enum"]
+        invalid = not matches_option_enum(value, schema["enum"])
     if not invalid and isinstance(value, (int, float)) and not isinstance(value, bool):
         minimum = schema.get("minimum")
         maximum = schema.get("maximum")
@@ -93,16 +108,19 @@ def _validate_option_value(key: str, value: Any, schema: dict[str, Any]) -> None
                 if isinstance(item_schema, dict):
                     _validate_option_value(f"{key}.{name}", item, item_schema)
     if not invalid and isinstance(value, list) and isinstance(schema.get("items"), dict):
-        minimum_items = schema.get("minItems")
-        if isinstance(minimum_items, int) and len(value) < minimum_items:
+        if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", math.inf):
             invalid = True
-        if schema.get("uniqueItems") is True and any(value[index] in value[:index] for index in range(len(value))):
-            invalid = True
-        try:
-            for index, item in enumerate(value):
-                _validate_option_value(f"{key}[{index}]", item, schema["items"])
-        except ConversionServiceError:
-            invalid = True
+        else:
+            try:
+                for index, item in enumerate(value):
+                    _validate_option_value(f"{key}[{index}]", item, schema["items"])
+            except ConversionServiceError:
+                invalid = True
+            else:
+                # Machine uniqueItems applies to scalars. Validate each member
+                # before hashing so malformed inputs receive the option error.
+                if schema.get("uniqueItems") is True:
+                    invalid = len(set(value)) != len(value)
     if invalid:
         raise ConversionServiceError(
             "invalid_request",

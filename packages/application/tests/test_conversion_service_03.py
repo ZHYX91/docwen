@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.support.machine_sources import write_source
+
 from ._conversion_service_support import (
     CSV_MEDIA_TYPE,
     DOCX_MEDIA_TYPE,
@@ -101,7 +103,7 @@ def test_docx_bundle_rejects_producer_artifacts_that_violate_fidelity_options(
             )
 
     source = tmp_path / "source.docx"
-    source.write_bytes(b"docx fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_DriftingDocxController(), _Committer())
@@ -188,7 +190,7 @@ def test_png_ocr_markdown_maps_original_resource_and_ocr_provenance(tmp_path: Pa
             )
 
     source = tmp_path / "source.png"
-    source.write_bytes(b"png input")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_ImageController(), _Committer())
@@ -296,7 +298,7 @@ def test_ordered_peer_outputs_become_resource_entries(
             return ConversionResult(task_id=request.request_id, success=True, artifacts=artifacts)
 
     source = tmp_path / ("source.xlsx" if capability_id == XLSX_TO_CSV_CAPABILITY_ID else "source.pdf")
-    source.write_bytes(b"fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_OrderedController(), _Committer())
@@ -366,7 +368,7 @@ def test_markdown_tables_and_tiff_frames_keep_route_defined_order(
             return ConversionResult(task_id=request.request_id, success=True, artifacts=artifacts)
 
     source = tmp_path / ("source.md" if input_media_type == MARKDOWN_MEDIA_TYPE else "source.tiff")
-    source.write_bytes(b"fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_PeerController(), _Committer())
@@ -503,6 +505,37 @@ def test_execute_rejects_input_replaced_by_link_before_reading(
     assert rejected.value.code == "input_is_link"
     assert controller.released == [task_id]
     assert service.cancel(task_id) == "already_terminal"
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_release_failure_preserves_terminal_result_and_primary_error(tmp_path: Path, changed: bool, caplog):
+    class BrokenRelease(_Controller):
+        def release_execution_cancellation(self, task_id: str, reservation: object) -> None:
+            super().release_execution_cancellation(task_id, reservation)
+            raise OSError("private cleanup detail")
+
+    source = tmp_path / "source.md"
+    source.write_text("before", encoding="utf-8")
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    controller = BrokenRelease()
+    service = ConversionService(controller, _Committer())
+    request = _request(source, staging)
+    task_id = service.accept(service.plan(request).plan_id, "task.cleanup")
+    if changed:
+        Path(request.inputs[0].path).write_text("{}", encoding="utf-8")
+        with pytest.raises(ConversionServiceError) as error:
+            service.execute_accepted(task_id)
+        assert error.value.code == "input_changed_after_plan"
+    else:
+        outcome = service.execute_accepted(task_id)
+        assert outcome.state == "completed"
+        assert outcome.bundle is not None
+        assert outcome.diagnostics[-1].code == "cancellation_release_failed"
+    assert controller.released == [task_id]
+    assert service.cancel(task_id) == "already_terminal"
+    assert "cancellation_release_failed" in caplog.text
+    assert "private cleanup detail" not in caplog.text
 
 
 @pytest.mark.parametrize("changed_index", [0, 1])

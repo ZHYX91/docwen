@@ -60,7 +60,9 @@ Within a grouped result, independent filenames are never renamed separately to r
 
 ## API and CLI contract
 
-`OutputPolicy.output_dir` and CLI `--output-dir DIR` select the publication parent. CLI `--output PATH` may name a single document or spreadsheet result exactly, including a Markdown source. New Markdown outputs, multiple CSV files and explicitly audited grouped outputs require the parent-directory form. The finalizer decides from final deliverables rather than assuming one output from an input extension; if a template yields several CSV files, an exact-file request is rejected without publishing any of them. Explicit in-place Markdown transformations may use the input path itself; these update operations are separate from new conversion results.
+`OutputPolicy.output_dir` and CLI `--output-dir DIR` select the publication parent. `OutputPolicy.output_path` and CLI `--output PATH` authorize one primary file, including a document generated from Markdown. Overwrite permission applies only to that path. The finalizer checks every file selected for publication before placing any of them. Multiple CSV or TSV worksheets, multiple page images, retained intermediates and other accompanying files require an output parent directory. Private staging files do not count. An enabled audit export also requires the parent-directory form. An exact-path failure preserves its original error and reports the omitted audit without writing a sibling failure manifest.
+
+New Markdown outputs require a result directory. An explicit in-place Markdown transformation may update the input path itself when it publishes only that file.
 
 GUI and Machine consumers receive the same producer-defined logical layout. Single-file bundles expose a flat logical path; grouped bundles expose the complete relative directory. Consumers preserve that declared layout in the user-selected parent. Consumers list business outputs, choose the explicitly preferred output for file location, and exclude layout manifests or extracted image resources from document counts.
 

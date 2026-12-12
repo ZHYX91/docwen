@@ -10,8 +10,10 @@
 - `docs/README.md` indexes guides, development, architecture and specifications.
   README translations live in `docs/i18n/README.<locale>.md`; task guides live in
   `docs/guides/`. Screenshots live in `docs/assets/screenshots/`.
-- Public product READMEs retain `# DocWen` and the shared native-language navigation
-  with `·` separators and absolute GitHub `blob/main` links. Keep existing locale codes.
+- Use `# DocWen · 博文简记` for Simplified Chinese and `# DocWen · 博文簡記` for
+  Traditional Chinese. All other product READMEs use `# DocWen`. Keep the shared
+  language navigation, `·` separators, absolute GitHub `blob/main` links and locale codes.
+  Keep command names, filenames and protocol identifiers unchanged in translations.
 - Ordinary document names use lowercase English words separated by hyphens. Keep
   conventional `README.md` names and existing license filenames. Dates belong to
   historical records, not long-lived guides.

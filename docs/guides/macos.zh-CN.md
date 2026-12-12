@@ -2,7 +2,7 @@
 
 [English](macos.md)
 
-以下为安装速查，完整命令和更新说明见英文指南。
+博文简记在 macOS 上的应用名为 `DocWen.app`。以下是安装步骤，完整命令和更新说明见英文指南。
 
 - 仅提供 Apple 芯片 arm64、macOS 14 及以上的包；不提供 Intel 包。旧版本可能没有 Mac 附件。
 - 保留 ad-hoc 签名，**未使用 Developer ID 签名，也未经过 Apple 公证**。

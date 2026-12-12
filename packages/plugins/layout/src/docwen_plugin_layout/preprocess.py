@@ -604,6 +604,7 @@ def _ocr_image_link(
     from docwen_core.detection import detect_content_format
     from docwen_core.export_semantics import format_image_link
     from docwen_core.text.ocr import OcrOutcome, OcrStatus, format_ocr_best_effort_warning, run_ocr_outcome
+    from docwen_core.text.ocr_markdown import escape_ocr_text
     from docwen_core.text.table_recognition import enrich_ocr_table_structure
 
     image_link = format_image_link(filename, filename, style=image_link_style, raw_resource_path=True)
@@ -630,10 +631,10 @@ def _ocr_image_link(
         if warning := format_ocr_best_effort_warning(outcome.status, context=f"HTML image {filename}"):
             logger.warning("%s %s", warning, outcome.message)
         return image_link
-    ocr_text = outcome.recognized_text
     if outcome.structured_markdown:
         return f"{image_link}\n\n{outcome.structured_markdown}\n"
 
+    ocr_text = escape_ocr_text(outcome.recognized_text)
     if ocr_blockquote_title:
         return f"{image_link}\n\n> **{ocr_blockquote_title}**\n>\n> " + ocr_text.replace("\n", "\n> ") + "\n"
 

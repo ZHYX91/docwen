@@ -143,6 +143,21 @@ def _commands(job: dict[str, object]) -> str:
     return "\n".join(str(step.get("run", "")) for step in steps if isinstance(step, dict))
 
 
+def test_windows_models_are_primed_before_offline_build() -> None:
+    jobs = _release_workflow()["jobs"]
+    assert isinstance(jobs, dict)
+    steps = jobs["build-windows"]["steps"]
+    prime = next(step for step in steps if "--prime-models" in step.get("run", ""))
+    build = next(step for step in steps if "build_production_candidate.py" in step.get("run", ""))
+    assert steps.index(prime) < steps.index(build)
+    assert "$env:RUNNER_TEMP/docwen-models" in prime["run"]
+    env = build["env"]
+    assert env["UV_OFFLINE"] == "1"
+    root = "${{ runner.temp }}/docwen-models/rapidtable/"
+    assert env["DOCWEN_TABLE_LAYOUT_MODEL"] == root + "layout_table.onnx"
+    assert env["DOCWEN_RAPIDTABLE_MODEL"] == root + "slanet-plus.onnx"
+
+
 def test_release_workflow_builds_each_supported_package_once_and_runs_packaged_gates() -> None:
     workflow = _release_workflow()
     jobs = workflow["jobs"]
@@ -181,16 +196,25 @@ def test_release_workflow_builds_each_supported_package_once_and_runs_packaged_g
             "path": "builds/windows",
             "digest-mismatch": "error",
         },
+        {
+            "artifact-ids": "${{ needs.build-client.outputs.artifact_id }}",
+            "path": "builds/client",
+            "digest-mismatch": "error",
+        },
     ]
 
     windows_commands = _commands(windows)
     assert "scripts/release/build_production_candidate.py" in windows_commands
-    assert "--proofread-report-smoke" in windows_commands
-    assert "verify_packaged_gui.py" in windows_commands
-    assert "--settings-smoke" in windows_commands
+    assert "scripts/release/windows_candidate.py" in windows_commands
+    assert '"--directory", $output' in windows_commands
+    assert "$output/payload" not in windows_commands
+    assert 'if ($env:PACKAGE_ONLY -eq "true") { $smokeArguments += "--smoke-only" }' in windows_commands
+    attestation = next(
+        step for step in windows["steps"] if step.get("name") == "Attest Windows package and producer metadata"
+    )
+    assert attestation["with"] == {"subject-checksums": "${{ runner.temp }}/docwen-candidate/windows-subjects.sha256"}
     assert "build_msix.py" not in windows_commands
-    assert windows_commands.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 4
-    assert windows_commands.count("--gongwen-fields-smoke") == 2
+    assert windows_commands.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 2
     assert '$env:PYTHONUTF8 = "1"' in windows_commands
     assert '$env:PYTHONIOENCODING = "utf-8"' in windows_commands
 
@@ -260,7 +284,7 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
     assert "needs.identity.outputs.reused_source_checks != 'true'" in jobs["source-checks"]["if"]
     assert jobs["source-checks"]["needs"] == "identity"
     assert jobs["build-windows"]["needs"] == ["identity", "source-checks"]
-    assert workflow["on"]["push"] == {"tags": ["*.*.*"]}
+    assert set(workflow["on"]) == {"workflow_dispatch"}
     assert publish["env"]["RELEASE_VERSION"] == "${{ needs.identity.outputs.version }}"
     assert "publication_entry.py" in _commands(jobs["identity"])
     reuse = next(step for step in jobs["identity"]["steps"] if step.get("id") == "reuse")
@@ -278,28 +302,64 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
     assert metadata["if"] == "needs.identity.outputs.reused_source_checks != 'true'"
     assert "needs.identity.outputs.publish == 'true'" in publish["if"]
     assert "needs.identity.outputs.verify_hosted == 'true'" in post["if"]
-    assert "needs.verify-release.result == 'success'" in publish["if"]
+    assert "needs.verify-release" not in str(publish)
     assert "github.event_name == 'workflow_dispatch' && inputs.artifact_id != ''" in publish["if"]
     assert publish["environment"] == "release"
-    assert publish["needs"] == ["identity", "verify-release"]
-    assert publish["env"]["ARTIFACT_ID"] == "${{ needs.verify-release.outputs.artifact_id || inputs.artifact_id }}"
+    assert publish["needs"] == "identity"
+    assert publish["env"]["ARTIFACT_ID"] == "${{ inputs.artifact_id }}"
     assert workflow["on"]["workflow_dispatch"]["inputs"]["operation"]["options"] == ["verify", "publish"]
     assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {
         "operation",
         "artifact_id",
         "resume_artifact_id",
+        "artifact_digest",
+        "acceptance_artifact_id",
+        "acceptance_artifact_digest",
+        "resume_artifact_digest",
         "macos_only",
         "prior_source_run_id",
     }
+    client = jobs["build-client"]
+    assert client["name"] == "Build TypeScript client"
+    assert _commands(client).count("npm pack ") == 1
+    assert "verify_client_archive" in _commands(client)
+    assert '--client-artifact-id "$CLIENT_ID"' in _commands(verify)
+    assert '--acceptance-artifact-digest "$ACCEPTANCE_DIGEST"' in _commands(publish)
+    assert '--resume-artifact-digest "$RESUME_DIGEST"' in _commands(publish)
+    assert _commands(post).count('--artifact-digest "$ARTIFACT_DIGEST"') == 2
+    assert _commands(publish).count('--artifact-digest "$ARTIFACT_DIGEST"') == 3
+    assert _commands(publish).count('test "$GITHUB_RUN_ATTEMPT" -eq 1') == 2
+    assert "--prepare-only" in _commands(publish) and '--claim-id "$CLAIM_ID"' in _commands(publish)
+    claim = next(step for step in publish["steps"] if step.get("id") == "claim")
+    assert "inputs.resume_artifact_id" in claim["with"]["name"]
+    assert claim["with"]["if-no-files-found"] == "error"
+    steps = publish["steps"]
+    assert (
+        'ln "$RUNNER_TEMP/prepared.json" "$RUNNER_TEMP/publication-progress.json"'
+        in steps[steps.index(claim) - 1]["run"]
+    )
+    assert '--prepared "$RUNNER_TEMP/prepared.json"' in steps[steps.index(claim) + 1]["run"]
+    assert steps[steps.index(claim) + 2]["if"] == "always() && steps.claim.outcome == 'success'"
     assert "publication.py assemble" in _commands(verify)
     assert "publication.py fetch" in _commands(publish)
     assert "publication.py publish" in _commands(publish)
     assert "resolve_publication" not in _commands(publish)
     assert not Path("scripts/release/resolve_publication.py").exists()
     assert "DOCWEN_IMMUTABILITY_READ_TOKEN" not in str(publish)
-    assert 'digest_args=(--artifact-digest "$ARTIFACT_DIGEST")' in _commands(publish)
+    assert '--artifact-id "$ARTIFACT_ID"' in _commands(publish)
     assert '--commit "$GITHUB_SHA"' in _commands(publish)
     assert "publication.py verify" in _commands(post)
+    assert post["env"]["OPERATION"] == "${{ inputs.operation }}"
+    assert post["env"]["ACCEPTANCE_ID"] == "${{ inputs.acceptance_artifact_id }}"
+    assert post["env"]["ACCEPTANCE_DIGEST"] == "${{ inputs.acceptance_artifact_digest }}"
+    assert 'if [[ "$OPERATION" == publish ]]' in _commands(post)
+    assert '--acceptance-artifact-id "$ACCEPTANCE_ID" --acceptance-artifact-digest "$ACCEPTANCE_DIGEST"' in _commands(
+        post
+    )
+    assert '"${acceptance_args[@]}"' in _commands(post)
+    assert publish["outputs"]["publication_binding"] == "${{ steps.publish_release.outputs.publication_binding }}"
+    assert post["env"]["PUBLICATION_BINDING"] == "${{ needs.publish.outputs.publication_binding }}"
+    assert '--publication-binding "$PUBLICATION_BINDING"' in _commands(post)
     assert post["permissions"]["contents"] == "read"
     assert publish["permissions"]["contents"] == "write"
     assert verify["permissions"]["attestations"] == "write"
@@ -325,6 +385,27 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
                 action = step["uses"]
                 assert action.rsplit("@", 1)[1].isalnum()
                 assert len(action.rsplit("@", 1)[1]) == 40
+
+
+@pytest.mark.parametrize(
+    ("file", "platform", "root", "suffix"),
+    [("msix", "msix", "${{ runner.temp }}/msix-output", "msix"), ("release", "macos", "build", "tar.gz")],
+)
+def test_failed_publications_preserve_only_diagnostic_inputs(file: str, platform: str, root: str, suffix: str) -> None:
+    workflow = yaml.load(Path(f".github/workflows/{file}.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    [step] = [
+        step
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("with", {}).get("name", "").startswith(f"failed-{platform}-publication-")
+    ]
+    assert step["if"] == "failure()"
+    assert step["uses"].startswith("actions/upload-artifact@")
+    options = step["with"]
+    assert options["include-hidden-files"] == "true"
+    assert options["overwrite"] == "false"
+    folder = f"{root}/.docwen-{platform}-publish-*/"
+    assert options["path"].splitlines() == [folder + "publication.json", folder + "*." + suffix]
 
 
 def test_release_workflow_publishes_supported_windows_and_ubuntu_assets() -> None:
@@ -382,7 +463,7 @@ def test_release_workflow_publishes_supported_windows_and_ubuntu_assets() -> Non
         (None, "success", False, True, False, True, False),
         *[
             (job, state, False, True, False, False, False)
-            for job in ("identity", "build-windows", "build-linux", "build-macos")
+            for job in ("identity", "build-windows", "build-linux", "build-macos", "build-client")
             for state in ("failure", "cancelled", "skipped")
         ],
     ],

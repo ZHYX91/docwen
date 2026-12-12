@@ -6,7 +6,9 @@ labels:
 body:
   - type: markdown
     attributes:
-      value: Remove private document content, paths, credentials, and personal data before attaching logs or screenshots.
+      value: |
+        Remove private documents, paths, credentials and personal data from logs and screenshots.
+        Use the [private reporting form](https://github.com/ZHYX91/docwen/security/advisories/new) for sensitive matters.
   - type: input
     id: versions
     attributes:

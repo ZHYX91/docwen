@@ -9,8 +9,10 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
 from docwen_core.docx_parsing.table_extraction import (
+    MAX_DOCX_GRID_CELLS,
     DocxTableGeometryError,
     build_docx_table_semantic_grid,
+    docx_table_layout,
     iter_docx_table_origin_cells,
     markdown_table_lines,
     render_docx_table_rows,
@@ -69,6 +71,61 @@ def test_origin_cell_walk_rejects_orphan_vertical_continuation():
 
 def _plain_text(cell, _row: int, _column: int) -> str:
     return "".join(node.text or "" for node in cell.iter(qn("w:t"))).replace("|", "\\|")
+
+
+def test_horizontal_merge_runs_combine_grid_spans_before_vertical_resolution():
+    table = Document().add_table(rows=2, cols=4)
+    table.cell(0, 0).text = "wide"
+    table.cell(1, 3).text = "last"
+    for index, row in enumerate(table.rows):
+        cells = row._tr.tc_lst
+        row._tr.remove(cells[2])
+        for column, cell in enumerate(cells[:2]):
+            props = cell.get_or_add_tcPr()
+            if column:
+                span = OxmlElement("w:gridSpan")
+                span.set(qn("w:val"), "2")
+                props.append(span)
+            for tag, restart in (("w:hMerge", column == 0), ("w:vMerge", index == 0)):
+                merge = OxmlElement(tag)
+                if restart:
+                    merge.set(qn("w:val"), "restart")
+                props.append(merge)
+
+    layout = docx_table_layout(table._tbl)
+    assert [(a.row, a.column, a.row_span, a.column_span) for a in layout.anchors] == [
+        (0, 0, 2, 3),
+        (0, 3, 1, 1),
+        (1, 3, 1, 1),
+    ]
+    assert [(r, c) for r, c, _ in iter_docx_table_origin_cells(table._tbl)] == [(0, 0), (0, 3), (1, 3)]
+    assert render_docx_table_rows(table._tbl, cell_text_resolver=_plain_text) == [
+        ["wide", "wide", "wide", ""],
+        ["wide", "wide", "wide", "last"],
+    ]
+
+
+@pytest.mark.parametrize("issue", ["orphan", "mismatch", "invalid", "drawing"])
+def test_horizontal_merge_rejects_ambiguous_continuations_at_source(issue):
+    table = Document().add_table(rows=1, cols=2)
+    first, second = table.rows[0]._tr.tc_lst
+    if issue != "orphan":
+        restart = OxmlElement("w:hMerge")
+        restart.set(qn("w:val"), "restart")
+        first.get_or_add_tcPr().append(restart)
+    continuation = OxmlElement("w:hMerge")
+    second.get_or_add_tcPr().append(continuation)
+    if issue == "mismatch":
+        second.get_or_add_tcPr().append(OxmlElement("w:vMerge"))
+    if issue == "invalid":
+        continuation.set(qn("w:val"), "CONTINUE")
+    if issue == "drawing":
+        second.p_lst[0].add_r().append(OxmlElement("w:drawing"))
+    for visit in (docx_table_layout, lambda table: list(iter_docx_table_origin_cells(table))):
+        with pytest.raises(DocxTableGeometryError) as error:
+            visit(table._tbl)
+        assert error.value.code == "hmerge_invalid"
+        assert "w:tc[2]" in error.value.location
 
 
 def test_docx_table_markdown_preserves_rows_columns_and_escaped_pipes() -> None:
@@ -407,3 +464,118 @@ def test_structural_markdown_projection_allows_row_headers_without_column_header
         "| North | 10 |",
         "| South | 8 |",
     ]
+
+
+def test_large_span_keeps_one_sparse_anchor_but_rejects_dense_projection_before_read() -> None:
+    table = _table_with_grid_span(Document(), str(MAX_DOCX_GRID_CELLS + 1))
+    layout = docx_table_layout(table._tbl)
+    assert (layout.row_count, layout.column_count) == (1, MAX_DOCX_GRID_CELLS + 1)
+    assert len(layout.anchors) == 1 and layout.anchors[0].column_span == layout.column_count
+    with pytest.raises(DocxTableGeometryError) as rejected:
+        build_docx_table_semantic_grid(
+            table._tbl, cell_text_resolver=lambda *_: pytest.fail("read contents before validating geometry")
+        )
+    assert rejected.value.code == "grid_budget_exceeded"
+
+
+def test_sparse_layout_does_not_invent_contents_for_omitted_grid_intervals() -> None:
+    table = Document().add_table(rows=1, cols=1)
+    table._tbl.remove(table._tbl.tblGrid)
+    _set_row_grid_offset(table.rows[0]._tr, "gridBefore", "3")
+    _set_row_grid_offset(table.rows[0]._tr, "gridAfter", "13")
+    layout = docx_table_layout(table._tbl)
+    assert [(a.column, a.column_span, a.element is None) for a in layout.anchors] == [
+        (0, 3, True),
+        (3, 1, False),
+        (4, 13, True),
+    ]
+
+    assert [(a.column, a.column_span) for a in layout.anchors_for_headers(2)] == [(0, 2), (2, 1), (3, 1), (4, 13)]
+
+
+@pytest.mark.parametrize("kind", ["row", "cell"])
+@pytest.mark.parametrize("preferred", [True, False])
+def test_table_alternate_preserves_header_and_cell_coordinates(kind, preferred):
+    from copy import deepcopy
+    from io import BytesIO
+
+    from lxml import etree
+
+    from docwen_core.docx_parsing.document_semantics import extract_semantic_table_metadata
+    from docwen_core.docx_parsing.xml_ns import NS_MC
+
+    doc = Document()
+    table = doc.add_table(rows=2, cols=2)
+    for row in range(2):
+        for column in range(2):
+            table.cell(row, column).text = f"{row}{column}"
+    header = table.rows[0]._tr
+    first = table.cell(0, 0)._tc
+    header.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+    mark = OxmlElement("w:cnfStyle")
+    mark.set(qn("w:firstColumn"), "1")
+    first.get_or_add_tcPr().append(mark)
+    item = header if kind == "row" else first
+    alternate = etree.Element(f"{{{NS_MC}}}AlternateContent", nsmap={"mc": NS_MC, "other": "urn:unsupported"})
+    item.addprevious(alternate)
+    choice = etree.SubElement(alternate, f"{{{NS_MC}}}Choice", Requires="w14" if preferred else "other")
+    fallback = etree.SubElement(alternate, f"{{{NS_MC}}}Fallback")
+    selected, rejected = (choice, fallback) if preferred else (fallback, choice)
+    wrapper = etree.SubElement(selected, qn("w:sdt"))
+    etree.SubElement(wrapper, qn("w:sdtContent")).append(item)
+    extra = deepcopy(item)
+    next(extra.iter(qn("w:t"))).text = "discarded"
+    for flag in list(extra.iter(qn("w:cnfStyle"), qn("w:tblHeader"))):
+        parent = flag.getparent()
+        assert parent is not None
+        parent.remove(flag)
+    rejected.append(extra)
+    buffer = BytesIO()
+    doc.save(buffer)
+    native = Document(buffer).tables[0]._tbl
+    layout = docx_table_layout(native)
+    assert (layout.row_count, layout.column_count) == (2, 2)
+    cells = list(iter_docx_table_origin_cells(native))
+    assert [(r, c, _plain_text(cell, r, c)) for r, c, cell in cells] == [
+        (0, 0, "00"),
+        (0, 1, "01"),
+        (1, 0, "10"),
+        (1, 1, "11"),
+    ]
+    assert [a.element for a in layout.anchors] == [cell for _, _, cell in cells]
+    metadata = extract_semantic_table_metadata(native, default_first_row=False)
+    assert (metadata.header_rows, metadata.header_columns, metadata.repeat_header) == (1, 1, "always")
+
+
+@pytest.mark.parametrize("kind", ["row", "cell"])
+def test_table_property_only_alternatives_do_not_add_grid_positions(kind):
+    from lxml import etree
+
+    from docwen_core.docx_parsing.xml_ns import NS_MC
+
+    table = Document().add_table(rows=1, cols=1)
+    parent = table._tbl if kind == "row" else table.rows[0]._tr
+    alt = etree.SubElement(parent, f"{{{NS_MC}}}AlternateContent")
+    choice = etree.SubElement(alt, f"{{{NS_MC}}}Choice", Requires="w14")
+    etree.SubElement(choice, qn("w:trPr" if kind == "row" else "w:tcPr"))
+    etree.SubElement(alt, f"{{{NS_MC}}}Fallback")
+    layout = docx_table_layout(table._tbl)
+    assert (layout.row_count, layout.column_count, len(layout.anchors)) == (1, 1, 1)
+
+
+def test_unavailable_nested_table_branch_uses_complete_outer_fallback():
+    from lxml import etree
+
+    from docwen_core.docx_parsing.xml_ns import NS_MC
+
+    table = Document().add_table(rows=1, cols=1)
+    row = table.rows[0]._tr
+    alt = etree.Element(f"{{{NS_MC}}}AlternateContent", nsmap={"other": "urn:unsupported"})
+    row.addprevious(alt)
+    choice = etree.SubElement(alt, f"{{{NS_MC}}}Choice", Requires="w14")
+    nested = etree.SubElement(choice, f"{{{NS_MC}}}AlternateContent")
+    etree.SubElement(nested, f"{{{NS_MC}}}Choice", Requires="other").append(OxmlElement("w:tr"))
+    etree.SubElement(alt, f"{{{NS_MC}}}Fallback").append(row)
+    layout = docx_table_layout(table._tbl)
+    assert (layout.row_count, layout.column_count) == (1, 1)
+    assert layout.anchors[0].element is row.tc_lst[0]

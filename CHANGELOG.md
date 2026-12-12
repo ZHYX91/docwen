@@ -5,6 +5,32 @@
 
 ## Unreleased / 未发布
 
+## 1.0.0
+
+- Machine 2.1 lets integrations analyze Markdown attachments before conversion and bind them to the exact text used for export.
+- Machine 2.1 允许插件在转换前分析 Markdown 附件，并将附件与本次导出的原文绑定。
+- The Chinese interface and guides now use DocWen · 博文简记 (Simplified Chinese) and DocWen · 博文簡記 (Traditional Chinese). The `docwen` command and executable names stay the same.
+- DocWen 的正式中文名为“博文简记”（繁体为“博文簡記”）。中文界面和文档已采用新名称，`docwen` 命令及可执行文件名保持不变。
+- Keep inline images in the surrounding text and preserve image hyperlinks when converting between Word and Markdown. The Machine interface can round-trip inline Base64 images.
+- Word 与 Markdown 往返转换时，行内图片留在原文位置，带超链接的图片保留链接。Machine 接口支持内嵌 Base64 图片往返转换。
+- Apply the specified image dimensions in block quotes even when the image markup spans multiple lines.
+- 识别引用块中跨行书写的图片尺寸，并按指定尺寸插入图片。
+- Use explicit heading IDs to link to the intended heading in Word when multiple headings share a title.
+- 多个标题同名时，可用显式标题 ID 在 Word 中跳转到指定标题。
+- Preserve the association between figures, tables and their anchors when exporting image OCR to Markdown.
+- 导出含图片 OCR 的 Markdown 时，保留图表与各自锚点的关联。
+- Keep OCR text for ordinary and hyperlinked images inside the original list item when exporting Word to Markdown, preserving numbering and nested items.
+- Word 导出 Markdown 时，普通图片和带超链接图片的 OCR 文本留在原列表项内，保留列表编号和嵌套层级。
+- Keep batch file status text fully visible when cards wrap in narrow layouts.
+- 批量文件卡片在窄布局中换行时，完整显示状态文字。
+
+- When a conversion stops after saving some files, the CLI lists the files already delivered. Batch reports distinguish skipped work after an error from cancellation or timeout.
+- 转换中途停止时，命令行会列出已保存的文件。批量报告可区分前项失败、用户取消和超时导致的未启动任务。
+- Upgrade existing user profiles with their OCR, list separator and optimizer preferences. For versions 0.7 and 0.8, keep the original installation and transfer your changes manually because those versions stored edits and bundled defaults together. Back up the profile and templates before upgrading.
+- 升级已有用户配置时保留 OCR、列表分隔符及优化器偏好。升级前请备份配置和模板。0.7 和 0.8 将自定义选项与安装默认值混存，请保留原安装目录，对照原版本逐项转移个人设置。
+- PDF partitioning delivers a pair of files containing the selected pages and the remaining pages. An incomplete pair is reported as a failure.
+- 按指定页拆分 PDF 时，分别输出所选页和其余页。缺少任一份都会报告失败。
+
 ## 0.24.2
 
 - Read long vertically merged Word tables without recursive lookup during conversion, proofreading, and official-document extraction.

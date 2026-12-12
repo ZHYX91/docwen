@@ -678,8 +678,8 @@ DocWen은 사용자 컴퓨터에서 파일을 처리하며 파일 업로드, 원
 - 서드파티 구성요소 고지는 [LICENSE_THIRD_PARTY.txt](../../LICENSE_THIRD_PARTY.txt), 배포 요약은 [NOTICE.txt](../../NOTICE.txt)에서 확인할 수 있습니다.
 ### 연락처
 
--   **GitHub**: https://github.com/ZHYX91/docwen
--   **작성자 이메일**: zhengyx91@hotmail.com
+- [질문, 버그 신고 및 제안](https://github.com/ZHYX91/docwen/issues/new/choose)
+- [민감한 문제 비공개 신고](https://github.com/ZHYX91/docwen/security/advisories/new)
 ---
 
 **작성자**: ZhengYX

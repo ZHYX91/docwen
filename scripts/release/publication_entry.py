@@ -13,7 +13,8 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.release.publication_contract import PublicationError, package_names, require
+from scripts.release.publication_client import read_client_source
+from scripts.release.publication_contract import PublicationError, canonical_digest, package_names, require
 
 
 def route(
@@ -24,6 +25,10 @@ def route(
     operation: str,
     artifact_id: str,
     resume_id: str,
+    artifact_digest: str = "",
+    acceptance_id: str = "",
+    acceptance_digest: str = "",
+    resume_digest: str = "",
     macos_only: bool = False,
 ) -> dict[str, str]:
     package_names(version)
@@ -32,20 +37,31 @@ def route(
         or (event == "workflow_dispatch" and operation == "verify" and not artifact_id and not resume_id),
         "macOS-only is package verification only; no publication or candidate recovery",
     )
-    require(event in {"push", "workflow_dispatch"}, "unsupported publication trigger")
-    for identity in (artifact_id, resume_id):
-        require(not identity or re.fullmatch(r"[1-9]\d*", identity) is not None, "positive artifact ID required")
-    if event == "push":
-        require(source_ref == f"refs/tags/{version}", "numeric tag must match the source version")
-        require(not artifact_id and not resume_id, "tag push cannot select recovery artifacts")
-        operation = "publish"
-    else:
-        require(operation in {"verify", "publish"}, "unknown publication operation")
-        require(
-            source_ref == f"refs/tags/{version}"
-            or (source_ref.startswith("refs/heads/") and len(source_ref) > len("refs/heads/")),
-            "select a source branch or its matching numeric tag",
-        )
+    require(event == "workflow_dispatch", "unsupported publication trigger")
+    ids = set()
+    digests = set()
+    for identity, digest in (
+        (artifact_id, artifact_digest),
+        (acceptance_id, acceptance_digest),
+        (resume_id, resume_digest),
+    ):
+        require(bool(identity) == bool(digest), "artifact ID and digest must be supplied together")
+        if identity:
+            require(re.fullmatch("[1-9][0-9]*", identity) is not None, "positive artifact ID required")
+            normalized = canonical_digest(digest)
+            require(
+                identity not in ids and normalized not in digests, "candidate, acceptance and progress must be distinct"
+            )
+            ids.add(identity)
+            digests.add(normalized)
+    require(operation in {"verify", "publish"}, "unknown publication operation")
+    require(operation != "publish" or bool(artifact_id), "publish requires an exact candidate ID")
+    require((operation == "publish") == bool(acceptance_id), "acceptance must be supplied only for publication")
+    require(
+        source_ref == f"refs/tags/{version}"
+        or (source_ref.startswith("refs/heads/") and len(source_ref) > len("refs/heads/")),
+        "select a source branch or its matching numeric tag",
+    )
     require(
         not resume_id or (bool(artifact_id) and operation == "publish"),
         "resume requires publish and an exact candidate ID",
@@ -65,30 +81,52 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source-ref", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--event", required=True)
-    parser.add_argument("--operation", default="verify")
+    parser.add_argument("--operation", required=True)
     parser.add_argument("--artifact-id", default="")
+    parser.add_argument("--artifact-digest", default="")
+    parser.add_argument("--acceptance-id", default="")
+    parser.add_argument("--acceptance-digest", default="")
     parser.add_argument("--resume-id", default="")
+    parser.add_argument("--resume-digest", default="")
     parser.add_argument("--macos-only", choices=("true", "false"), default="false")
     parser.add_argument("--github-output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         source = args.source.resolve(strict=True)
-        version = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+        project = (source / "pyproject.toml").read_bytes()
+        version = tomllib.loads(project.decode("utf-8"))["project"]["version"]
         result = route(
             version=version,
             source_ref=args.source_ref,
             event=args.event,
             operation=args.operation,
             artifact_id=args.artifact_id,
+            artifact_digest=args.artifact_digest,
+            acceptance_id=args.acceptance_id,
+            acceptance_digest=args.acceptance_digest,
             resume_id=args.resume_id,
+            resume_digest=args.resume_digest,
             macos_only=args.macos_only == "true",
         )
         require(re.fullmatch(r"[0-9a-f]{40}", args.commit) is not None, "invalid source commit")
+        subprocess.run(["git", "check-ref-format", args.source_ref], cwd=source, timeout=30, check=True)
         for ref in ("HEAD", f"{args.source_ref}^{{commit}}"):
             actual = subprocess.check_output(
-                ["git", "rev-parse", "--verify", ref], cwd=source, text=True, timeout=30
+                ["git", "--no-replace-objects", "rev-parse", "--verify", ref], cwd=source, text=True, timeout=30
             ).strip()
             require(actual == args.commit, "checkout and selected source ref differ")
+        require(
+            project
+            == subprocess.check_output(
+                ["git", "--no-replace-objects", "cat-file", "blob", f"{args.commit}:pyproject.toml"],
+                cwd=source,
+                timeout=30,
+            ),
+            "selected Core version input differs from commit",
+        )
+        frozen = read_client_source(source, args.commit)
+        result["client_version"] = frozen["client"]["version"]
+        result["client_asset"] = frozen["client"]["asset"]
         with args.github_output.open("a", encoding="utf-8") as stream:
             for name, value in result.items():
                 stream.write(f"{name}={value}\n")

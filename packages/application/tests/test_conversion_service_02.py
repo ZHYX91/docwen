@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from tests.support.machine_sources import source_suffix, write_source
+
 from ._conversion_service_support import (
     _EXPECTED_DOCUMENT_SEMANTICS_MACHINE_LIMITATIONS,
     _EXPECTED_RESOLVED_DOCUMENT_MACHINE_LIMITATIONS,
@@ -58,7 +60,7 @@ def test_custom_pdf_partition_publishes_disjoint_section_documents(tmp_path: Pat
             return ConversionResult(task_id=request.request_id, success=True, artifacts=artifacts)
 
     source = tmp_path / "source.pdf"
-    source.write_bytes(b"pdf")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_PartitionController(), _Committer())
@@ -84,7 +86,7 @@ def test_custom_pdf_partition_publishes_disjoint_section_documents(tmp_path: Pat
 
 def test_docx_to_markdown_declares_document_resource_graph_and_preserves_images(tmp_path: Path) -> None:
     source = tmp_path / "source.docx"
-    source.write_bytes(b"docx fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     controller = _Controller()
@@ -156,6 +158,26 @@ def test_docx_to_markdown_declares_document_resource_graph_and_preserves_images(
     assert "preserve_resources" not in controller.requests[-1].options
 
 
+def test_docx_to_markdown_plan_rejects_sidecar_ocr_with_inline_base64(tmp_path: Path) -> None:
+    source = tmp_path / "source.docx"
+    write_source(source)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    service = ConversionService(_Controller(), _Committer())
+    request = _request(
+        source,
+        staging,
+        capability_id=DOCX_TO_MARKDOWN_CAPABILITY_ID,
+        media_type=DOCX_MEDIA_TYPE,
+        options={"image_mode": "base64", "recognize_text": True, "ocr_placement": "image_md"},
+    )
+
+    with pytest.raises(ConversionServiceError) as error:
+        service.plan(request)
+    assert error.value.code == "option_value_invalid"
+    assert not list(staging.iterdir())
+
+
 @pytest.mark.parametrize(
     ("capability_id", "media_type", "expected_defaults"),
     [
@@ -187,8 +209,8 @@ def test_physical_page_machine_capabilities_are_consumer_neutral(
     media_type: str,
     expected_defaults: dict[str, bool],
 ) -> None:
-    source = tmp_path / f"source-{capability_id.rsplit('.', 2)[1]}"
-    source.write_bytes(b"fixture")
+    source = tmp_path / f"source{source_suffix(media_type)}"
+    write_source(source)
     staging = tmp_path / f"staging-{capability_id.rsplit('.', 2)[1]}"
     staging.mkdir()
     service = ConversionService(_Controller(), _Committer())
@@ -254,7 +276,7 @@ def test_physical_page_machine_rejects_producer_option_drift(
             )
 
     source = tmp_path / "source.pdf"
-    source.write_bytes(b"fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     options = {
@@ -306,8 +328,8 @@ def test_document_routes_translate_all_four_public_fidelity_combinations_at_runt
             self.prepared_requests.append(request)
             return super().prepare_execution_cancellation(request, batch=batch, on_reserved=on_reserved)
 
-    source = tmp_path / f"source-{capability_id}.bin"
-    source.write_bytes(b"fixture")
+    source = tmp_path / f"source{source_suffix(media_type)}"
+    write_source(source)
     staging = tmp_path / f"staging-{capability_id}-{recognize_text}-{preserve_resources}"
     staging.mkdir()
     controller = _CapturingController()
@@ -350,8 +372,8 @@ def test_document_routes_reject_legacy_fidelity_keys_as_public_machine_options(
     media_type: str,
     legacy_key: str,
 ) -> None:
-    source = tmp_path / f"source-{capability_id}.bin"
-    source.write_bytes(b"fixture")
+    source = tmp_path / f"source{source_suffix(media_type)}"
+    write_source(source)
     staging = tmp_path / f"staging-{capability_id}-{legacy_key}"
     staging.mkdir()
     service = ConversionService(_Controller(), _Committer())
@@ -460,7 +482,7 @@ def test_docx_to_markdown_maps_images_and_ocr_sidecars_without_leaking_technical
             )
 
     source = tmp_path / "source.docx"
-    source.write_bytes(b"docx fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_MultiArtifactController(), _Committer())
@@ -483,3 +505,29 @@ def test_docx_to_markdown_maps_images_and_ocr_sidecars_without_leaking_technical
         ("resource_of", "image", 0),
         ("fragment_of", "ocr_text", 0),
     ]
+
+
+@pytest.mark.parametrize(
+    ("groups", "preferred"),
+    [([[1]], 0), ([[1], [2], [3]], 0), ([[1], [2]], 1), ([[1, 1], [2]], 0)],
+)
+def test_partition_requires_exactly_two_disjoint_parts_with_selection_first(
+    groups: list[list[int]], preferred: int
+) -> None:
+    from docwen_application.bundle_mapping import BundleMappingError, build_bundle_draft
+
+    artifacts = [
+        ArtifactManifest(
+            artifact_id=f"artifact.part.{index}",
+            kind="primary",
+            staging_path=f"part-{index}.pdf",
+            suggested_name=f"part-{index}.pdf",
+            media_type=PDF_MEDIA_TYPE,
+            metadata={"pages": pages, "split_mode": "custom"},
+            is_primary=index == preferred,
+        )
+        for index, pages in enumerate(groups)
+    ]
+    with pytest.raises(BundleMappingError) as caught:
+        build_bundle_draft(profile="partition_documents", output_media_type=PDF_MEDIA_TYPE, artifacts=artifacts)
+    assert caught.value.code == "partition_output_shape_invalid"

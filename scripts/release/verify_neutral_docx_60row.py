@@ -115,22 +115,22 @@ def build_neutral_document_60row() -> SemanticDocument:
     """Return explicit provider-neutral semantics for a 62x4 table and its surrounding content."""
 
     cells = [
-        SemanticTableCell(0, 0, "Region", "corner_header", row_span=2),
-        SemanticTableCell(0, 1, "Sales", "column_header", column_span=2),
-        SemanticTableCell(0, 3, "Total", "column_header"),
-        SemanticTableCell(1, 1, "Online", "column_header"),
-        SemanticTableCell(1, 2, "Retail", "column_header"),
-        SemanticTableCell(1, 3, "Combined", "column_header"),
+        SemanticTableCell.from_text(0, 0, "Region", "corner_header", row_span=2),
+        SemanticTableCell.from_text(0, 1, "Sales", "column_header", column_span=2),
+        SemanticTableCell.from_text(0, 3, "Total", "column_header"),
+        SemanticTableCell.from_text(1, 1, "Online", "column_header"),
+        SemanticTableCell.from_text(1, 2, "Retail", "column_header"),
+        SemanticTableCell.from_text(1, 3, "Combined", "column_header"),
     ]
     for data_index in range(1, 61):
         row = data_index + 1
         suffix = f"{data_index:02d}"
         cells.extend(
             (
-                SemanticTableCell(row, 0, f"Region{suffix}", "row_header"),
-                SemanticTableCell(row, 1, f"Online{suffix}", "data"),
-                SemanticTableCell(row, 2, f"Retail{suffix}", "data"),
-                SemanticTableCell(row, 3, f"Total{suffix}", "data"),
+                SemanticTableCell.from_text(row, 0, f"Region{suffix}", "row_header"),
+                SemanticTableCell.from_text(row, 1, f"Online{suffix}", "data"),
+                SemanticTableCell.from_text(row, 2, f"Retail{suffix}", "data"),
+                SemanticTableCell.from_text(row, 3, f"Total{suffix}", "data"),
             )
         )
 
@@ -215,7 +215,9 @@ def verify_docx_60row(output: Path, semantic_document: SemanticDocument) -> dict
     roles = {cell.role for cell in table.cells}
     _require(roles == {"corner_header", "column_header", "row_header", "data"}, "semantic_roles_all_four")
     gates["semantic_roles_all_four"] = True
-    model_regions = tuple(cell.text for cell in table.cells if cell.text.startswith("Region") and cell.text != "Region")
+    model_regions = tuple(
+        text for cell in table.cells if (text := cell.plain_text()).startswith("Region") and text != "Region"
+    )
     _require(model_regions == EXPECTED_DATA_REGIONS, "semantic_exact_60_data_regions")
     gates["semantic_exact_60_data_regions"] = True
     _require(table.caption is not None and table.caption.cached_number == "60", "semantic_table_caption_60")

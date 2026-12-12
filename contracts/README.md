@@ -36,11 +36,14 @@ require a new Machine Protocol major; incompatible Bundle shape or graph changes
 Additive optional capability data may use a protocol minor only after an explicit version decision and new
 conformance fixtures.
 
-## Protocol 2.0 compatibility and template discovery
+## Protocol compatibility and template discovery
 
-The current handshake requires exactly `docwen.machine` major 2, minor 0. Product version numbers do not
-negotiate protocol compatibility. A v1 peer or an unknown minor is rejected during `initialize`, before any
-resource query or task. Update DocWen and its consumers together; there is no implicit v1 downgrade.
+Request exactly `docwen.machine` 2.0 or 2.1. The server echoes the requested view for the entire session.
+Unknown versions fail during initialization. Neither peer infers support from the product version.
+View 2.0 excludes both Markdown resource analysis and bound export from discovery and planning.
+View 2.1 adds `analyze.markdown_source.resources` and `convert.markdown_bound.to_docx` when the runtime
+supports them. Select both by ID and shape before starting this flow. Never fall back to unbound conversion.
+A refreshed catalog supersedes the previous descriptors.
 
 Protocol 2.0 makes template `origin` (`builtin|custom`) and `is_default` (boolean) required. The closed
 resource also requires canonical `id`, display `name`, `description`, and `target` (`docx|xlsx`); the ID's
@@ -54,6 +57,52 @@ remain unchanged. Both wire identities advance because the producer protocol is 
 field; retaining the old Bundle identity would misrepresent compatibility. Previous Machine/Bundle
 versions are rejected, and no compatibility adapter is provided.
 
+## Markdown resource analysis and bound export
+
+Use one verified UTF-8 source of at most 32 MiB. Each of up to 256 ordered segments carries its own digest
+and a half-open Unicode code point range. Keep the source bytes, segments, explicit dialect and template
+unchanged from analysis through export. No transient path or host object belongs in a binding.
+
+When the template consumes the Markdown body, Machine 2.1 accepts up to 20 nested block quotes and
+list items combined, matching the Word writer. The combined depth including enclosing Markdown links
+cannot exceed 128. Deeper content fails planning with `markdown_container_depth_exceeded` before the
+host resolves attachments. Markers inside protected literals do not count.
+
+An outer Markdown hyperlink owns its label. If the configured action or an unavailable local target
+instead exposes the label as Markdown text, analysis includes the Wiki navigation it will render.
+Keeping the original link, dropping it, or extracting only its address requires no label resources.
+
+Heading links resolve within their source segment. For implicit heading names and slugs, local Wiki
+embeds and host-classified `wiki_embed` occurrences contribute their complete authored spelling.
+For example, `# ![[Note|Alias]]` matches `#notealias` whether bound to an image or preserved as text.
+An explicit image such as `# ![[img.png|Alias]]` contributes its alt text and matches `#Alias`.
+This keeps label resource requests independent of the later binding decision.
+
+When a linked image inside a heading falls back to literal text or its address, links in prose
+use the resulting heading. If that change alters the resolution of a heading's own image links,
+planning fails with `markdown_heading_dependency_ambiguous` before attachment lookup. Use a unique
+explicit heading ID such as `{#topic}` with `#topic`, or move the linked image out of the heading.
+
+1. Plan and execute `analyze.markdown_source.resources`. Capture the sole preferred document privately.
+   Verify its bytes and the [request document](schemas/docwen.markdown_resource_requests.v1.schema.json)
+   against the source, segment ownership and effective options before resolving any resources.
+   The analysis limit is 8 MiB, with up to 16,384 occurrences and targets of up to 4,096 code points.
+   For full, collapsed and shortcut images, `reference_prefixes` and `definition_prefixes` record
+   the number of container characters removed after each physical line break inside the respective
+   labels. Count Unicode code points, treating CRLF as one break. Single-line labels use empty arrays.
+   The full form uses the second label. The other forms use the first. Skip only leading spaces, tabs
+   and quote markers, preserving line breaks. Compare normalized labels using the original source.
+   Only Core determines the block context. Never infer it by scanning earlier unprojected lines.
+   Inline and Wiki requests omit both arrays.
+2. Walk the occurrences in order. For each supply exactly one declared image input ID, approved navigation
+   target, or literal status for a confirmed non-image note embed. Repeated uses may share an input.
+   Preserve every occurrence ID and provide an empty list when there are no requests.
+3. Plan `convert.markdown_bound.to_docx` with the same source, up to 255 linked inputs and the
+   [bindings](schemas/docwen.markdown_resource_bindings.v1.schema.json) including the SHA-256 of the original
+   analysis bytes. Compact UTF-8 bindings must fit 4 MiB and the complete request must fit one frame.
+   Core rechecks the analysis and the input identities. Restart on a change or missing binding.
+   Deliver the preferred DOCX only after successful execution, capture and process shutdown.
+
 ## Transport
 
 Machine Protocol v2 uses JSON-RPC 2.0 over the child process's stdin/stdout. Each message is UTF-8 JSON without
@@ -66,8 +115,17 @@ Content-Length: <decimal UTF-8 byte count>\r\n
 ```
 
 There is exactly one canonical `Content-Length` header, its value is in the range `1..16777216`, and line endings
-are CRLF. Artifact bytes never travel through JSON-RPC. stderr is for human/runtime logs and must not contain
-protocol frames. EOF terminates an idle server; the client must first cancel or await any accepted task.
+are CRLF. Each object has unique decoded keys. Strings contain only Unicode scalars. The maximum nesting is
+128 containers including the root. Numbers must be finite. Reject a fractional value that rounds to an integer
+or underflows to zero.
+
+Before negotiation and in both 2.0 and 2.1, the Python service preserves JSON integer tokens exactly, subject
+to Python's integer conversion limit, the frame budget and field-specific constraints. This includes numeric
+request IDs echoed in responses. The TypeScript client sends string request IDs and rejects integers outside
+±(2^53−1) because JavaScript cannot reliably distinguish adjacent integers beyond that range.
+
+Artifact bytes never travel through JSON-RPC. stderr is for human/runtime logs and must not contain protocol
+frames. EOF terminates an idle server. The client must first cancel or await any accepted task.
 
 ## Machine lifecycle
 
@@ -76,7 +134,7 @@ The v2 request methods are `initialize`, `capability/list`, `health/check`, `fil
 The server emits `task/progress` and exactly one of `task/completed`, `task/failed`, or `task/cancelled` for every
 accepted task.
 
-1. `initialize` fixes protocol `2.0`, feature support, the method set, Bundle schema, and concurrency.
+1. `initialize` fixes the exact requested protocol (`2.0` or `2.1`), feature support, the method set, Bundle schema, and concurrency.
 2. `capability/list` returns provider-specific capability IDs, typed input slots, capability-specific closed option schemas,
    dependency availability, and the expected artifact graph shape. Each `input_shape` declares unique roles and
    rejects undeclared roles. Ordinary capabilities have a required `source`. The resolved v4 Markdown-to-DOCX
@@ -89,10 +147,10 @@ accepted task.
    without a matching available capability is not executable through Machine. The full preconversion
    chain contributes dependencies and availability, and the optimizer owns its closed option schema.
 3. `task/plan` binds immutable typed input fingerprints, an existing empty request-owned local staging root, and
-   normalized options. It returns a `plan_id`, effective options, output shape, warnings, limitations, and any
-   confirmation requirement without starting conversion. Calling `task/execute` is the client's confirmation.
-4. `task/execute` accepts one plan and returns a `task_id`; progress and terminal notifications then use a
-   strictly increasing per-task `sequence`.
+   normalized options without starting conversion. The result echoes the exact requested `capability_id` and issues
+   a unique session `plan_id` with effective options, output shape, warnings, limitations and any confirmation requirement.
+4. `task/execute` confirms a previously returned `plan_id`. Acceptance consumes that plan once and returns a
+   `task_id`. Progress and terminal notifications then use a strictly increasing per-task `sequence`.
 5. `task/cancel` acknowledges the request. Cancellation is complete only after `task/cancelled`; a race may
    instead end in `task/completed` or `task/failed`, but never a second terminal notification.
 
@@ -127,7 +185,9 @@ DOCX-to-Markdown publishes this exact closed property set:
 
 | Property | Type and exact constraints | Default |
 |---|---|---|
+| `markdown_extensions` | closed object with optional `input` and `output` objects, each allowing only boolean `structural_tables`, `captions_references`, `extended_headings` and `typed_endnotes` | Inherits configured dialect |
 | `recognize_text` | boolean | `false` |
+| `recognize_tables` | boolean | Inherits `ocr.recognize_tables` when OCR is enabled |
 | `preserve_resources` | boolean | `true` |
 | `ocr_language` | string enum `auto`, `chinese`, `chinese_cht`, `english`, `japanese`, `korean`, `latin`, `cyrillic` | `auto` |
 | `image_mode` | string enum `file`, `base64`, `embed`, `omit` | `file` |
@@ -136,6 +196,7 @@ DOCX-to-Markdown publishes this exact closed property set:
 | `table_merge_strategy` | string enum `fill`, `empty`, `marker` | `fill` |
 | `remove_numbering` | boolean | Inherits `document.to_md_remove_numbering` |
 | `add_numbering` | boolean | Inherits `document.to_md_add_numbering` |
+| `export_numbering_markers` | boolean | Inherits `document.export_numbering_markers` |
 | `numbering_scheme` | string with `x-docwen-resource-kind=numbering-schemes` | Inherits `document.to_md_default_scheme` |
 
 This table belongs only to the isolated legacy DOCX-to-Markdown route. It is not a structured-numbering authority,
@@ -159,6 +220,7 @@ schema contains exactly the first three. All four route schemas have `type=objec
 | Property | Type and exact constraints | Default | PDF/OFD/XPS | TIFF |
 |---|---|---|---|---|
 | `recognize_text` | boolean | `false` | yes | yes |
+| `recognize_tables` | boolean | Inherits `ocr.recognize_tables` when OCR is enabled | yes | yes |
 | `preserve_resources` | boolean | `true` | yes | yes |
 | `ocr_language` | string enum `auto`, `chinese`, `chinese_cht`, `english`, `japanese`, `korean`, `latin`, `cyrillic` | `auto` | yes | yes |
 | `image_mode` | string enum containing only `file` | `file` | yes | no |
@@ -293,8 +355,11 @@ Those choices are outside this contract.
 `conformance-manifest.json` inventories every schema and positive/negative fixture. Schema-invalid examples cover
 closed vocabularies and required terminal payloads. Schema-valid semantic-invalid Bundle fixtures cover every
 portable graph, ownership, ordering, locator, and entry invariant enforced by the offline and typed validators.
-Lifecycle traces cover request/response correlation, task acceptance, cancellation, progress, Bundle/task
-identity, and exactly-one-terminal honesty. Framing fixtures cover canonical headers, byte lengths, the message
+The [Machine 2.1 analysis trace](fixtures/valid/machine.markdown-analysis.trace.json) follows initialization
+through planning, acceptance and the completed analysis Bundle. Traces containing initialization or planning
+require an issued plan for every successful execution. Execution-only excerpts omit the prior plan history.
+Lifecycle checks also cover request/response correlation, cancellation, progress, Bundle/task identity and
+exactly one terminal event per accepted task. Framing fixtures cover canonical headers, byte lengths, the message
 size limit, and JSON-object payloads. A mismatched framing `expected_messages` oracle is fixture-harness
 corruption rather than an invalid protocol frame and is therefore covered only by a validator unit test.
 
@@ -310,7 +375,9 @@ README and the conformance set in the same change.
 
 Consumers keep a self-contained `contracts/docwen/` test-data snapshot. From a checkout of this repository,
 `python tools/export_consumer_contracts.py <new-snapshot-directory> --revision <commit>` exports the complete
-conformance inventory from committed Git blobs. JSON whitespace is normalized; the snapshot records both
+conformance inventory from committed Git blobs. The exporter preserves exact bytes for Markdown resource request and
+binding fixtures because bindings include the SHA-256 of the raw analysis file. Other JSON whitespace is normalized.
+The snapshot records both
 original blob SHA-256 and exported SHA-256, plus the exact source commit. `--check` compares an existing
 snapshot without modifying it. Export never replaces an existing directory. Preserve the included license;
 the vendored schemas and examples are test data, not consumer runtime implementation.

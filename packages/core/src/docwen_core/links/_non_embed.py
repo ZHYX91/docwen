@@ -5,16 +5,18 @@ from __future__ import annotations
 import logging
 import re
 import secrets
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from copy import copy
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote, unquote, urlsplit
 
 from docwen_core.links._block_context import (
     MarkdownBlockContext,
+    closes_code_fence,
+    code_fence_marker,
     html_block_mode,
-    markdown_inline_regions,
     markdown_source_lines,
 )
 from docwen_core.links._embed_dispatch import _is_table_context
@@ -24,6 +26,7 @@ from docwen_core.links._markdown_inline import (
     _ACTIVE_REFERENCE_LABELS,
     _ANGLE_AUTOLINK_RE,
     _INLINE_HTML_RE,
+    MarkdownInlineLink,
     MarkdownInlineSourceOwner,
     _contains_active_protected_token,
     _is_backslash_escaped,
@@ -45,17 +48,18 @@ from docwen_core.links._markdown_references import (
     MarkdownReferenceDefinition,
     parse_markdown_image,
     parse_reference_definition,
+    parse_resource_label_reference,
     reference_image_source,
 )
-from docwen_core.links._patterns import WIKI_EMBED_PATTERN
+from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.links._resolver import resolve_file_path
+from docwen_core.links._wiki import match_wiki_embed, match_wiki_link
 from docwen_core.markdown_math import DISPLAY_MATH_START, display_math_closer, match_formula
+from docwen_core.markdown_projection import MarkdownProjection, Run
+from docwen_core.models.semantic_document import SemanticMarkdownSource
 from docwen_core.yaml_tools import yaml_front_matter_end
 
 logger = logging.getLogger(__name__)
-
-_WIKI_NON_EMBED_RE = re.compile(r"(?<!!)" + WIKI_EMBED_PATTERN[1:])
-_WIKI_EMBED_RE = re.compile(WIKI_EMBED_PATTERN)
 
 
 def _unescape_pipe(text: str) -> str:
@@ -148,7 +152,12 @@ def _matching_math_block_end(
 
 
 def _matching_reference_definition(
-    lines: Sequence[str], start: int, first: str, context: MarkdownBlockContext, containers: tuple[object, ...]
+    lines: Sequence[str],
+    start: int,
+    first: str,
+    context: MarkdownBlockContext,
+    containers: tuple[object, ...],
+    line_offset: int,
 ) -> tuple[MarkdownReferenceDefinition, int] | None:
     """Read only the continuation needed by a definition in this container."""
     if re.match(r" {0,3}\[", first) is None:
@@ -175,7 +184,24 @@ def _matching_reference_definition(
     if definition is None:
         return None
     candidate = "".join(parts)
-    return definition, start + len(markdown_source_lines(candidate[: definition.end])) - 1
+    # Map the logical definition back through the quote/list prefixes removed
+    # above. The first physical line includes any indentation and container.
+    end_index = start + len(markdown_source_lines(candidate[: definition.end])) - 1
+    target_start = line_offset + definition.target_start
+    remaining = definition.target_start
+    for index, part in enumerate(parts, start):
+        target_start += len(lines[index]) - len(part)
+        if remaining < len(part):
+            break
+        remaining -= len(part)
+    end = line_offset + sum(map(len, lines[start : end_index + 1]))
+    # The destination and title may continue too. Only label rows carry
+    # evidence, using the very same prefix removal that produced the label.
+    label_lines = len(re.findall(r"\r\n?|\n", definition.label))
+    prefixes = tuple(len(lines[start + i]) - len(parts[i]) for i in range(1, label_lines + 1))
+    return replace(
+        definition, start=line_offset, end=end, target_start=target_start, label_prefixes=prefixes
+    ), end_index
 
 
 def _split_fenced_code_blocks(
@@ -184,6 +210,8 @@ def _split_fenced_code_blocks(
     extended_headings: bool = False,
     references: dict[str, MarkdownReferenceDefinition] | None = None,
     source_prefixes: dict[int, int] | None = None,
+    note_indents: dict[int, int] | None = None,
+    source_base: int = 0,
     front_matter_end: int,
 ) -> list[tuple[str, bool]]:
     """Split Markdown into ``(segment, is_fenced_code)`` pairs."""
@@ -220,7 +248,8 @@ def _split_fenced_code_blocks(
             or html_until_blank
             or line_index <= reference_end_index
         )
-        source_line = context.line(line, allow_new=not in_literal, allow_lazy=True, literal=in_literal)
+        indent = note_indents.get(source_base + line_offset, 0) if note_indents else 0
+        source_line = context.line(line, allow_new=not in_literal, allow_lazy=True, literal=in_literal, offset=indent)
         if in_literal and source_line.containers[: len(literal_containers)] != literal_containers:
             segments.append(("".join(buffer), True))
             buffer = []
@@ -228,7 +257,7 @@ def _split_fenced_code_blocks(
             math_end_index = None
             html_end_marker = None
             fence = ""
-            source_line = context.line(line, allow_lazy=True)
+            source_line = context.line(line, allow_lazy=True, offset=indent)
         block_line = source_line.content
         if source_prefixes is not None:
             source_prefixes[line_offset] = source_line.content_start
@@ -260,12 +289,12 @@ def _split_fenced_code_blocks(
                 math_end_index = None
             continue
         if not in_fence:
-            footnote_line = footnotes.consumes(block_line, source_line.containers)
+            footnote_line = bool(indent) or footnotes.consumes(block_line, source_line.containers)
             if footnote_line:
                 context.end_paragraph()
             if not footnote_line and not source_line.paragraph_continuation and source_line.block_kind == "paragraph":
                 reference = _matching_reference_definition(
-                    lines, line_index, block_line, context, source_line.containers
+                    lines, line_index, block_line, context, source_line.containers, line_offset
                 )
                 if reference is not None:
                     definition, reference_end_index = reference
@@ -331,13 +360,13 @@ def _split_fenced_code_blocks(
                     literal_containers = source_line.containers
                     buffer.append(line)
                     continue
-            match = re.match(r"^ {0,3}(`{3,}|~{3,})([^\r\n]*)", block_line)
-            if match and (match.group(1)[0] == "~" or "`" not in match.group(2)):
+            marker = code_fence_marker(block_line)
+            if marker:
                 if buffer:
                     segments.append(("".join(buffer), False))
                     buffer = []
                 in_fence = True
-                fence = match.group(1)
+                fence = marker
                 literal_containers = source_line.containers
                 buffer.append(line)
                 continue
@@ -351,11 +380,7 @@ def _split_fenced_code_blocks(
             continue
 
         buffer.append(line)
-        closing = re.match(
-            r"^ {0,3}(`{3,}|~{3,})[ \t]*(?:\r\n|\r|\n)?$",
-            block_line,
-        )
-        if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
+        if closes_code_fence(block_line, fence):
             segments.append(("".join(buffer), True))
             buffer = []
             in_fence = False
@@ -390,6 +415,9 @@ def _inline_source_owners(
     protect_link_label_atoms: bool = False,
     include_link_metadata: bool = False,
     include_link_syntax: bool = False,
+    constructs: dict[int, MarkdownInlineLink] | None = None,
+    offset: int = 0,
+    remaining_depth: int | None = None,
 ) -> list[MarkdownInlineSourceOwner]:
     """Collect exact source ranges with the same grammar used by link policy."""
     owners: list[MarkdownInlineSourceOwner] = []
@@ -404,20 +432,42 @@ def _inline_source_owners(
         construct = parse_markdown_image(segment, index)
         if construct is None:
             construct = parse_inline_link(segment, index, image=False)
+        if construct is None and include_link_syntax:
+            construct = parse_resource_label_reference(segment, index)
         if construct is not None:
+            if remaining_depth == 0:
+                from docwen_core.markdown_analysis import MarkdownAnalysisError
+
+                raise MarkdownAnalysisError("markdown_container_depth_exceeded")
+            if constructs is not None:
+                constructs[offset + index] = replace(construct, end=offset + construct.end)
             if include_link_syntax:
                 owners.append(
                     MarkdownInlineSourceOwner(index, index + (2 if construct.is_image else 1), "link_metadata")
                 )
             if protect_link_label_atoms:
                 label_start = index + (2 if construct.is_image else 1)
-                for owner in _inline_source_owners(
-                    construct.label,
-                    protect_bare_urls=protect_bare_urls,
-                    protect_link_label_atoms=True,
-                    include_link_metadata=include_link_metadata,
-                    include_link_syntax=include_link_syntax,
-                ):
+                projection = _ACTIVE_REFERENCE_IMAGE_SOURCE.get()
+                token = None
+                if projection is not None and projection.source == segment:
+                    token = _ACTIVE_REFERENCE_IMAGE_SOURCE.set(
+                        projection.region(label_start, label_start + len(construct.label))
+                    )
+                try:
+                    label_owners = _inline_source_owners(
+                        construct.label,
+                        protect_bare_urls=protect_bare_urls,
+                        protect_link_label_atoms=True,
+                        include_link_metadata=include_link_metadata,
+                        include_link_syntax=include_link_syntax,
+                        constructs=constructs,
+                        offset=offset + label_start,
+                        remaining_depth=remaining_depth - 1 if remaining_depth is not None else None,
+                    )
+                finally:
+                    if token is not None:
+                        _ACTIVE_REFERENCE_IMAGE_SOURCE.reset(token)
+                for owner in label_owners:
                     owners.append(
                         MarkdownInlineSourceOwner(label_start + owner.start, label_start + owner.end, owner.kind)
                     )
@@ -426,9 +476,9 @@ def _inline_source_owners(
                 owners.append(MarkdownInlineSourceOwner(label_close, construct.end, "link_metadata"))
             index = construct.end
             continue
-        wiki_match = _WIKI_EMBED_RE.match(segment, index)
+        wiki_match = match_wiki_embed(segment, index)
         if wiki_match is None:
-            wiki_match = _WIKI_NON_EMBED_RE.match(segment, index)
+            wiki_match = match_wiki_link(segment, index)
         if wiki_match is not None:
             if include_link_metadata:
                 owners.append(MarkdownInlineSourceOwner(index, wiki_match.end(), "wikilink"))
@@ -472,7 +522,12 @@ def _inline_source_owners(
 
 
 def markdown_inline_source_owners(
-    segment: str, *, include_link_syntax: bool = False
+    segment: str,
+    *,
+    include_link_syntax: bool = False,
+    constructs: dict[int, MarkdownInlineLink] | None = None,
+    offset: int = 0,
+    remaining_depth: int | None = None,
 ) -> list[MarkdownInlineSourceOwner]:
     """Return renderer literals and parsed link metadata at exact source offsets.
 
@@ -482,7 +537,13 @@ def markdown_inline_source_owners(
     invalidate later-looking owners, requiring a scan of the remaining suffix.
     """
     return _inline_source_owners(
-        segment, protect_link_label_atoms=True, include_link_metadata=True, include_link_syntax=include_link_syntax
+        segment,
+        protect_link_label_atoms=True,
+        include_link_metadata=True,
+        include_link_syntax=include_link_syntax,
+        constructs=constructs,
+        offset=offset,
+        remaining_depth=remaining_depth,
     )
 
 
@@ -509,6 +570,47 @@ def _split_inline_code_spans(
     return parts or [(segment, False)]
 
 
+def _visible_markdown_images(
+    segment: str,
+    *,
+    cancellation_check: Callable[[], None] | None = None,
+    include_resource_less: bool = False,
+) -> Iterator[tuple[int, MarkdownInlineLink]]:
+    """Visit linked image resources, including image occurrences in link labels."""
+    index = label_end = link_end = 0
+    label_atoms: dict[int, int] = {}
+    while index < len(segment):
+        if cancellation_check is not None:
+            cancellation_check()
+        if index == label_end and index < link_end:
+            index = link_end
+            continue
+        if index in label_atoms:
+            index = label_atoms[index]
+            continue
+        image = parse_markdown_image(segment, index)
+        if image is not None and (index >= label_end or image.end <= label_end):
+            resource_less = image.end - index == len(RESOURCELESS_IMAGE_CARRIER) and segment.startswith(
+                RESOURCELESS_IMAGE_CARRIER, index
+            )
+            if include_resource_less or not resource_less:
+                yield index, image
+            index = image.end
+            continue
+        link = parse_inline_link(segment, index, image=False) if index >= label_end else None
+        if link is not None:
+            index += 1
+            label_end, link_end = index + len(link.label), link.end
+            label_atoms = {index + atom.start: index + atom.end for atom in _inline_source_owners(link.label)}
+        elif segment[index] in "[!":
+            # Unlike a Markdown link label, a Wiki alias never owns a nested image.
+            limit = label_end if index < label_end else None
+            wiki = match_wiki_link(segment, index, limit) or match_wiki_embed(segment, index, limit)
+            index = wiki.end() if wiki is not None else index + 1
+        else:
+            index += 1
+
+
 def split_markdown_inline_segments(
     segment: str,
     *,
@@ -524,18 +626,6 @@ def split_markdown_inline_segments(
     label are protected; ordinary label text remains visible.
     """
 
-    if not _ACTIVE_REFERENCE_DEFINITIONS.get():
-        return [
-            part
-            for start, end in markdown_inline_regions(
-                segment, structural_tables=structural_tables, extended_headings=extended_headings
-            )
-            for part in _split_inline_code_spans(
-                segment[start:end],
-                protect_bare_urls=protect_bare_urls,
-                protect_link_label_atoms=protect_link_label_atoms,
-            )
-        ]
     projection = reference_image_source(
         segment, structural_tables=structural_tables, extended_headings=extended_headings
     )
@@ -560,6 +650,7 @@ def _map_visible_markdown(
     text: str,
     transform: Callable[[str], str],
     *,
+    projection: MarkdownProjection | None = None,
     protect_bare_urls: bool = True,
     protect_source_comments: bool = False,
     include_front_matter: bool = True,
@@ -578,7 +669,9 @@ def _map_visible_markdown(
     active_tokens: set[str] = set()
     nonce = secrets.token_hex(16)
 
-    def mask(value: str, *, comment: bool = False, container_prefix: str = "") -> str:
+    captured: dict[str, tuple[str, str, int, tuple[Run, ...]]] = {}
+
+    def mask(value: str, offset: int, *, comment: bool = False, container_prefix: str = "") -> str:
         index = len(protected)
         # Comment tokens are re-scanned by the block lexer. They must not
         # introduce HTML block authority over adjacent authored lines.
@@ -596,6 +689,9 @@ def _map_visible_markdown(
         # footnote grammar owns a 1..4-space continuation even when a following
         # tab makes that physical line look like four-column indented code.
         placeholder = leading + token + line_endings
+        if projection:
+            captured[token] = (placeholder, value, len(leading), tuple(projection.slice(offset, offset + len(value))))
+            projection.edit(offset, offset + len(value), placeholder)
         protected[placeholder] = value
         active_tokens.add(token)
         return placeholder
@@ -617,10 +713,12 @@ def _map_visible_markdown(
             check_cancelled()
             if owner.kind == "comment":
                 comment_parts.append(text[cursor : owner.start])
-                comment_parts.append(mask(text[owner.start : owner.end], comment=True))
+                comment_parts.append(mask(text[owner.start : owner.end], owner.start, comment=True))
                 cursor = owner.end
         comment_parts.append(text[cursor:])
         comment_masked = "".join(comment_parts)
+        if projection:
+            projection.finish(comment_masked)
     check_cancelled()
     reference_definitions: dict[str, MarkdownReferenceDefinition] = {}
     source_prefixes: dict[int, int] = {}
@@ -631,34 +729,45 @@ def _map_visible_markdown(
         references=reference_definitions,
         source_prefixes=source_prefixes,
     )
+    if projection:
+        for key, definition in reference_definitions.items():
+            origin = projection.origin(definition.start, definition.end)
+            if isinstance(origin, SemanticMarkdownSource):
+                projection.definitions.setdefault(key, (origin.start, origin.end))
     block_parts: list[str] = []
     block_offset = 0
     for segment, is_protected in block_segments:
-        prefix_length = source_prefixes.get(block_offset, 0) if reference_definitions else 0
-        block_parts.append(mask(segment, container_prefix=segment[:prefix_length]) if is_protected else segment)
+        prefix_length = source_prefixes.get(block_offset, 0)
+        block_parts.append(
+            mask(segment, block_offset, container_prefix=segment[:prefix_length]) if is_protected else segment
+        )
         block_offset += len(segment)
     block_masked = "".join(block_parts)
+    if projection:
+        projection.finish(block_masked)
     check_cancelled()
     reference_token = _ACTIVE_REFERENCE_LABELS.set(frozenset(reference_definitions))
     definitions_token = _ACTIVE_REFERENCE_DEFINITIONS.set(reference_definitions)
     try:
-        inline_masked = "".join(
-            mask(segment) if is_protected else segment
-            for segment, is_protected in split_markdown_inline_segments(
-                block_masked,
-                protect_bare_urls=protect_bare_urls,
-                structural_tables=structural_tables,
-                extended_headings=extended_headings,
-            )
-        )
+        offset = 0
+        inline_parts = []
+        for segment, is_protected in split_markdown_inline_segments(
+            block_masked,
+            protect_bare_urls=protect_bare_urls,
+            structural_tables=structural_tables,
+            extended_headings=extended_headings,
+        ):
+            inline_parts.append(mask(segment, offset) if is_protected else segment)
+            offset += len(segment)
+        inline_masked = "".join(inline_parts)
+        if projection:
+            projection.finish(inline_masked)
         check_cancelled()
         context_token = _ACTIVE_PROTECTED_TOKENS.set(frozenset(active_tokens))
         source_token = _ACTIVE_REFERENCE_IMAGE_SOURCE.set(
             reference_image_source(
                 inline_masked, structural_tables=structural_tables, extended_headings=extended_headings
             )
-            if reference_definitions
-            else None
         )
         try:
             result = transform(inline_masked)
@@ -668,6 +777,33 @@ def _map_visible_markdown(
     finally:
         _ACTIVE_REFERENCE_DEFINITIONS.reset(definitions_token)
         _ACTIVE_REFERENCE_LABELS.reset(reference_token)
+    if projection:
+        projection.finish(result)
+        # Tokens are request-private. Unwrap each of the three nested mask
+        # layers in one scan, recovering the exact slices captured on entry.
+        if not captured:
+            return result
+        pattern = re.compile(r"[<\ue000]DOCWEN-VISIBLE-" + nonce + r"-[0-9]+[>\ue001]")
+        for _ in range(3):
+            cursor = 0
+            output = []
+            for marker in pattern.finditer(result):
+                check_cancelled()
+                entry = captured.get(marker.group())
+                if entry is None:
+                    continue
+                placeholder, original, lead, runs = entry
+                start = marker.start() - lead
+                if start < cursor or not result.startswith(placeholder, start):
+                    continue
+                output.extend((result[cursor:start], original))
+                cursor = start + len(placeholder)
+                projection.edit(start, cursor, original, runs=runs)
+            if not output:
+                break
+            output.append(result[cursor:])
+            result = projection.finish("".join(output))
+        return result
     for placeholder, original in reversed(protected.items()):
         check_cancelled()
         result = result.replace(placeholder, original)
@@ -679,6 +815,9 @@ def _replace_markdown_links(
     segment: str,
     replacer: Callable[[str, str, str], str | None],
     *,
+    projection: MarkdownProjection | None = None,
+    resource_references: bool = False,
+    image_prefix: str | None = None,
     table_safe: bool = False,
     cancellation_check: Callable[[], None] | None = None,
 ) -> str:
@@ -697,14 +836,21 @@ def _replace_markdown_links(
             index = image_construct.end
             continue
         if segment[index] != "[":
-            index += 1
+            embed = match_wiki_embed(segment, index) if segment[index] == "!" else None
+            index = embed.end() if embed is not None else index + 1
             continue
 
         construct = parse_inline_link(segment, index, image=False)
+        if construct is None and resource_references:
+            construct = parse_resource_label_reference(segment, index, image_prefix=image_prefix)
         if construct is None:
-            index += 1
+            # Keep the original label intact for the subsequent Wiki policy pass.
+            navigation = match_wiki_link(segment, index)
+            index = navigation.end() if navigation is not None else index + 1
             continue
         original = segment[index : construct.end]
+        if projection:
+            projection.current_link = projection.origin(index, construct.end, construct.reference_label)
         replacement = replacer(construct.label, construct.target, original)
         in_table = table_safe and _is_table_context(segment, index)
         if replacement is None and in_table:
@@ -714,6 +860,8 @@ def _replace_markdown_links(
                 replacement = escape_unescaped_pipes(replacement)
             parts.append(segment[cursor:index])
             parts.append(replacement)
+            if projection:
+                projection.project_link(index, construct.end, replacement, index + 1, construct.label)
             cursor = construct.end
         index = construct.end
 
@@ -799,6 +947,37 @@ def project_field_links(
     )
 
 
+def safe_hyperlink_target(target: str, *, internal: bool, local_lookup_allowed: bool = True) -> bool:
+    target = encode_markdown_destination_escapes(target)
+    if not target or any(ord(char) < 32 for char in target):
+        return False
+    if target.startswith("#"):
+        return internal
+    if target.startswith("//"):
+        return False
+    if re.match(r"^[A-Za-z]:[/\\]", target):
+        return True
+    try:
+        parsed_uri = urlsplit(target)
+        scheme = parsed_uri.scheme.lower()
+    except ValueError:
+        return False
+    if scheme in ("http", "https", "ftp", "obsidian"):
+        return bool(parsed_uri.netloc)
+    if scheme in ("mailto", "file"):
+        return bool(parsed_uri.path)
+    return not scheme and (local_lookup_allowed or not parsed_uri.path)
+
+
+def markdown_label_mode(address: str, mode: str, fallback: str, *, internal: bool, local_lookup_allowed: bool) -> str:
+    """Only extracted labels re-enter Wiki processing outside the outer hyperlink."""
+    if mode == "hyperlink" and not safe_hyperlink_target(
+        address, internal=internal, local_lookup_allowed=local_lookup_allowed
+    ):
+        return fallback
+    return mode
+
+
 def _process_non_embed_links(
     text: str,
     *,
@@ -818,7 +997,11 @@ def _process_non_embed_links(
     markdown_hyperlink_fallback: str = "extract_text",
     hyperlink_renderer: Callable[[str, str], str] | None = None,
     hyperlink_projection: Callable[[str, str, str, str], str] | None = None,
+    projection: MarkdownProjection | None = None,
+    authored_markdown_link: Callable[[str], str] | None = None,
     declared_wiki_link: Callable[[str, str], str | None] | None = None,
+    resource_references: bool = False,
+    image_prefix: str | None = None,
     protect_source_comments: bool = False,
     structural_tables: bool = False,
     extended_headings: bool = False,
@@ -847,25 +1030,7 @@ def _process_non_embed_links(
         return literal(original)
 
     def safe_target(target: str) -> bool:
-        target = encode_markdown_destination_escapes(target)
-        if not target or any(ord(char) < 32 for char in target):
-            return False
-        if target.startswith("#"):
-            return hyperlink_projection is not None and normalized_target == "docx"
-        if target.startswith("//"):
-            return False
-        if re.match(r"^[A-Za-z]:[/\\]", target):
-            return True
-        try:
-            parsed_uri = urlsplit(target)
-            scheme = parsed_uri.scheme.lower()
-        except ValueError:
-            return False
-        if scheme in ("http", "https", "ftp", "obsidian"):
-            return bool(parsed_uri.netloc)
-        if scheme in ("mailto", "file"):
-            return bool(parsed_uri.path)
-        return not scheme
+        return safe_hyperlink_target(target, internal=hyperlink_projection is not None and normalized_target == "docx")
 
     issued_links: set[str] = set()
 
@@ -1001,7 +1166,15 @@ def _process_non_embed_links(
         if markdown_mode == "extract_address":
             return literal(address)
         if markdown_mode == "hyperlink" and (
-            (normalized_target in ("xlsx", "csv") and hyperlink_projection is None) or not safe_target(address)
+            (normalized_target in ("xlsx", "csv") and hyperlink_projection is None)
+            or markdown_label_mode(
+                address,
+                markdown_mode,
+                markdown_hyperlink_fallback,
+                internal=hyperlink_projection is not None and normalized_target == "docx",
+                local_lookup_allowed=local_lookup_allowed,
+            )
+            != "hyperlink"
         ):
             return fallback(original, display_plain or literal(address), address, markdown_hyperlink_fallback)
         if markdown_mode == "extract_text":
@@ -1056,7 +1229,11 @@ def _process_non_embed_links(
             if construct is not None:
                 index = construct.end
                 continue
-            match = _WIKI_NON_EMBED_RE.match(segment, index)
+            embed = match_wiki_embed(segment, index)
+            if embed is not None:
+                index = embed.end()
+                continue
+            match = match_wiki_link(segment, index)
             if match is None:
                 index += 1
                 continue
@@ -1064,11 +1241,19 @@ def _process_non_embed_links(
                 index = match.end()
                 continue
             parts.append(segment[cursor:index])
+            if projection:
+                projection.current_link = projection.origin(index, match.end())
             replacement = _replace_wiki(match)
             if literal_projection is not None and replacement not in issued_links:
                 replacement = literal_projection(replacement)
             if table_safe and _is_table_context(segment, index):
                 replacement = escape_unescaped_pipes(replacement)
+            if projection:
+                group = 2 if match.group(2) else 1
+                raw = match.group(group)
+                projection.project_link(
+                    index, match.end(), replacement, match.start(group) + len(raw) - len(raw.lstrip()), raw.strip()
+                )
             parts.append(replacement)
             index = match.end()
             cursor = index
@@ -1076,6 +1261,8 @@ def _process_non_embed_links(
         return "".join(parts)
 
     def project_markdown(display: str, target: str, original: str) -> str | None:
+        if authored_markdown_link is not None:
+            original = authored_markdown_link(original)
         result = _replace_markdown(display, target, original)
         if literal_projection is not None and result not in issued_links:
             return literal_projection(original if result is None else result)
@@ -1096,9 +1283,14 @@ def _process_non_embed_links(
             result = _replace_markdown_links(
                 result,
                 lambda display, target, original: project_markdown(display, target, original),
+                projection=projection,
+                resource_references=resource_references,
+                image_prefix=image_prefix,
                 table_safe=table_safe,
                 cancellation_check=cancellation_check,
             )
+        if projection:
+            projection.finish(result)
         if wiki_mode in ("keep", "extract_text", "extract_address", "remove", "resolve", "hyperlink"):
             result = _replace_wiki_links(result)
         return result
@@ -1106,6 +1298,7 @@ def _process_non_embed_links(
     result = _map_visible_markdown(
         text,
         _process_visible,
+        projection=projection,
         protect_source_comments=protect_source_comments,
         structural_tables=structural_tables,
         extended_headings=extended_headings,

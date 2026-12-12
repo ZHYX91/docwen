@@ -203,8 +203,9 @@ def test_runtime_retains_streamed_diagnostics_and_deduplicates_exact_repeats() -
         "diagnostic.message",
         "diagnostic.code",
         "diagnostic.location",
-        "if key in seen:",
-        "seen.add(key)",
+        "diagnostic.artifact_id",
+        "diagnostic.source",
+        "diagnostic.range",
     ):
         assert token in merge
     for test_name in (
@@ -212,6 +213,9 @@ def test_runtime_retains_streamed_diagnostics_and_deduplicates_exact_repeats() -
         "test_streamed_diagnostic_survives_plugin_exception",
     ):
         assert f"def {test_name}(" in runtime_tests
+    evidence_tests = _read("packages/runtime/tests/test_task_manager_diagnostic_merge.py")
+    assert "def test_diagnostic_deduplication_keeps_distinct_artifact_bindings(" in evidence_tests
+    assert "def test_diagnostic_deduplication_respects_distinct_source_evidence(" in evidence_tests
     assert 'pytest.param("cancel", "cancelled"' in runtime_tests
     assert 'pytest.param("runtime", "conversion_failed"' in runtime_tests
 

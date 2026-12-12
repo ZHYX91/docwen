@@ -91,6 +91,7 @@ class ConversionPanelViewModel(QObject):
         self._current_file_path: str | None = None
         self._file_list: list[str] = []
         self._aggregate_counts: dict[str, int] = {}
+        self._unavailable_aggregates: frozenset[str] = frozenset()
         self._ui_mode: str = "single"
         self._route_choices_result = RuntimeRouteChoicesResult(status="empty", choices=())
         self._spreadsheet_analysis = SpreadsheetAnalysis(self)
@@ -202,10 +203,14 @@ class ConversionPanelViewModel(QObject):
 
         return any(info.requires_password for info in self.spreadsheet_protection_info)
 
-    def set_aggregate_counts(self, counts: dict[str, int]) -> None:
-        if counts != self._aggregate_counts:
+    def set_aggregate_counts(self, counts: dict[str, int], *, unavailable: frozenset[str] = frozenset()) -> None:
+        if counts != self._aggregate_counts or unavailable != self._unavailable_aggregates:
             self._aggregate_counts = dict(counts)
+            self._unavailable_aggregates = unavailable
             self.state_changed.emit()
+
+    def aggregate_route_available(self, action: str) -> bool:
+        return action not in self._unavailable_aggregates
 
     def aggregate_count(self, action: str) -> int:
         return self._aggregate_counts.get(action, 0)
@@ -415,7 +420,7 @@ class ConversionPanelViewModel(QObject):
 
     def set_pdf_info(self, total_pages: int, file_name: str) -> None:
         """Set selected-PDF metadata used by layout split controls."""
-        if not isinstance(total_pages, int) or isinstance(total_pages, bool) or total_pages < 0:
+        if type(total_pages) is not int or total_pages < 0:
             raise ValueError("PDF page count must be a non-negative integer.")
         # Metadata may describe a source larger than the split budget. Keep
         # that fact for other routes; split validation independently refuses it.

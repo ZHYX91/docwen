@@ -390,3 +390,20 @@ def test_internal_routes_are_hidden_from_public_projection_but_available_to_gui_
     assert {source["id"] for source in internal["sources"]} == {"public_source", "internal_source"}
     internal_source = next(source for source in internal["sources"] if source["id"] == "internal_source")
     assert internal_source["routes"][0]["target"] == "docx"
+
+
+def test_source_specific_requirements_survive_manifest_roundtrip_and_check_every_input(monkeypatch):
+    route = RouteSpec("spreadsheet", "xlsx", "merge_tables", input_requirements={"xls": ("test.bridge",)})
+    manifest = PluginManifest(
+        plugin_id="test", name="Table", version="1", routes=[RouteSpec.from_dict(route.to_dict())]
+    )
+    monkeypatch.setattr(capabilities, "_gate_status", lambda gate: _status(gate, available=False))
+
+    projection = capabilities.build_runtime_capability_projection([manifest])
+    [projected] = projection["sources"][0]["routes"]
+    assert projected["available"] and projected["required_capabilities"] == []
+    assert projected["input_requirements"] == {"xls": ["test.bridge"]}
+    assert projection["gates"] == [_status("test.bridge", available=False)]
+    capabilities.require_input_capabilities(route, ["xlsx", "csv"])
+    with pytest.raises(capabilities.InputDependencyUnavailable, match=r"test\.bridge"):
+        capabilities.require_input_capabilities(route, ["xlsx", "xls"])

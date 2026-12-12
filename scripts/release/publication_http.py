@@ -8,6 +8,7 @@ import math
 import os
 import re
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -17,7 +18,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-from scripts.release.publication_contract import PublicationError, command_diagnostic
+from scripts.release.publication_contract import PublicationError, command_diagnostic, require
 
 
 class PendingRead(PublicationError):
@@ -192,23 +193,70 @@ class GitHub:
             finally:
                 error.close()
 
-    def download_identity(self, path: str, *, timeout: float) -> dict[str, Any]:
+    def download_identity(self, path: str, *, timeout: float, size: int) -> dict[str, Any]:
+        """Exercise the same public download as a signed-out user with no CLI credentials."""
         import hashlib
 
-        try:
-            result = subprocess.run(
-                ["gh", "api", path, "-H", "Accept: application/octet-stream"],
-                capture_output=True,
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired as error:
-            raise PendingRead(
-                command_diagnostic(f"asset download timed out: {path}", "timeout", error.stderr)
-            ) from None
-        if result.returncode:
-            diagnostic = command_diagnostic(f"asset download failed: {path}", result.returncode, result.stderr)
-            match = re.search(rb"HTTP (\d{3})", result.stderr)
-            if match:
-                raise ApiError(int(match[1]), diagnostic=diagnostic)
-            raise PendingRead(diagnostic)
-        return {"bytes": len(result.stdout), "sha256": hashlib.sha256(result.stdout).hexdigest()}
+        command = [
+            "curl",
+            "--disable",
+            "--silent",
+            "--show-error",
+            "--fail",
+            "--location",
+            "--proto",
+            "=https",
+            "--max-filesize",
+            str(size),
+            "--write-out",
+            "%{stderr}HTTP %{http_code}",
+            f"https://github.com{path}",
+        ]
+        env = {k: v for k, v in os.environ.items() if k.upper() not in {"GH_TOKEN", "GITHUB_TOKEN"}}
+        with tempfile.TemporaryFile() as output:
+            try:
+                result = subprocess.run(command, stdout=output, stderr=subprocess.PIPE, timeout=timeout, env=env)
+            except subprocess.TimeoutExpired as error:
+                raise PendingRead(
+                    command_diagnostic(f"asset download timed out: {path}", "timeout", error.stderr)
+                ) from None
+            if result.returncode:
+                diagnostic = command_diagnostic(f"asset download failed: {path}", result.returncode, result.stderr)
+                status = re.search(rb"HTTP ([45]\d\d)$", result.stderr)
+                if status:
+                    raise ApiError(int(status[1]), diagnostic=diagnostic)
+                raise PendingRead(diagnostic)
+            if not result.stderr.endswith(b"HTTP 200"):
+                raise PublicationError("public release asset did not return HTTP 200")
+            length = output.tell()
+            output.seek(0)
+            digest = hashlib.sha256()
+            while chunk := output.read(1024 * 1024):
+                digest.update(chunk)
+            return {"bytes": length, "sha256": digest.hexdigest()}
+
+
+def run_artifacts(api: GitHub, run_id: int) -> list[dict[str, Any]]:
+    """Enumerate one run including reruns. Never accept a partial or shifting page set."""
+    prefix = f"/repos/{api.repository}/actions/runs/{run_id}/artifacts?per_page=100"
+    artifacts: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    total = None
+    # Up to 20 attempts, with room for producer, test and verification artifacts.
+    for page in range(1, 11):
+        listing = api.get(prefix if page == 1 else f"{prefix}&page={page}")
+        count = listing.get("total_count")
+        rows = listing.get("artifacts")
+        require(type(count) is int and 0 <= count <= 1000, "invalid run artifact count")
+        require(total is None or count == total, "run artifact count changed")
+        total = count
+        require(isinstance(rows, list) and len(rows) == min(100, count - len(artifacts)), "incomplete artifact listing")
+        for row in rows:
+            require(isinstance(row, dict), "invalid run artifact")
+            identity = row.get("id")
+            require(type(identity) is int and identity > 0 and identity not in seen, "invalid or duplicate artifact ID")
+            seen.add(identity)
+            artifacts.append(row)
+        if len(artifacts) == count:
+            return artifacts
+    raise PublicationError("run artifact page limit exceeded")

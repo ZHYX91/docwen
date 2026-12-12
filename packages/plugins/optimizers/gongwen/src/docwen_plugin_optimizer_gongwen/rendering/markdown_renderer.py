@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from docwen_core.text.image_markdown import generate_image_markdown
+from docwen_core.text.ocr_markdown import escape_ocr_text
 from docwen_core.text.splitting import split_once
 from docwen_plugin_optimizer_gongwen.formula_utils import render_formula_atoms, split_formula_atoms
 
@@ -45,7 +46,7 @@ def render_feature_images(
         if ocr_markdown:
             img_md += f"\n\n{ocr_markdown}"
         elif ocr_text:
-            img_md += f"\n> {ocr_text}"
+            img_md += "\n> " + escape_ocr_text(ocr_text).replace("\n", "\n> ")
         if img_md.strip():
             output_parts.append(img_md)
             output_parts.append("")

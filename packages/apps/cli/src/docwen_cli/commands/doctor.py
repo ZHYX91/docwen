@@ -220,17 +220,16 @@ def _print_capability_text(projection: dict[str, Any]) -> None:
 
     runtime = projection["runtime"]
     counts = projection["counts"]
-    print("\n── 运行时能力 ──")
-    print(f"  平台：{runtime.get('platform', 'unknown')}")
+    print(f"\n── {cli_t('cli.messages.capabilities')} ──")
+    print(f"  {cli_t('cli.messages.platform')}: {runtime.get('platform', 'unknown')}")
     security = projection.get("security", {})
     guard = security.get("dependency_egress_guard", {}) if isinstance(security, dict) else {}
     if isinstance(guard, dict):
-        print(f"  第三方依赖出站保护：{guard.get('state', 'unknown')}")
-        print(f"  外部进程：{guard.get('external_processes', 'unknown')}")
+        print(f"  {cli_t('cli.messages.guard')}: {guard.get('state', 'unknown')}")
+        print(f"  {cli_t('cli.messages.external')}: {guard.get('external_processes', 'unknown')}")
+    available = cli_t("cli.messages.available", count=counts.get("available_routes", 0), total=counts.get("routes", 0))
     print(
-        "  路由："
-        f"{counts.get('available_routes', 0)}/{counts.get('routes', 0)} 可用；"
-        f"{counts.get('unavailable_routes', 0)} 不可用"
+        f"  {cli_t('cli.messages.routes')}: {available}  |  {cli_t('cli.messages.unavailable')}: {counts.get('unavailable_routes', 0)}"
     )
 
     unavailable_sources: list[str] = []
@@ -243,7 +242,7 @@ def _print_capability_text(projection: dict[str, Any]) -> None:
         if routes and not any(isinstance(route, dict) and route.get("available") is True for route in routes):
             unavailable_sources.append(str(source.get("id", "unknown")))
     if unavailable_sources:
-        print(f"  完全不可用的输入：{', '.join(sorted(unavailable_sources))}")
+        print(f"  {cli_t('cli.messages.unsupported')}: {', '.join(sorted(unavailable_sources))}")
 
 
 def register_doctor_parser(subparsers: Any) -> argparse.ArgumentParser:
@@ -279,16 +278,23 @@ def execute_doctor(args: argparse.Namespace, controller: Any = None) -> int:
 
         JsonPresenter().present_data("doctor", data, success=True)
     else:
-        print("DocWen 环境诊断\n")
-        print("── 基础检查 ──")
+        print(f"{cli_t('common.app_name')} — {cli_t('cli.help.doctor')}\n")
+        print(f"── {cli_t('cli.messages.checks')} ──")
+        labels = {
+            "path.temp_directory": cli_t("cli.messages.temp_dir"),
+            "path.runtime_directory": cli_t("cli.messages.runtime_dir"),
+            "path.output_directory": cli_t("cli.messages.output_dir"),
+            "config.load": cli_t("cli.messages.configuration"),
+            "security.dependency_egress_guard": cli_t("cli.messages.guard"),
+        }
         for check in checks:
             marker = "[OK]" if check.ok else "[FAIL]"
             reason = f": {check.reason}" if check.reason else ""
-            print(f"  {marker}  {check.label} ({check.id}){reason}")
+            print(f"  {marker}  {labels.get(check.id, check.label)} ({check.id}){reason}")
         if all_ok:
-            print("\n✓ 基础检查通过")
+            print(f"\n✓ {cli_t('cli.messages.checks_ok')}")
         else:
-            print("\n✗ 基础检查失败")
+            print(f"\n✗ {cli_t('cli.messages.checks_failed')}")
         _print_capability_text(projection)
 
     return int(ExitCode.OK if all_ok else ExitCode.UNAVAILABLE)

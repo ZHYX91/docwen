@@ -150,24 +150,25 @@ def test_visible_special_run_characters_and_hidden_text_follow_word_display_sema
     )
 
 
-def test_image_refs_merge_once_after_last_nonempty_rendered_line() -> None:
-    """One element's image references must not be duplicated across every line."""
-    lines = ["first", "", "second"]
-    refs = ["![[image-a.png]]\n", "![[image-b.png]]\n"]
+def test_image_occurrences_follow_native_positions_in_mixed_and_empty_paragraphs(tmp_path):
+    from PIL import Image
 
-    merged = DocxToMarkdownConverter._merge_img_refs_into_lines(lines, refs)
+    from ._to_markdown_standard_parity_support import _convert_document_fixture_to_markdown
 
-    assert merged == ["first", "", "second![[image-a.png]]\n![[image-b.png]]\n"]
-
-
-def test_image_only_element_still_emits_reachable_reference_line() -> None:
-    """An empty image-owning paragraph/SDT must not leave a finalized orphan."""
-    refs = ["![[image-only.png]]\n"]
-
-    assert DocxToMarkdownConverter._merge_img_refs_into_lines([""], refs) == [
-        "![[image-only.png]]\n",
-        "",
-    ]
+    image = tmp_path / "image.png"
+    Image.new("RGB", (4, 4)).save(image)
+    doc = Document()
+    para = doc.add_paragraph("first")
+    para.add_run().add_picture(str(image))
+    para.add_run("second")
+    para.add_run().add_picture(str(image))
+    para.add_run("last")
+    doc.add_paragraph().add_run().add_picture(str(image))
+    output = _convert_document_fixture_to_markdown(tmp_path, doc, request_id="inline-images")
+    before, after = output.split("second")
+    assert before.split("first")[-1].count("![") == 1
+    middle, end = after.split("last")
+    assert middle.count("![") == end.count("![") == 1
 
 
 def test_wrapped_revision_text_reaches_paragraph_processing() -> None:

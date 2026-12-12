@@ -396,7 +396,7 @@ class TestRemoveFiles:
     def test_removed_signal(self, vm: BatchListViewModel) -> None:
         _add_synthetic(vm, ["/test/doc.docx"])
         emitted: list[str] = []
-        vm.files_removed.connect(lambda fp: emitted.append(fp))
+        vm.files_removed.connect(emitted.extend)
         vm.remove_file("/test/doc.docx")
         assert "/test/doc.docx" in emitted
 
@@ -475,8 +475,8 @@ class TestFileStatus:
 
     def test_unknown_status_fails_before_mutating_or_emitting(self, vm: BatchListViewModel) -> None:
         _add_synthetic(vm, ["/test/doc.docx"])
-        emitted: list[tuple[str, str]] = []
-        vm.status_changed.connect(lambda path, status: emitted.append((path, status)))
+        emitted: list[tuple[str, ...]] = []
+        vm.status_changed.connect(emitted.append)
 
         with pytest.raises(ValueError, match="status must be one of"):
             vm.set_file_status("/test/doc.docx", "mystery")

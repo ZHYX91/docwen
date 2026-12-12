@@ -1,0 +1,200 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+      "protocol": {
+        "name": "docwen.machine",
+        "major": 2,
+        "minor": 1
+      },
+      "client": {
+        "name": "DocWen Conformance Client",
+        "version": "1.0.0"
+      },
+      "features": {
+        "progress": true,
+        "cancellation": true
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "protocol": {
+        "name": "docwen.machine",
+        "major": 2,
+        "minor": 1
+      },
+      "server": {
+        "name": "DocWen",
+        "version": "0.9.0"
+      },
+      "features": {
+        "progress": true,
+        "cancellation": true
+      },
+      "methods": [
+        "initialize",
+        "capability/list",
+        "health/check",
+        "file/inspect",
+        "resource/list",
+        "gui/status",
+        "gui/activate",
+        "gui/open",
+        "task/plan",
+        "task/execute",
+        "task/cancel"
+      ],
+      "artifact_bundle_schema": "docwen.artifact_bundle.v3",
+      "max_concurrent_tasks": 1
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "task/plan",
+    "params": {
+      "capability_id": "analyze.markdown_source.resources",
+      "inputs": [
+        {
+          "input_id": "source",
+          "kind": "document",
+          "role": "source",
+          "logical_path": "note.md",
+          "locator": {
+            "kind": "local_path",
+            "path": "D:\\requests\\42\\note.md"
+          },
+          "media_type": "text/markdown",
+          "size_bytes": 22,
+          "sha256": "ea2dac218ea97ba7fdd1d9942a325a12864f92eab8c233001a3eb331a37d340a"
+        }
+      ],
+      "output": {
+        "staging_root": {
+          "kind": "local_path",
+          "path": "D:\\requests\\42\\output"
+        },
+        "staging_policy": "require_empty"
+      },
+      "options": {
+        "template_name": "template.docx.1111111111111111111111111111111111111111111111111111111111111111",
+        "markdown_extensions": {
+          "input": {
+            "captions_references": false,
+            "extended_headings": false,
+            "structural_tables": false,
+            "typed_endnotes": false
+          }
+        }
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "plan_id": "plan.analysis.001",
+      "capability_id": "analyze.markdown_source.resources",
+      "effective_options": {
+        "template_name": "template.docx.1111111111111111111111111111111111111111111111111111111111111111",
+        "markdown_extensions": {
+          "input": {
+            "captions_references": false,
+            "extended_headings": false,
+            "structural_tables": false,
+            "typed_endnotes": false
+          }
+        },
+        "heading_merge_mode": "punct_required"
+      },
+      "output_shape": {
+        "cardinality": "one",
+        "artifact_kinds": [
+          "document"
+        ],
+        "relation_types": [],
+        "atomic_bundle": true
+      },
+      "warnings": [],
+      "limitations": [],
+      "requires_confirmation": false
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "method": "task/plan",
+    "params": {
+      "capability_id": "analyze.markdown_source.resources",
+      "inputs": [
+        {
+          "input_id": "source",
+          "kind": "document",
+          "role": "source",
+          "logical_path": "note.md",
+          "locator": {
+            "kind": "local_path",
+            "path": "D:\\requests\\42\\note.md"
+          },
+          "media_type": "text/markdown",
+          "size_bytes": 22,
+          "sha256": "ea2dac218ea97ba7fdd1d9942a325a12864f92eab8c233001a3eb331a37d340a"
+        }
+      ],
+      "output": {
+        "staging_root": {
+          "kind": "local_path",
+          "path": "D:\\requests\\42\\output"
+        },
+        "staging_policy": "require_empty"
+      },
+      "options": {
+        "template_name": "template.docx.1111111111111111111111111111111111111111111111111111111111111111",
+        "markdown_extensions": {
+          "input": {
+            "captions_references": false,
+            "extended_headings": false,
+            "structural_tables": false,
+            "typed_endnotes": false
+          }
+        }
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "result": {
+      "plan_id": "plan.analysis.001",
+      "capability_id": "analyze.markdown_source.resources",
+      "effective_options": {
+        "template_name": "template.docx.1111111111111111111111111111111111111111111111111111111111111111",
+        "markdown_extensions": {
+          "input": {
+            "captions_references": false,
+            "extended_headings": false,
+            "structural_tables": false,
+            "typed_endnotes": false
+          }
+        },
+        "heading_merge_mode": "punct_required"
+      },
+      "output_shape": {
+        "cardinality": "one",
+        "artifact_kinds": [
+          "document"
+        ],
+        "relation_types": [],
+        "atomic_bundle": true
+      },
+      "warnings": [],
+      "limitations": [],
+      "requires_confirmation": false
+    }
+  }
+]

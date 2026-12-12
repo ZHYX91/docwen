@@ -623,6 +623,11 @@ class DocxSemanticsV3Recovery:
         )
         return spans
 
+    def fenced_source_omits_closer(self, paragraph_element: Any) -> bool:
+        """An authenticated omitted closer needs an EOF or a natural container boundary."""
+        item = self._fenced_sources_by_paragraph.get(paragraph_element)
+        return item is not None and item[0].closing_state == "omitted_eof"
+
     def render_fenced_source(self, paragraph_element: Any) -> str | None:
         """Recover an exact authored fence only from authenticated carrier evidence."""
 
@@ -666,7 +671,7 @@ def _prove_caption_target_group(
 def _prove_caption_object_kind(kind: str, elements: tuple[Any, ...]) -> None:
     if kind not in {"figure", "table", "equation", "code_block"}:
         raise DocxSemanticsV3Error("caption target has an unsupported semantic kind")
-    captionable_logical_elements(elements)
+    captionable_logical_elements(elements, allow_resource_less_image=True)
 
 
 def _parse_v3_caption(

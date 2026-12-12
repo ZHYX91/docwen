@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Literal, NoReturn, cast
+from typing import Any, Literal, NoReturn, cast
 
 from docwen_application.controller import CapabilityUnavailableError
+from docwen_core.formats.routes import route_source_candidates
 
 RouteOperation = Literal["conversion", "action"]
 RouteState = Literal["available", "available_with_limits", "unavailable"]
@@ -43,6 +45,26 @@ class RuntimeRoute:
     available: bool
     state: RouteState
     options: tuple[str, ...]
+    required_capabilities: tuple[str, ...] = ()
+    optional_capabilities: tuple[str, ...] = ()
+    limitations: tuple[str, ...] = ()
+    options_schema: dict[str, Any] | None = field(default=None, hash=False, repr=False)
+    input_requirements: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+    def for_input(self, detected_format: str, gates: Mapping[str, bool]) -> RuntimeRoute:
+        """Keep one route identity while requiring the backend for this admitted format."""
+        extra = next((ids for fmt, ids in self.input_requirements if fmt == detected_format), ())
+        if not extra:
+            return self
+        missing = tuple(gate for gate in extra if not gates.get(gate, False))
+        return replace(
+            self,
+            available=self.available and not missing,
+            state="unavailable" if missing else self.state,
+            required_capabilities=tuple(dict.fromkeys((*self.required_capabilities, *extra))),
+            optional_capabilities=tuple(gate for gate in self.optional_capabilities if gate not in extra),
+            limitations=(*self.limitations, *(f"required_capability_unavailable:{gate}" for gate in missing)),
+        )
 
     @property
     def signature(self) -> tuple[RouteOperation, str, str]:
@@ -67,6 +89,7 @@ class RuntimeCapabilityCatalog:
     platform: str
     sources: tuple[RuntimeSource, ...]
     routes_by_id: Mapping[str, RuntimeRoute]
+    gates: Mapping[str, bool]
 
     def source(self, source_id: str) -> RuntimeSource | None:
         return next((source for source in self.sources if source.id == source_id), None)
@@ -76,8 +99,8 @@ class RuntimeCapabilityCatalog:
 
         return tuple(
             source_id
-            for source_id in dict.fromkeys((detected_format, workflow_category))
-            if source_id and self.source(source_id) is not None
+            for source_id in route_source_candidates(detected_format, workflow_category)
+            if self.source(source_id) is not None
         )
 
     def effective_routes(self, detected_format: str, workflow_category: str) -> tuple[RuntimeRoute, ...]:
@@ -93,7 +116,7 @@ class RuntimeCapabilityCatalog:
                 if route.signature in signatures:
                     continue
                 signatures.add(route.signature)
-                routes.append(route)
+                routes.append(route.for_input(detected_format, self.gates))
         return tuple(routes)
 
     def matching_routes(
@@ -107,12 +130,12 @@ class RuntimeCapabilityCatalog:
         """Match exactly as Runtime does: concrete source, then category."""
 
         operation: RouteOperation = "action" if action_name else "conversion"
-        for source_id in dict.fromkeys((detected_format, workflow_category)):
+        for source_id in self.source_ids_for(detected_format, workflow_category):
             source = self.source(source_id)
             if source is None:
                 continue
             matches = tuple(
-                route
+                route.for_input(detected_format, self.gates)
                 for route in source.routes
                 if route.operation == operation and route.action_name == action_name and route.target == target
             )
@@ -157,7 +180,7 @@ class RuntimeCapabilityCatalog:
         target in the selected source group is ambiguous and fails closed.
         """
 
-        for source_id in dict.fromkeys((detected_format, workflow_category)):
+        for source_id in self.source_ids_for(detected_format, workflow_category):
             source = self.source(source_id)
             if source is None:
                 continue
@@ -170,7 +193,7 @@ class RuntimeCapabilityCatalog:
                 _fail(
                     f"Runtime capability discovery returned ambiguous targets for {source_id} (action={action_name!r})."
                 )
-            return matches[0]
+            return matches[0].for_input(detected_format, self.gates)
         return None
 
     def options_for_route(self, route_id: str) -> tuple[str, ...]:
@@ -201,13 +224,23 @@ def _parse_route(raw: object, *, source_id: str, source_category: str) -> Runtim
     state = _state(raw.get("state"), field="route state")
     if available != (state != "unavailable"):
         _fail(f"Runtime capability discovery returned inconsistent route state: {route_id}")
-    raw_options = raw.get("options")
-    if (
-        not isinstance(raw_options, list)
-        or not all(isinstance(option, str) and option for option in raw_options)
-        or len(raw_options) != len(set(raw_options))
-    ):
-        _fail(f"Runtime capability discovery returned invalid route options: {route_id}")
+
+    def names(key: str, fields: Mapping[str, object] = raw) -> tuple[str, ...]:
+        items = fields.get(key, [] if key != "options" else None)
+        if (
+            not isinstance(items, list)
+            or not all(isinstance(item, str) and item for item in items)
+            or len(items) != len(set(items))
+        ):
+            _fail(f"Runtime capability discovery returned invalid route {key}: {route_id}")
+        return tuple(items)
+
+    requirements = raw.get("input_requirements", {})
+    if not isinstance(requirements, dict):
+        _fail(f"Runtime capability discovery returned invalid input requirements: {route_id}")
+    schema = raw.get("options_schema")
+    if schema is not None and not isinstance(schema, dict):
+        _fail(f"Runtime capability discovery returned invalid route options_schema: {route_id}")
     return RuntimeRoute(
         id=route_id,
         operation=operation,
@@ -217,7 +250,12 @@ def _parse_route(raw: object, *, source_id: str, source_category: str) -> Runtim
         action_name=action_name,
         available=available,
         state=state,
-        options=tuple(raw_options),
+        options=names("options"),
+        required_capabilities=names("required_capabilities"),
+        optional_capabilities=names("optional_capabilities"),
+        limitations=names("limitations"),
+        options_schema=deepcopy(schema),
+        input_requirements=tuple((_text(fmt, field="input format"), names(fmt, requirements)) for fmt in requirements),
     )
 
 
@@ -243,6 +281,16 @@ def parse_runtime_capability_catalog(
         or not isinstance(raw_counts, dict)
     ):
         _fail("Runtime capability discovery returned an incomplete projection.")
+
+    availability: dict[str, bool] = {}
+    for gate in gates:
+        if not isinstance(gate, dict):
+            _fail("Runtime capability discovery returned an invalid gate.")
+        key = _text(gate.get("id"), field="gate id")
+        available = gate.get("available")
+        if key in availability or not isinstance(available, bool):
+            _fail(f"Runtime capability discovery returned an ambiguous gate: {key}")
+        availability[key] = available
 
     source_ids: set[str] = set()
     route_index: dict[str, RuntimeRoute] = {}
@@ -303,6 +351,7 @@ def parse_runtime_capability_catalog(
         platform=_text(runtime.get("platform"), field="runtime platform"),
         sources=tuple(sources),
         routes_by_id=MappingProxyType(route_index),
+        gates=MappingProxyType(availability),
     )
 
 

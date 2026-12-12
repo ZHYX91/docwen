@@ -146,9 +146,15 @@ def test_converter_applies_one_policy_before_parsing_and_propagates_it() -> None
     assert "get_markdown_asset_link_semantics" not in images
     assert "get_ocr_blockquote_title" not in ocr
     assert "ocr_blockquote_title=" not in ocr
-    assert "_format_main_ocr_blockquote(" in ocr
-    assert "info.source_element: self._inline_image_reference(reference)" in parse
-    assert "zip(infos, img_refs, strict=True)" in parse
+    assert "semantic_ocr(outcome, table_outcome)" in ocr
+    assert (
+        "primary_blocks(block, self._request_policy.ocr_blockquote_title, table_merge_strategy, context.progress)"
+        in ast.unparse(ast.parse(parse))
+    )
+    assert "native_images[image.occurrence]" in parse
+    assert "for image, _ in images(block)" in parse
+    assert "_ocr_container_prefix" not in source
+    assert "_take_ocr_only_content" not in source
 
 
 def test_shared_run_and_base64_helpers_accept_explicit_request_policy() -> None:

@@ -1,4 +1,4 @@
-# DocWen 文档
+# DocWen · 博文简记 文档
 
 [English](README.md)
 

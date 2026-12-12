@@ -3,7 +3,7 @@
   "manifestId": "docwen-windows-production",
   "product": {
     "name": "DocWen",
-    "version": "0.24.2",
+    "version": "1.0.0",
     "stableSemverOnly": true,
     "cliJsonProtocolVersion": 3,
     "releaseTagFormat": "{version}"
@@ -48,7 +48,7 @@
     "machineContractFiles": [
       {
         "path": "contracts/schemas/docwen.machine.v2.schema.json",
-        "sha256": "a816d6b31140746f4cdacbac55aea04e4bc4da6ce9a94225a4da1459b336f26b"
+        "sha256": "efbdbd05c2861ed8ea730fd5ea3591483da9409ac1070dbbe13b6e616ca847f5"
       },
       {
         "path": "contracts/schemas/docwen.machine.diagnostic_evidence.v1.schema.json",
@@ -67,8 +67,68 @@
         "sha256": "fdb25f27fc750f683aea9f6b7364437e8e0b832fa7d03f45b531bc938832b373"
       },
       {
+        "path": "contracts/fixtures/invalid/markdown-resource-bindings.bad-mixed.json",
+        "sha256": "587443b02e24320c55bfd87655d2e3bc95c648646ad83de83158802a2cddfe0c"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-bindings.stale.json",
+        "sha256": "ad9e6a3157fd1a8a2c78ea9144e31631e4e1646076d3220e759e96fa56824bac"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-bindings.wrong-kind.json",
+        "sha256": "81de056cea8ad8dca2a347197335529720afd6ee477f7b9c289e45f2a2d57088"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-requests.bad-definition.json",
+        "sha256": "ed5dcee6e277f73e749256bfede81cb96c8c9875cb43071496d5f5dbbd9fd507"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-requests.bad-unknown.json",
+        "sha256": "f285bde0dac48379a4523694de519951c6707cfa54ac0ecf77d281ca3826f700"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-requests.bad-wiki.json",
+        "sha256": "347153b9df7fc35f6ee6b4bc70757e0be2f23d3db746e2ff3e18da4f786be19f"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-requests.cross-segment.json",
+        "sha256": "eadff937fa1e9d827dcd30f9ef76ccfd7d71c792ba5720eed971645204f1bcab"
+      },
+      {
+        "path": "contracts/fixtures/invalid/markdown-resource-requests.token-digest.json",
+        "sha256": "b7bf322b092c9f2546715c29f0a207cb0c5fc91a960b80a1fdb91a9c261c099d"
+      },
+      {
+        "path": "contracts/fixtures/valid/machine.markdown-bound.response.json",
+        "sha256": "c27acf27bbbd418c1881db74fb7bd89173a0189ee844fcf48219df7c696da9bb"
+      },
+      {
+        "path": "contracts/fixtures/valid/markdown-resource-bindings.json",
+        "sha256": "c1501ab38ed174aae48dab9acba10e2787c3dc50b68bc6a14648f957d09ded50"
+      },
+      {
+        "path": "contracts/fixtures/valid/markdown-resource-bindings.segments.json",
+        "sha256": "d45b6e3a095aae7eaaa71fa1efe42a7afda906cd3ce82c7896abfabcf2f1cfed"
+      },
+      {
+        "path": "contracts/fixtures/valid/markdown-resource-requests.json",
+        "sha256": "aca049e007f8fd13229a72af5455c029a9eb45f5b8aa454d2aa900e062bd1f7d"
+      },
+      {
+        "path": "contracts/fixtures/valid/markdown-resource-requests.segments.json",
+        "sha256": "34db659a14cd7943972bdce2bcd1e6273c4db53b299db4c9e91fe956ecd9caca"
+      },
+      {
+        "path": "contracts/schemas/docwen.markdown_resource_bindings.v1.schema.json",
+        "sha256": "ae4a3a49dfba7c8cb2bd2a1d404234ded2fa449b2721f4acbc784545b8498fb5"
+      },
+      {
+        "path": "contracts/schemas/docwen.markdown_resource_requests.v1.schema.json",
+        "sha256": "8f0bfab44d08d527eb327d4b1ba47a55a266a06397fd1faa78909a66ae12998d"
+      },
+      {
         "path": "contracts/conformance-manifest.json",
-        "sha256": "b6b5a7b757785e93a54c84016e76497221268d44d2bde27798abf1aa442b7a70"
+        "sha256": "e1bf4f5680c2e714557376318d8ba5eb7625765c992be32a81847088cbe93a64"
       },
       {
         "path": "contracts/fixtures/invalid/machine.legacy-bundle-producer.trace.json",
@@ -112,6 +172,10 @@
       },
       {
         "path": "contracts/fixtures/invalid/machine.initialize.future-minor.json",
+        "sha256": "7a5ffbc9f202520d4976f191c42e2d9d538de26a5e54ccda4dd983187b1e30ac"
+      },
+      {
+        "path": "contracts/fixtures/valid/machine.initialize.v2-1.request.json",
         "sha256": "0f9384608e14a55aa51a0b24e968d3dc78e8bdff26e12ee031a537e741ec5791"
       },
       {
@@ -129,6 +193,22 @@
       {
         "path": "contracts/fixtures/valid/machine.task-lifecycle.trace.json",
         "sha256": "c2519f51da0acff35dedba1f8a10484c279c74f58a2a38f5bb92813cf110d0df"
+      },
+      {
+        "path": "contracts/fixtures/valid/machine.markdown-analysis.trace.json",
+        "sha256": "296ef7520253412e8e4721a01e3f494093680f0148e5140c237dea07a06d5974"
+      },
+      {
+        "path": "contracts/fixtures/invalid/machine.plan-capability-mismatch.trace.json",
+        "sha256": "3ccbc8c528342e9d7f37e46b0cd7383e59b872b3202a34ff123173a74da50567"
+      },
+      {
+        "path": "contracts/fixtures/invalid/machine.unknown-execute-plan.trace.json",
+        "sha256": "b9059512a61f32f53a208e3ac987e2cdc4ebdc508b7f2e4f2501615e875c293f"
+      },
+      {
+        "path": "contracts/fixtures/invalid/machine.duplicate-plan-id.trace.json",
+        "sha256": "ed5ecc5329dae1f1f557ad549f3edccca58c2db5d8f0e4aa1cf1c6dc7b286bab"
       },
       {
         "path": "contracts/fixtures/valid/machine.v4-diagnostic-evidence.trace.json",
@@ -271,10 +351,11 @@
   },
   "releaseAssetAllowlist": [
     "DocWen-windows-x64.zip",
-    "DocWen-0.24.2-linux-x64.tar.gz",
-    "DocWenCLI-0.24.2-linux-x64.tar.gz",
-    "DocWen-0.24.2-macos-arm64.tar.gz",
-    "DocWenCLI-0.24.2-macos-arm64.tar.gz",
+    "DocWen-1.0.0-linux-x64.tar.gz",
+    "DocWenCLI-1.0.0-linux-x64.tar.gz",
+    "DocWen-1.0.0-macos-arm64.tar.gz",
+    "DocWenCLI-1.0.0-macos-arm64.tar.gz",
+    "zhyx91-docwen-machine-client-0.1.0.tgz",
     "SHA256SUMS.txt"
   ]
 }

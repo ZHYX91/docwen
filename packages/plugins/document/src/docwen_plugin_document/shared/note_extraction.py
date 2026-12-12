@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 
@@ -14,11 +14,30 @@ from docwen_core.docx_bookmarks import build_docx_bookmark_inventory, prove_book
 from docwen_core.docx_package_parts import DocxPackageParts, DocxPartError
 from docwen_core.docx_parsing.format_features import DocxMarkdownSyntaxConfig, StyleDetectorConfig
 from docwen_core.docx_parsing.xml_ns import NS_W
+from docwen_plugin_document.shared.block_content import block_children, inline_children, unsupported_content
 from docwen_plugin_document.shared.markdown_runs import (
     _run_is_hidden,
     render_paragraph_runs,
 )
 from docwen_plugin_document.shared.note_target_structure import NOTE_WRAPPERS, is_pure_note_target
+
+NoteImageRenderer = Callable[[Any, Any, list[str]], str]
+_NOTE_CONTAINERS = {f"{{{NS_W}}}{tag}" for tag in ("tbl", "object", "txbxContent")}
+
+
+def _note_payload(node: Any, doc: Any) -> Iterator[Any]:
+    """Visit only selected content, stopping at each unsupported container."""
+    if node.tag in {f"{{{NS_W}}}del", f"{{{NS_W}}}moveFrom"} or (
+        node.tag == f"{{{NS_W}}}r" and _run_is_hidden(node, doc)
+    ):
+        return
+    if not isinstance(node.tag, str):
+        return
+    yield node
+    if node.tag in _NOTE_CONTAINERS:
+        return
+    for child in inline_children(node):
+        yield from _note_payload(child, doc)
 
 
 def _extract_notes_with_status(
@@ -31,6 +50,8 @@ def _extract_notes_with_status(
     syntax_config: DocxMarkdownSyntaxConfig | None = None,
     style_detector_config: StyleDetectorConfig | None = None,
     math_renderer: Callable[[Any, str], str] | None = None,
+    image_renderer: NoteImageRenderer | None = None,
+    diagnostics: list[tuple[str, str, str]] | None = None,
 ) -> tuple[dict[int, str], bool]:
     """Extract notes from python-docx part or ZIP fallback.
 
@@ -41,6 +62,7 @@ def _extract_notes_with_status(
     ref_tag = note_tag.rstrip("s") + "Ref"
 
     elem = None
+    part = None
     hyperlink_targets: dict[str, str] = {}
     source_part = f"word/{part_name}.xml"
     package_part_failed = False
@@ -68,6 +90,7 @@ def _extract_notes_with_status(
         package_part_failed = True
 
     if elem is None and docx_path:
+        part = None
         elem, hyperlink_targets, zip_part_failed = _load_notes_elem_from_zip(docx_path, part_name)
         if elem is not None:
             source_part = f"word/{part_name}.xml"
@@ -79,6 +102,29 @@ def _extract_notes_with_status(
         return {}, package_part_failed
 
     notes: dict[int, str] = {}
+    projection_loss = False
+
+    def report_loss(element: Any) -> None:
+        nonlocal projection_loss
+        projection_loss = True
+        if diagnostics is not None:
+            diagnostics.append(unsupported_content(element, source_part))
+
+    def render_image(element: Any, after: list[str]) -> str:
+        nonlocal projection_loss
+        if image_renderer is not None and part is not None:
+            return image_renderer(element, part, after)
+        projection_loss = True
+        if diagnostics is not None:
+            diagnostics.append(
+                (
+                    "DOCX-NOTE-IMAGE-UNSUPPORTED",
+                    "Note drawing has no readable owning part or image renderer.",
+                    f"{source_part}:{element.getroottree().getpath(element)}",
+                )
+            )
+        return ""
+
     w_ns = NS_W
     for note_elem in elem.findall(f"{{{w_ns}}}{note_tag}"):
         w_id_raw = note_elem.get(f"{{{w_ns}}}id")
@@ -86,6 +132,27 @@ def _extract_notes_with_status(
             continue
         if _is_system_note(note_elem, w_ns):
             continue
+        blocks = tuple(block_children(note_elem, report_loss, paragraphs_only=True))
+        # Only paragraphs are projected as note blocks. Report unhandled
+        # containers even when neighbouring text makes the definition nonempty.
+        nontext_payload = False
+        for embed in (element for block in blocks for element in _note_payload(block, doc)):
+            if etree.QName(embed).localname in {"drawing", "pict", "object", "tbl", "sym", "oMath", "oMathPara"}:
+                nontext_payload = True
+            if embed.tag == f"{{{w_ns}}}sym":
+                report_loss(embed)
+                continue
+            if embed.tag not in _NOTE_CONTAINERS:
+                continue
+            projection_loss = True
+            if diagnostics is not None:
+                diagnostics.append(
+                    (
+                        "DOCX-NOTE-OBJECT-UNSUPPORTED",
+                        "A table, textbox or embedded object in a note could not be projected.",
+                        f"{source_part}:{embed.getroottree().getpath(embed)}",
+                    )
+                )
         content = _extract_note_content(
             note_elem,
             w_ns,
@@ -97,22 +164,14 @@ def _extract_notes_with_status(
             hyperlink_targets=hyperlink_targets,
             math_renderer=math_renderer,
             source_part=source_part,
+            image_renderer=render_image,
+            blocks=blocks,
         )
         # A present empty definition is not unreadable and has lost no text.
         # Do not conflate it with an unsupported nontext-only note payload.
-        nontext_payload = any(
-            etree.QName(node).localname in {"drawing", "pict", "object", "tbl", "sym", "oMath", "oMathPara"}
-            for node in note_elem.iter()
-            if isinstance(node.tag, str)
-            and not any(
-                ancestor.tag in {f"{{{w_ns}}}del", f"{{{w_ns}}}moveFrom"}
-                or (ancestor.tag == f"{{{w_ns}}}r" and _run_is_hidden(ancestor, doc))
-                for ancestor in node.iterancestors()
-            )
-        )
         if content.strip() or not nontext_payload:
             notes[int(w_id_raw)] = content
-    return notes, False
+    return notes, projection_loss
 
 
 def _load_notes_elem_from_zip(docx_path: str, part_name: str) -> tuple[Any | None, dict[str, str], bool]:
@@ -155,6 +214,8 @@ def _extract_note_content(
     hyperlink_targets: dict[str, str] | None = None,
     math_renderer: Callable[[Any, str], str] | None = None,
     source_part: str | None = None,
+    image_renderer: Callable[[Any, list[str]], str] | None = None,
+    blocks: tuple[Any, ...] | None = None,
 ) -> str:
     """Read notes in XML order through the body text and formula renderer."""
 
@@ -167,7 +228,7 @@ def _extract_note_content(
         return extract_formula_from_element(element)
 
     para_texts: list[str] = []
-    for child in elem:
+    for child in blocks if blocks is not None else block_children(elem, paragraphs_only=True):
         tag = child.tag.split("}")[-1] if "}" in (child.tag or "") else (child.tag or "")
         if tag != "p":
             continue
@@ -194,6 +255,11 @@ def _extract_note_content(
                 and _is_reference_separator_run(separator, w_ns)
             ):
                 marker_spans[separator] = (separator, "")
+        after: list[str] = []
+
+        def drawing(element: Any, blocks: list[str] = after) -> str:
+            return image_renderer(element, blocks) if image_renderer is not None else ""
+
         text = render_paragraph_runs(
             child,
             preserve_formatting=preserve_formatting,
@@ -202,10 +268,12 @@ def _extract_note_content(
             style_parent=style_parent,
             hyperlink_targets=hyperlink_targets,
             math_renderer=render_math,
+            image_renderer=drawing,
             reference_spans=marker_spans,
         )
         if text:
             para_texts.append(text)
+        para_texts.extend(after)
     # Paragraph boundaries must not become soft line breaks on the next
     # Markdown import. Breaks within a paragraph remain single newlines.
     return "\n\n".join(para_texts)
@@ -335,6 +403,8 @@ class NoteExtractor:
         syntax_config: DocxMarkdownSyntaxConfig | None = None,
         style_detector_config: StyleDetectorConfig | None = None,
         math_renderer: Callable[[Any, str], str] | None = None,
+        image_renderer: NoteImageRenderer | None = None,
+        diagnostics: list[tuple[str, str, str]] | None = None,
         missing_placeholder: str = "[Note could not be read; check the source document]",
     ) -> None:
         self._missing_placeholder = missing_placeholder
@@ -348,6 +418,8 @@ class NoteExtractor:
             syntax_config=syntax_config,
             style_detector_config=style_detector_config,
             math_renderer=math_renderer,
+            image_renderer=image_renderer,
+            diagnostics=diagnostics,
         )
         self.endnotes, self.endnote_part_failed = _extract_notes_with_status(
             doc,
@@ -358,6 +430,8 @@ class NoteExtractor:
             syntax_config=syntax_config,
             style_detector_config=style_detector_config,
             math_renderer=math_renderer,
+            image_renderer=image_renderer,
+            diagnostics=diagnostics,
         )
         # Display IDs are assigned lazily from the first body reference.
         # Footnotes and endnotes own independent per-file domains.

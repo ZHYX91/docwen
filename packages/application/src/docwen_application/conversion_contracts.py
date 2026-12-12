@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -14,6 +15,9 @@ from docwen_core.models import (
 
 MARKDOWN_TO_DOCX_CAPABILITY_ID = "convert.markdown.to_docx"
 MARKDOWN_SOURCE_TO_DOCX_CAPABILITY_ID = "convert.markdown_source.to_docx"
+MARKDOWN_ANALYZE_CAPABILITY_ID = "analyze.markdown_source.resources"
+MARKDOWN_BOUND_TO_DOCX_CAPABILITY_ID = "convert.markdown_bound.to_docx"
+MARKDOWN_RESOURCE_REQUESTS_MEDIA_TYPE = "application/vnd.docwen.markdown-resource-requests+json"
 MARKDOWN_TO_XLSX_CAPABILITY_ID = "convert.markdown.to_xlsx"
 DOCX_TO_MARKDOWN_CAPABILITY_ID = "convert.docx.to_markdown"
 HTML_TO_MARKDOWN_CAPABILITY_ID = "convert.html.to_markdown"
@@ -168,6 +172,61 @@ class InputSlot:
 class InputShape:
     slots: tuple[InputSlot, ...]
     undeclared_roles: Literal["reject"] = "reject"
+
+    def validate(self, inputs: tuple[LocalInputHandle, ...]) -> None:
+        """Check the advertised slots in protocol error-precedence order."""
+        slots = {slot.role: slot for slot in self.slots}
+        for handle in inputs:
+            slot = slots.get(handle.role)
+            if slot is None:
+                raise ConversionServiceError(
+                    "invalid_request",
+                    "undeclared_input_role",
+                    f"capability does not declare input role: {handle.role}",
+                )
+        for handle in inputs:
+            slot = slots[handle.role]
+            if handle.kind != slot.kind:
+                raise ConversionServiceError(
+                    "invalid_request",
+                    "input_slot_kind_mismatch",
+                    f"input role {handle.role} requires kind {slot.kind}",
+                )
+        for handle in inputs:
+            slot = slots[handle.role]
+            if handle.media_type not in slot.media_types:
+                raise ConversionServiceError(
+                    "unsupported",
+                    "input_slot_media_type_mismatch",
+                    f"input role {handle.role} does not accept {handle.media_type}",
+                )
+        counts = Counter(handle.role for handle in inputs)
+        # Missing inputs take precedence over duplicate inputs in Machine 2.0.
+        for slot in self.slots:
+            if counts[slot.role] < slot.min_items:
+                self._invalid_count(slot, missing=True)
+        for slot in self.slots:
+            if slot.max_items is not None and counts[slot.role] > slot.max_items:
+                self._invalid_count(slot, missing=False)
+
+    @staticmethod
+    def _invalid_count(slot: InputSlot, *, missing: bool) -> None:
+        legacy_name = {"neutral_document": "resolved_document", "numbering_export_plan": "numbering_export_plan"}.get(
+            slot.role
+        )
+        if legacy_name:
+            reason = "missing" if missing else "invalid"
+            expected = "is required" if missing else "must occur exactly once"
+            raise ConversionServiceError(
+                "invalid_request",
+                f"docwen.{legacy_name}.{reason}",
+                f"{legacy_name.replace('_', '-')} input {expected}",
+            )
+        raise ConversionServiceError(
+            "invalid_request",
+            "input_slot_cardinality_mismatch",
+            f"input role {slot.role} has invalid cardinality",
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {

@@ -504,10 +504,10 @@ def test_batch_convert_expands_directory_before_collision_preflight(tmp_path: Pa
     second_dir = input_dir / "second"
     first_dir.mkdir(parents=True)
     second_dir.mkdir(parents=True)
-    first = first_dir / "same.xlsx"
-    second = second_dir / "same.xlsx"
-    _write_xlsx(first)
-    _write_xlsx(second)
+    first = first_dir / "same.csv"
+    second = second_dir / "same.csv"
+    first.write_text("a,b\n1,2\n", encoding="utf-8")
+    second.write_text("a,b\n3,4\n", encoding="utf-8")
     output_dir = tmp_path / "outputs"
 
     proc = _run(
@@ -515,7 +515,7 @@ def test_batch_convert_expands_directory_before_collision_preflight(tmp_path: Pa
         "convert",
         str(input_dir),
         "--to",
-        "csv",
+        "xlsx",
         "--output-dir",
         str(output_dir),
         "--json",
@@ -530,11 +530,11 @@ def test_batch_convert_expands_directory_before_collision_preflight(tmp_path: Pa
 
 
 def test_batch_convert_rejects_existing_deterministic_target(tmp_path: Path) -> None:
-    source = tmp_path / "sample.xlsx"
-    _write_xlsx(source)
+    source = tmp_path / "sample.csv"
+    source.write_text("a,b\n1,2\n", encoding="utf-8")
     output_dir = tmp_path / "outputs"
     output_dir.mkdir()
-    existing = output_dir / "sample.csv"
+    existing = output_dir / "sample.xlsx"
     existing.write_text("keep", encoding="utf-8")
 
     proc = _run(
@@ -542,7 +542,7 @@ def test_batch_convert_rejects_existing_deterministic_target(tmp_path: Path) -> 
         "convert",
         str(source),
         "--to",
-        "csv",
+        "xlsx",
         "--output-dir",
         str(output_dir),
         "--json",

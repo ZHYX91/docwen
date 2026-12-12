@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from docwen_core.markdown_extensions import MARKDOWN_EXTENSIONS_OPTIONS_SCHEMA
 from docwen_core.models.manifest import PluginManifest, RouteCapabilityRule, RouteSpec
+from docwen_core.options import TABLE_MERGE_MODES
 
 PLUGIN_ID = "docwen_plugin_spreadsheet"
 PLUGIN_VERSION = "0.1.0"
@@ -140,7 +141,7 @@ TABLE_MERGE_OPTIONS_SCHEMA = {
     "properties": {
         "merge_mode": {
             "type": "string",
-            "enum": ["row", "col", "cell"],
+            "enum": list(TABLE_MERGE_MODES),
             "default": "cell",
             "description": "Merge mode: row=by row, col=by column, cell=by cell.",
         },
@@ -396,12 +397,17 @@ ROUTE_ET_TO_CSV = RouteSpec(
 
 # --- Action routes ---
 
+_EXTERNAL_INPUTS = ("xls", "ods", "et")
+_SPREADSHEET_BACKEND = ("external_office.spreadsheet",)
+
+
 ROUTE_MERGE_TABLES = RouteSpec(
     source_format="spreadsheet",
     target_format="xlsx",
     action_name="merge_tables",
     label="Merge Tables (row/column/cell mode)",
     options_schema=TABLE_MERGE_OPTIONS_SCHEMA,
+    input_requirements=dict.fromkeys(_EXTERNAL_INPUTS, _SPREADSHEET_BACKEND),
 )
 
 
@@ -460,13 +466,13 @@ def build_manifest() -> PluginManifest:
         capability_rules=[
             RouteCapabilityRule(required_capabilities=("python.openpyxl",)),
             RouteCapabilityRule(
-                source_formats=("xls", "ods", "et"),
-                required_capabilities=("external_office.spreadsheet",),
+                source_formats=_EXTERNAL_INPUTS,
+                required_capabilities=_SPREADSHEET_BACKEND,
                 limitations=("the source is normalized through an external spreadsheet backend",),
             ),
             RouteCapabilityRule(
                 target_formats=("xls", "ods", "et"),
-                required_capabilities=("external_office.spreadsheet",),
+                required_capabilities=_SPREADSHEET_BACKEND,
                 limitations=("the target is published through an external spreadsheet backend",),
             ),
             RouteCapabilityRule(

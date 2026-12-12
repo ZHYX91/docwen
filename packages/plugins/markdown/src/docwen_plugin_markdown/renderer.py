@@ -34,6 +34,8 @@ from docwen_core.docx_semantics import (
     DocxSemanticRenderer,
     apply_semantic_table_roles,
 )
+from docwen_core.docx_semantics_v3 import append_resource_less_image_marker
+from docwen_core.links import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.models.resolved_numbering import (
     RESOLVED_DOCUMENT_SCHEMA,
     ResolvedDocumentTarget,
@@ -44,13 +46,13 @@ from docwen_core.models.semantic_document import (
 )
 from docwen_core.text.heading_merge import HALFWIDTH_HEADING_MERGE_PUNCTUATION
 from docwen_plugin_markdown.callouts import add_callout_comment
+from docwen_plugin_markdown.common_utils import is_single_image_inline
 from docwen_plugin_markdown.html_text import project_html_block_text
 from docwen_plugin_markdown.renderer_inlines import (
-    extract_text_content,
     project_character_style_properties,
+    project_inline_formatting,
     render_formula,
     render_inlines,
-    serialize_inlines_to_markdown,
 )
 from docwen_plugin_markdown.renderer_utils import (
     add_word_soft_break,
@@ -86,6 +88,7 @@ from docwen_plugin_markdown.to_docx.sections import SectionBreakContext
 if TYPE_CHECKING:
     from docwen_core.docx_resolved_numbering import ResolvedNumberingDocxSession
     from docwen_core.docx_semantics_v3 import DocxSemanticsV3Session
+    from docwen_plugin_markdown.to_docx.content import MarkdownContent
     from docwen_plugin_markdown.to_docx.managed_styles import ManagedStyleBindings
 
 logger = logging.getLogger(__name__)
@@ -314,7 +317,7 @@ class MdToDocxRenderer:
         self._semantic_v3_session = semantic_v3_session
         self._resolved_numbering_session = resolved_numbering_session
         self._pending_resolved_captions: list[tuple[Any, tuple[Any, ...], ResolvedDocumentTarget, bool]] = []
-        self._resolved_caption_paragraphs: set[Any] = set()
+        self._caption_paragraphs: set[Any] = set()
         if semantic_v3_session is not None and resolved_numbering_session is not None:
             raise ValueError("v3 and resolved-v4 DOCX sessions are mutually exclusive")
         # Both routes share the already-frozen, profile-free ordinary-anchor
@@ -444,6 +447,10 @@ class MdToDocxRenderer:
 
     # ── Main entry point ─────────────────────────────────────────────────
 
+    def render_content(self, content: MarkdownContent) -> list:
+        """Use the neutral tree for block order, list ownership, inline runs and grid anchors."""
+        return self.render(content.word_blocks())
+
     def render(self, ast_nodes: list[dict[str, Any]]) -> list:
         """Walk the mistune AST and return a list of Paragraph objects.
 
@@ -464,6 +471,9 @@ class MdToDocxRenderer:
         """
         # Resolve note styles from the document once per render
         if self._note_ctx is not None:
+            from docwen_plugin_markdown.to_docx.note_media import bind_note_media
+
+            bind_note_media(self._note_ctx, self._doc, self, self._warnings)
             if self._managed_styles is not None:
                 self._note_ctx.footnote_text_style = self._managed_styles.style_id("footnote_text")
                 self._note_ctx.footnote_ref_style = self._managed_styles.style_id("footnote_reference")
@@ -600,7 +610,6 @@ class MdToDocxRenderer:
         else:
             caption.add_run(target.authored_text)
         self._pending_resolved_captions.append((caption, object_elements, target, has_resolved_inline))
-        self._resolved_caption_paragraphs.add(caption._p)
         return caption
 
     # ═══════════════════════════════════════════════════════════════════
@@ -612,21 +621,30 @@ class MdToDocxRenderer:
 
         Respects ``self._formatting_mode``:
         - ``"full"`` (default): preserve all inline formatting.
-        - ``"minimal"``: strip all inline formatting, keep text only.
+        - ``"minimal"``: strip style markers while retaining inline objects.
         """
         # Skip if this paragraph was merged into a heading
         if node.get("_merged_into_heading"):
             return None
 
         children = node.get("children", [])
-        image_only = self._is_image_only_paragraph(children)
+        image_only = is_single_image_inline(children)
         body_style = self._paragraph_style(image_only=image_only)
         p = self._doc.add_paragraph(style=body_style)
         if not image_only and self._quote_depth == 0 and self._body_paragraph_format is not None:
             self._body_paragraph_format.apply_to(p)
 
-        if children:
-            self._render_body_inline_children(p, children)
+        v3_target = node.get("_docwen_v3_caption_target")
+        carrier = (
+            self._semantic_v3_session is not None
+            and len(children) == 1
+            and children[0].get("_docwen_authored_inline") == RESOURCELESS_IMAGE_CARRIER
+            and (v3_target is not None or (node.get("_docwen_v3_ordinary_anchor") or {}).get("block_kind") == "image")
+        )
+        if carrier:
+            append_resource_less_image_marker(p)
+        elif children:
+            self._render_inline_children(p, children, standalone_image=image_only)
             if not image_only and self._quote_depth == 0 and self._body_run_format is not None:
                 self._body_run_format.apply_to(p)
         resolved_target = self._resolved_caption_target(node)
@@ -642,7 +660,6 @@ class MdToDocxRenderer:
                 return [p, caption]
             p._p.addprevious(caption._p)
             return [caption, p]
-        v3_target = node.get("_docwen_v3_caption_target")
         if v3_target is not None:
             caption = self._create_v3_caption(v3_target)
             if v3_target["kind"] == "figure":
@@ -716,47 +733,7 @@ class MdToDocxRenderer:
             children[0]["raw"] = children[0]["raw"][len(number) :]
 
         heading_loss_start = len(self._pending_losses)
-        hmode = self._heading_formatting_mode
-        if hmode == "remove":
-            render_inlines(
-                heading,
-                children,
-                code_font=self._code_font,
-                code_bg_color=self._code_bg_color,
-                strip_formatting=True,
-                renderer_instance=self,
-            )
-        elif hmode == "apply":
-            render_inlines(
-                heading,
-                children,
-                code_font=self._code_font,
-                code_bg_color=self._code_bg_color,
-                override_style=True,
-                renderer_instance=self,
-            )
-        elif hmode == "keep":
-            if _contains_request_semantics(children):
-                render_inlines(
-                    heading,
-                    children,
-                    code_font=self._code_font,
-                    code_bg_color=self._code_bg_color,
-                    renderer_instance=self,
-                )
-            else:
-                text = serialize_inlines_to_markdown(children)
-                if text:
-                    heading.add_run(text)
-        else:
-            render_inlines(
-                heading,
-                children,
-                code_font=self._code_font,
-                code_bg_color=self._code_bg_color,
-                override_style=False,
-                renderer_instance=self,
-            )
+        self._render_inline_children(heading, children, mode=self._heading_formatting_mode, heading=True)
 
         if node.get("_docwen_native_number_review"):
             span = add_native_numbering_review(self._doc, heading)
@@ -774,7 +751,7 @@ class MdToDocxRenderer:
                 body_run_start = len(list(heading._p.iter(qn("w:r"))))
                 if heading.text.rstrip().endswith(tuple(HALFWIDTH_HEADING_MERGE_PUNCTUATION)):
                     heading.add_run(" ")
-                self._render_body_inline_children(heading, body_children)
+                self._render_inline_children(heading, body_children)
                 if self._body_run_format is not None:
                     self._body_run_format.apply_to(heading, start_index=body_run_start)
                 self._apply_body_font_to_runs(
@@ -1020,11 +997,10 @@ class MdToDocxRenderer:
                     style = self._quote_styles.get(style_level)
                     for item in items:
                         if hasattr(item, "_p"):
-                            if (
-                                item._p not in self._resolved_caption_paragraphs
-                                and child.get("type") in {"paragraph", "block_text"}
-                                and not self._is_image_only_paragraph(child.get("children", []))
-                            ):
+                            if item._p not in self._caption_paragraphs and child.get("type") in {
+                                "paragraph",
+                                "block_text",
+                            }:
                                 apply_quote_style(item, style=style, level=style_level)
                             else:
                                 apply_quote_container_accent(item, style=style)
@@ -1171,6 +1147,10 @@ class MdToDocxRenderer:
                     if not reuse_task_paragraph:
                         paragraphs.append(p)
                 elif ctype in ("list", "bullet_list", "ordered_list"):
+                    # The nested list owns its own markers. Its first child
+                    # cannot also carry the enclosing item's number.
+                    if not paragraphs:
+                        paragraphs.append(self._doc.add_paragraph(style=self._list_block_style))
                     nested_id = num_id
                     nested_type = "ordered" if child.get("attrs", {}).get("ordered", False) else "unordered"
                     nested_start = int(child.get("attrs", {}).get("start", 1) or 0)
@@ -1239,12 +1219,11 @@ class MdToDocxRenderer:
                 paragraphs.extend(sub_items)
 
         if ntype in {"list_item", "task_list_item"}:
-            if paragraphs and not hasattr(paragraphs[0], "_p"):
+            if not paragraphs or not hasattr(paragraphs[0], "_p"):
                 marker = self._doc.add_paragraph(style=self._list_block_style)
-                paragraphs[0]._element.addprevious(marker._p)
+                if paragraphs:
+                    paragraphs[0]._element.addprevious(marker._p)
                 paragraphs.insert(0, marker)
-            if not paragraphs:
-                return paragraphs
             if num_id is not None and paragraphs[0]._p.find(f"{qn('w:pPr')}/{qn('w:numPr')}") is None:
                 apply_list_to_paragraph(paragraphs[0], num_id, depth)
             if self._source_carrier_session is not None and node.get("_docwen_v3_ordinary_anchor") is not None:
@@ -1431,7 +1410,7 @@ class MdToDocxRenderer:
 
         object_node = node["object"]
         figure = self._doc.add_paragraph(style=self._image_paragraph_style or self._paragraph_style(image_only=True))
-        self._render_body_inline_children(figure, object_node.get("children", []))
+        self._render_inline_children(figure, object_node.get("children", []))
         caption = self._create_semantic_caption(
             node["_document_semantics_caption"],
             number=int(node.get("_document_semantics_number", 1)),
@@ -1509,23 +1488,11 @@ class MdToDocxRenderer:
             if cell_style is not None:
                 p.style = cell_style
             if cell_children:
-                if (
-                    is_header_cell
-                    and self._table_header_formatting_mode == "keep"
-                    and not _contains_request_semantics(cell_children)
-                ):
-                    p.add_run(serialize_inlines_to_markdown(cell_children))
-                elif is_header_cell and self._table_header_formatting_mode == "remove":
-                    render_inlines(
-                        p,
-                        cell_children,
-                        code_font=self._code_font,
-                        code_bg_color=self._code_bg_color,
-                        strip_formatting=True,
-                        renderer_instance=self,
-                    )
-                else:
-                    self._render_body_inline_children(p, cell_children)
+                self._render_inline_children(
+                    p,
+                    cell_children,
+                    mode=self._table_header_formatting_mode if is_header_cell else self._formatting_mode,
+                )
                 if is_header_cell and self._managed_styles is None:
                     for run in p.runs:
                         if run.text:
@@ -1667,6 +1634,7 @@ class MdToDocxRenderer:
         )
 
     def _style_semantic_caption(self, paragraph, kind: str):
+        self._caption_paragraphs.add(paragraph._p)
         managed_style = self._caption_styles.get(kind)
         if managed_style is not None:
             paragraph.style = managed_style
@@ -1716,24 +1684,28 @@ class MdToDocxRenderer:
             source_end=int(node["source_end"]),
         )
 
-    def _render_body_inline_children(self, paragraph, children: list[dict[str, Any]]) -> None:
-        has_request_semantics = _contains_request_semantics(children)
-        if self._formatting_mode == "minimal" and not has_request_semantics:
-            text = extract_text_content(children)
-            if text:
-                paragraph.add_run(text)
-        elif self._formatting_mode == "keep" and not has_request_semantics:
-            text = serialize_inlines_to_markdown(children)
-            if text:
-                paragraph.add_run(text)
-        else:
-            render_inlines(
-                paragraph,
-                children,
-                code_font=self._code_font,
-                code_bg_color=self._code_bg_color,
-                renderer_instance=self,
-            )
+    def _render_inline_children(
+        self,
+        paragraph,
+        children: list[dict[str, Any]],
+        *,
+        mode: str | None = None,
+        heading: bool = False,
+        standalone_image: bool = False,
+    ) -> None:
+        mode = mode or self._formatting_mode
+        if mode in {"keep", "minimal"}:
+            children = project_inline_formatting(children, keep=mode == "keep")
+        render_inlines(
+            paragraph,
+            children,
+            code_font=self._code_font,
+            code_bg_color=self._code_bg_color,
+            renderer_instance=self,
+            standalone_image=standalone_image,
+            strip_formatting=mode in {"minimal", "remove"},
+            override_style=heading and mode == "apply",
+        )
 
     def _paragraph_style(self, *, image_only: bool):
         if image_only and self._image_paragraph_style is not None:
@@ -1750,16 +1722,6 @@ class MdToDocxRenderer:
         if self._body_style is None or self._body_style.style_id == normal_id:
             return self._body_managed_style
         return self._body_style
-
-    @staticmethod
-    def _is_image_only_paragraph(children: list[dict[str, Any]]) -> bool:
-        meaningful = [
-            child
-            for child in children
-            if child.get("type") not in {"softbreak", "linebreak"}
-            and (child.get("type") != "text" or str(child.get("raw", "") or child.get("text", "")).strip())
-        ]
-        return len(meaningful) == 1 and meaningful[0].get("type") == "image"
 
     def _is_three_line_table(self) -> bool:
         key = (self._table_style_key or "").strip().lower()
@@ -1916,7 +1878,7 @@ class MdToDocxRenderer:
         strip_formatting: bool = False,
     ) -> None:
         """Delegate to standalone hyperlink helper."""
-        from docwen_plugin_markdown.renderer_inlines import add_hyperlink
+        from docwen_plugin_markdown.renderer_inlines import add_hyperlink, render_unlinked_label
 
         link_children = text if isinstance(text, list) else [{"type": "text", "raw": text}]
 
@@ -1935,9 +1897,12 @@ class MdToDocxRenderer:
         if self._navigation_links is not None:
             navigation = self._navigation_links.resolve(url)
             if navigation is not None:
-                anchor, fallback = navigation
+                anchor = navigation.anchor
                 if anchor is None:
-                    paragraph.add_run(fallback)
+                    if navigation.fallback_mode == "extract_text":
+                        render_unlinked_label(paragraph, link_children, render_plain)
+                    else:
+                        paragraph.add_run(navigation.fallback_text)
                     return
         add_hyperlink(
             paragraph,
@@ -1952,16 +1917,18 @@ class MdToDocxRenderer:
             code_font=self._code_font,
             code_bg_color=self._code_bg_color,
             inline_code_properties=project_character_style_properties(self.inline_code_style, paragraph=paragraph),
-            fallback_renderer=render_plain,
+            inline_renderer=render_plain,
         )
 
     def embed_image(
         self,
         paragraph,
         src: str,
-        alt: str = "",
+        alt: str | None = None,
         width: int | None = None,
         height: int | None = None,
+        *,
+        inline: bool = False,
     ) -> None:
         """Delegate to standalone image embedding helper."""
         from docwen_plugin_markdown.renderer_inlines import embed_image
@@ -1980,7 +1947,8 @@ class MdToDocxRenderer:
             alt=alt,
             width=width,
             height=height,
-            fail_closed=resolved_v4,
+            fail_closed=resolved_v4 or bool(getattr(self._declared_resource_resolver, "fail_closed", False)),
+            inline=inline,
         )
 
     def _render_footnote_ref(self, parent, node: dict[str, Any]) -> None:

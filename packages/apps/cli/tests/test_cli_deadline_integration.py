@@ -153,6 +153,7 @@ def test_timeout_retains_real_finalizer_success_and_does_not_start_following_inp
     assert second["success"] is False and second["output"] == ""
     assert second["error"]["code"] == "operation_timeout"
     assert third["details"]["execution_state"] == "not_started" and third["output"] == ""
+    assert third["details"]["stop_reason"] == "timeout"
     assert not any(row.get("name") == "third.csv" for row in trace)
     assert [path.name for path in (tmp_path / "published").rglob("*.xlsx")] == ["first.xlsx"]
 
@@ -260,6 +261,7 @@ def test_sigint_inside_submit_and_before_registration_keeps_owned_results(tmp_pa
     assert Path(first["input"]).name == "first.csv"
     assert Path(second["input"]).name == "second.csv"
     assert second["details"]["execution_state"] == "not_started"
+    assert second["details"]["stop_reason"] == "interrupted"
     assert not any(row.get("name") == "second.csv" for row in trace)
     if mode == "submit_after_enqueue":
         assert first["details"]["execution_state"] == "not_started"
@@ -284,6 +286,7 @@ def test_reservation_return_interrupt_releases_exact_owner_and_controller_is_reu
     first, second = payload["data"]["results"]
     assert first["details"]["execution_state"] == "not_started"
     assert second["details"]["execution_state"] == "not_started"
+    assert second["details"]["stop_reason"] == "interrupted"
     assert not list((tmp_path / "published").iterdir())
     assert not any(row["event"] == "worker" for row in trace)
     [reused] = [row for row in trace if row["event"] == "controller-reused"]

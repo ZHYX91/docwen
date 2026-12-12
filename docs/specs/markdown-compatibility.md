@@ -50,28 +50,53 @@ These policies cover the existing parser-owned ordinary inline Wiki/Markdown con
 and autolink syntax keep their existing handling; bare-URL conversion remains a separate default-off option.
 Text extraction in used YAML fields and spreadsheet cells projects Markdown label formatting as visible text,
 while kept source syntax and literal Wiki alias punctuation remain unchanged.
+Wiki recognition follows backslash parity at the opening punctuation: `\![[Note]]`
+and `\\\![[Note]]` contain ordinary navigation after a literal exclamation mark,
+while `![[Note]]` and `\\![[Note]]` contain an embed. An escaped opening bracket
+such as `\[[Note]]` stays literal. Conversion, embed recursion, source ownership
+and authenticated Machine bindings share this boundary; escaped text does not
+authorize a resource read or become an image binding.
+
+Wiki 识别在起始标点处按反斜线奇偶判断：`\![[Note]]` 与 `\\\![[Note]]`
+表示字面感叹号后的普通导航，`![[Note]]` 与 `\\![[Note]]` 才是嵌入；
+`\[[Note]]` 这样的转义起始方括号保持字面内容。转换、嵌入递归、源码归属
+和经过认证的 Machine 绑定共用此边界；字面转义内容不会获得读取资源或图片绑定权限。
+
 Plain labels in fields, cells and heading-link fallbacks use the same inline text rules as DOCX hyperlinks:
 formulas retain readable LaTeX, line breaks become spaces, and unhandled inline syntax stays literal. Leading heading
 or list markers within a label remain part of its text.
 
 For authored Markdown-to-DOCX, an ordinary same-document fragment can target a unique rendered heading. The
-decoded fragment must match its visible title exactly or its simple lowercase slug: punctuation is removed and
-spaces become hyphens. A matched heading receives a separate Word bookmark and links use a native internal
-anchor, preserved through DOCX save/reopen. Missing and ambiguous matches fall back; no duplicate heading wins
-by order. The converter does not search other documents to invent an internal destination.
+decoded fragment can match its exact title or a lowercase form with punctuation removed and spaces replaced by
+hyphens. When DocWen removes or replaces an existing number, the original and cleaned titles both qualify if
+they identify a single heading. The newly generated numbering is presentation only. Inline formulas contribute
+their readable LaTeX without the surrounding dollar signs. For example, `# Project $x^2$` can be linked as
+`[Jump](#project-x2)`. A matched heading receives a Word bookmark. The link opens that bookmark after saving
+and reopening the DOCX. Missing and ambiguous matches use the configured fallback.
 
-The current embedded-source guard is deliberately conservative: a source body containing Wiki embed syntax
-(`![[`) uses the selected fallback for ordinary internal-heading jumps throughout that conversion. This also
-covers Wiki image spellings and literal occurrences of that spelling. Without a proven source-origin map, an
-embedded heading must not silently become the target of a root-document fragment. Ordinary links to `^block`
-IDs remain non-navigable and use the fallback. Existing source block-ID recovery, semantic `@[[...]]` references,
-frozen v3 behavior and the separately validated resolved-v4 input contract are unchanged. This is not complete
-heading/block navigation across embedded files, nor a new lossless ordinary-link Markdown round-trip contract.
+When combining Markdown with repeated titles, give each ATX heading a different ID. For example, write
+`# Overview {#overview-one}` and `# Overview {#overview-two}`, then link to them with
+`[First overview](#overview-one)` and `[[#overview-two|Second overview]]`. Both Word headings display
+“Overview”. Add the ID after the title, separated by a space. The ID uses 1 to 128 ASCII letters, digits or
+hyphens and is case-sensitive. A declared ID takes precedence over a matching title or slug. If the same ID
+is declared twice, links to that ID use the configured fallback. A thematic break is a visual separator. The
+exporter uses the IDs to distinguish the combined headings.
+
+合编中有同名标题时，在每个 ATX 标题的文字后加空格和不同的 ID，例如 `# 概览 {#overview-one}` 和
+`# 概览 {#overview-two}`。`[第一处概览](#overview-one)` 和 `[[#overview-two|第二处概览]]` 分别跳转到对应位置，
+Word 中两个标题都显示为“概览”。ID 由 1 至 128 个 ASCII 字母、数字或连字符组成，区分大小写。显式 ID 优先于
+标题文字和由标题生成的链接地址。同一个 ID 声明两次时，链接按所选的回退方式处理。Markdown 分隔线只用于分隔显示。
+
+This heading ID syntax is available on authored Markdown-to-DOCX exports. The resolved numbering route and
+the optional Number Suite captions/references dialect retain their own semantic input syntax. When the export
+can load embedded local Markdown, any `![[` spelling disables title-based jumps. Declared IDs work for the
+main Markdown because the converter checks heading ownership before expanding the embeds. Ordinary links to
+`^block` IDs use the configured fallback.
 Generated ordinary navigation links carry their original fragment as a standard Word tooltip. On DOCX-to-Markdown,
-that untrusted hint is used only for a readable ordinary-link projection after proving a unique, balanced whole-heading
-bookmark and a unique visible heading matching the hint. It is not authentication or frozen recovery metadata.
-Foreign/missing hints, ambiguous or changed headings, partial/crossing ranges and unsupported title structures fall
-back to visible text. External relationship links retain their existing import route; no ordinary block anchor is promoted.
+that hint is used for a readable ordinary-link projection after proving a unique, balanced whole-heading bookmark
+and a unique visible heading matching the hint.
+Foreign/missing hints, explicit IDs that differ from the heading title or slug, ambiguous or changed headings,
+partial or crossing ranges and unsupported title structures fall back to visible text.
 
 For XLSX, only a final cell consisting entirely of one supported hyperlink receives a native cell hyperlink.
 Any surrounding text or multiple links uses each occurrence's fallback, preserving text and order rather than
@@ -530,8 +555,8 @@ YAML 字段提取纯文字时保留字面显示值，不写入 Markdown 传输�
 
 ## Anchors and semantic targets / 锚点与语义目标
 
-DocWen's canonical Markdown is self-contained and has no Pandoc dependency. Pandoc-style `{#id}` attributes are not
-canonical input or output. A stable Markdown block anchor is the Obsidian-compatible suffix `^id`; its ID is 1 to
+DocWen's canonical semantic Markdown is self-contained and has no Pandoc dependency. It uses the
+Obsidian-compatible suffix `^id` for a stable Markdown block anchor. An ID is 1 to
 128 ASCII characters from `[A-Za-z0-9-]`. All IDs share one document-local, case-sensitive namespace. ID spelling
 does not encode kind: `fig-`, `tbl-`, `eq-`, and `code-` are neither reserved nor interpreted specially. IDs
 containing `.`, `_`, or `/`, empty IDs, and IDs longer than 128 characters are invalid. IDs are generated only when

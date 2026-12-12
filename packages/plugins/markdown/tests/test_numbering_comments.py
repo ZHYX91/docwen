@@ -19,6 +19,7 @@ from docwen_core.docx_parsing.numbering_index import NumberingIndex
 from docwen_plugin_markdown.to_docx.converter import MdToDocxConverter
 from docwen_plugin_markdown.to_docx.numbering_comments import (
     NUMBERING_REVIEW_TEXT,
+    NumberingPrefix,
     NumberingProvenance,
     add_numbering_review,
 )
@@ -44,6 +45,7 @@ def _convert(
     template_native=False,
     captions=False,
     auto_link=False,
+    markdown_link_mode="hyperlink",
     style_indent=False,
 ):
     template = Document()
@@ -111,7 +113,7 @@ def _convert(
         },
         config_values={
             "text": {"heading_numbering_render_mode": mode},
-            "link": {"non_embed_links": {"auto_link_bare_url": auto_link}},
+            "link": {"non_embed_links": {"auto_link_bare_url": auto_link, "markdown_mode": markdown_link_mode}},
             "template_fill": {
                 **({"gongwen_numbering_comments": enabled} if enabled is not None else {}),
                 **({"gongwen_numbering_text": text_enabled} if text_enabled is not None else {}),
@@ -325,10 +327,10 @@ def test_provenance_scope_collision_retains_authored_marker_like_text(monkeypatc
     monkeypatch.setattr(numbering_comments.secrets, "token_hex", lambda _size: next(tokens))
     literal = "DWNUM" + "a" * 48 + "X0Z"
     provenance = NumberingProvenance(f"# {literal}\n")
-    marker = provenance.mark("一、")
+    marker = provenance.mark("一、", literal)
     clean, prefixes, missing = provenance.prepare_source(f"# {marker}一、{literal}\n")
     assert clean == f"# 一、{literal}\n"
-    assert prefixes == ["一、"] and missing == 0
+    assert prefixes == [NumberingPrefix("一、", "一、")] and missing == 0
     assert provenance.strip_markers(marker + literal) == literal
 
 
@@ -385,7 +387,8 @@ def test_provenance_is_transformation_equivalent_for_custom_prefixes(format_stri
     transformed = process_markdown_links(marked, "", link_config=config, target_format="docx")
     clean, prefixes, missing = provenance.prepare_source(transformed)
     assert clean == control
-    assert len(prefixes) == 1 and prefixes[0]
+    assert len(prefixes) == 1 and prefixes[0].original
+    assert prefixes[0].projected and clean.endswith(f"{prefixes[0].projected}Main\n")
     assert missing == 0
 
 
@@ -427,6 +430,35 @@ def test_custom_prefix_boundaries_preserve_text_numbering_and_links(tmp_path, fo
     else:
         assert any(rel.target_ref == "https://example.com/1" for rel in document.part.rels.values())
     assert any(item.code == "MD2DOCX-NUMBERING-COMMENTS-UNANCHORED" for item in result.diagnostics) is not review
+
+
+@pytest.mark.parametrize("link_mode", ["hyperlink", "remove"])
+def test_navigation_preserves_authored_title_when_link_policy_rewrites_the_number_prefix(tmp_path, link_mode):
+    snapshot = repository_numbering_snapshot()
+    snapshot["numbering"]["add"]["schemes"]["custom"] = {
+        "name": "Custom",
+        "enabled": True,
+        "locales": ["*"],
+        "level_1": {"format": "[{1.arabic_half} Prefix](https://example.com) "},
+    }
+    registry = NumberingSchemeRegistry.from_config_snapshot(
+        snapshot, locale_path=PROJECT_ROOT / "i18n/locales/zh_CN.toml"
+    )
+    _, _, output_path = _convert(
+        tmp_path,
+        scheme="custom",
+        registry=registry,
+        markdown_link_mode=link_mode,
+        source="[[#1-prefix-main|Correct]] [[#main|Incorrect]]\n\n# 1 Prefix Main\n",
+    )
+    document = Document(str(output_path))
+    [link] = [item for item in document.element.iter(qn("w:hyperlink")) if item.get(qn("w:anchor"))]
+    assert "".join(text.text or "" for text in link.iter(qn("w:t"))) == "Correct"
+    heading = document.paragraphs[-1]
+    [bookmark] = list(heading._p.iter(qn("w:bookmarkStart")))
+    assert link.get(qn("w:anchor")) == bookmark.get(qn("w:name"))
+    expected = "1 Prefix 1 Prefix Main" if link_mode == "hyperlink" else "1 Prefix Main"
+    assert heading.text == expected
 
 
 @pytest.mark.parametrize("label,part", [("a", "footnotes"), ("endnote:a", "endnotes")])

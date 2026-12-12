@@ -29,6 +29,7 @@ from docwen_plugin_markdown._resolved_runtime_v4_evidence import (
     authored_inline_text,
     prove_resolved_occurrence_order,
 )
+from docwen_plugin_markdown.parsed_sources import sliced_text
 
 type RuntimeMarkerRoleV4 = Literal["target", "reference", "citation"]
 type RuntimeMarkerPayloadV4 = ResolvedDocumentTarget | ResolvedReference | ResolvedCitation
@@ -610,6 +611,7 @@ def _restore_children(
         output.extend(
             _restore_marker_text(
                 text,
+                original=restored,
                 key=key,
                 marker_map=marker_map,
                 marker_prefix=marker_prefix,
@@ -622,6 +624,7 @@ def _restore_children(
 def _restore_marker_text(
     text: str,
     *,
+    original: dict[str, Any],
     key: str,
     marker_map: dict[str, RuntimeMarkerV4],
     marker_prefix: str,
@@ -634,10 +637,10 @@ def _restore_marker_text(
         marker_start = text.find(marker_prefix, cursor)
         if marker_start < 0:
             if cursor < len(text):
-                output.append({"type": "text", key: text[cursor:]})
+                output.append(sliced_text(original, cursor))
             break
         if marker_start > cursor:
-            output.append({"type": "text", key: text[cursor:marker_start]})
+            output.append(sliced_text(original, cursor, marker_start))
         token = text[marker_start : marker_start + marker_length]
         marker = marker_map.get(token)
         if marker is None:
@@ -645,7 +648,11 @@ def _restore_marker_text(
         if token in found:
             raise ResolvedRuntimeV4Unsupported("AST contains a duplicated v4 source marker")
         found.add(token)
-        output.append(_marker_node(marker))
+        owner = sliced_text(original, marker_start, marker_start + marker_length)
+        item = _marker_node(marker)
+        if "_markdown_source" in owner:
+            item["_markdown_source"] = owner["_markdown_source"]
+        output.append(item)
         cursor = marker_start + marker_length
     return output
 
@@ -818,7 +825,7 @@ def _caption_content_children(
         raise ResolvedRuntimeV4Unsupported("caption AST kind prefix differs from its typed target")
     remainder = value[len(expected) :]
     if remainder:
-        output[first_text] = {"type": "text", key: remainder}
+        output[first_text] = sliced_text(output[first_text], len(expected))
     else:
         del output[first_text]
     _trim_edge_text(output)
@@ -832,7 +839,7 @@ def _trim_text_before(children: list[dict[str, Any]], marker_index: int) -> None
     key = "raw" if "raw" in children[index] else "text"
     value = str(children[index].get(key, "")).rstrip(" \t")
     if value:
-        children[index] = {"type": "text", key: value}
+        children[index] = sliced_text(children[index], 0, len(value))
     else:
         del children[index]
 
@@ -842,14 +849,14 @@ def _trim_edge_text(children: list[dict[str, Any]]) -> None:
         key = "raw" if "raw" in children[0] else "text"
         value = str(children[0].get(key, "")).lstrip(" \t")
         if value:
-            children[0] = {"type": "text", key: value}
+            children[0] = sliced_text(children[0], -len(value))
             break
         del children[0]
     while children and children[-1].get("type") == "text":
         key = "raw" if "raw" in children[-1] else "text"
         value = str(children[-1].get(key, "")).rstrip(" \t")
         if value:
-            children[-1] = {"type": "text", key: value}
+            children[-1] = sliced_text(children[-1], 0, len(value))
             break
         children.pop()
 

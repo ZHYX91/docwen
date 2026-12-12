@@ -76,19 +76,33 @@ def cleanup_qt_top_level_widgets() -> Iterator[None]:
     try:
         from PySide6.QtCore import QCoreApplication, QEvent
         from PySide6.QtWidgets import QApplication
+        from shiboken6 import createdByPython, isValid
+
+        from docwen_gui.main_window import MainWindow
     except Exception:
         return
     app = QApplication.instance()
     if not isinstance(app, QApplication):
         return
     for widget in list(app.topLevelWidgets()):
-        try:
-            widget.close()
-            widget.deleteLater()
-        except RuntimeError:
+        if not isValid(widget):
             continue
+        if isinstance(widget, MainWindow):
+            shutdown_main_window(widget)
+        else:
+            widget.close()
+        if isValid(widget):
+            widget.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
+    # Synthetic Python MIME payloads belong to the test that installed them.
+    # Release them while Python is alive, after all readers have closed. The
+    # native/offscreen clipboard can otherwise outlive the Python interpreter.
+    # Preserve native clipboard data; this fixture does not own that provider.
+    clipboard = app.clipboard()
+    mime = clipboard.mimeData()
+    if mime is not None and createdByPython(mime):
+        clipboard.clear()
 
 
 @pytest.fixture

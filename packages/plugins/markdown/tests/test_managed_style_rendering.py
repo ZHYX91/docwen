@@ -526,7 +526,7 @@ def test_hyperlink_break_fallback_relation_cleanup_and_outer_script_precedence(m
             FakeParagraph(part),
             "https://same.example",
             text="failure",
-            fallback_renderer=lambda _paragraph, _children: None,
+            inline_renderer=lambda _paragraph, _children: None,
         )
         assert (part.relationship_id in part.rels) is reused
 

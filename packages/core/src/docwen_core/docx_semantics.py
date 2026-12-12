@@ -44,11 +44,13 @@ from docwen_core.docx_parsing.document_semantics import (
     inspect_object_pairing_markers,
     inspect_object_target_markers,
 )
-from docwen_core.docx_parsing.table_extraction import DocxTableGeometryError, build_docx_table_semantic_grid
+from docwen_core.docx_parsing.table_extraction import MAX_DOCX_GRID_CELLS, DocxTableGeometryError, docx_table_layout
 from docwen_core.models.semantic_document import (
     SemanticBibliographyEntry,
     SemanticBibliographyFragment,
     SemanticBibliographyRun,
+    SemanticBlock,
+    SemanticBreak,
     SemanticCaption,
     SemanticCitationCluster,
     SemanticCitationItem,
@@ -65,6 +67,18 @@ from docwen_core.models.semantic_document import (
     is_portable_semantic_id,
     validate_semantic_document,
 )
+
+
+def _unsupported_neutral_content(node: object) -> SemanticDocumentValidationError:
+    return SemanticDocumentValidationError(
+        (
+            SemanticDiagnostic(
+                "error",
+                "semantic.docx.unsupported_content",
+                f"Dedicated neutral DOCX renderer cannot project {type(node).__name__}.",
+            ),
+        )
+    )
 
 
 class DocxSemanticRenderer:
@@ -88,7 +102,7 @@ class DocxSemanticRenderer:
             caption_sequence_identifier(sequence_scope, "table")
         self._sequence_scope = sequence_scope
 
-    def render_blocks(self, blocks: tuple[SemanticParagraph | SemanticTable, ...]) -> list[Any]:
+    def render_blocks(self, blocks: tuple[SemanticBlock, ...]) -> list[Any]:
         """Append validated neutral blocks and return their python-docx objects."""
 
         semantic_document = SemanticDocument(blocks=blocks)
@@ -100,19 +114,35 @@ class DocxSemanticRenderer:
         for block in blocks:
             if isinstance(block, SemanticParagraph):
                 rendered.append(self.render_paragraph(block))
-            else:
+            elif isinstance(block, SemanticTable):
                 rendered.extend(self.render_table(block))
+            else:
+                raise _unsupported_neutral_content(block)
         return rendered
 
     def render_paragraph(self, paragraph_data: SemanticParagraph) -> Any:
-        paragraph = self._document.add_paragraph()
+        return self._write_paragraph(self._document.add_paragraph(), paragraph_data)
+
+    def _write_paragraph(self, paragraph: Any, paragraph_data: SemanticParagraph) -> Any:
+        if paragraph_data.style:
+            paragraph.style = paragraph_data.style
+        elif paragraph_data.heading_level:
+            paragraph.style = f"Heading {paragraph_data.heading_level}"
         for inline in paragraph_data.inlines:
             if isinstance(inline, SemanticText):
-                paragraph.add_run(inline.value)
+                run = paragraph.add_run(inline.value, style=inline.style)
+                if inline.bold:
+                    run.bold = True
+                if inline.italic:
+                    run.italic = True
+            elif isinstance(inline, SemanticBreak):
+                paragraph.add_run().add_break()
             elif isinstance(inline, SemanticReference):
                 self.render_reference(paragraph, inline)
-            else:
+            elif isinstance(inline, SemanticCitationCluster):
                 self.render_citation(paragraph, inline)
+            else:
+                raise _unsupported_neutral_content(inline)
         return paragraph
 
     def render_caption(
@@ -261,10 +291,24 @@ class DocxSemanticRenderer:
         if diagnostics:
             raise SemanticDocumentValidationError(diagnostics)
 
+        if table_data.row_count * table_data.column_count > MAX_DOCX_GRID_CELLS:
+            raise SemanticDocumentValidationError(
+                (
+                    SemanticDiagnostic(
+                        "error",
+                        "semantic.docx.table.grid_budget_exceeded",
+                        f"Dense DOCX table creation exceeds {MAX_DOCX_GRID_CELLS} grid positions.",
+                    ),
+                )
+            )
         table = self._document.add_table(rows=table_data.row_count, cols=table_data.column_count)
         for cell_data in table_data.cells:
             anchor = table.cell(cell_data.row, cell_data.column)
-            anchor.text = cell_data.text
+            for i, block in enumerate(cell_data.blocks):
+                if not isinstance(block, SemanticParagraph):
+                    raise _unsupported_neutral_content(block)
+                paragraph = anchor.add_paragraph() if i else anchor.paragraphs[0]
+                self._write_paragraph(paragraph, block)
         for cell_data in table_data.cells:
             if cell_data.row_span == 1 and cell_data.column_span == 1:
                 continue
@@ -1858,35 +1902,41 @@ def _same_elements(actual: list[Any], expected: list[Any]) -> bool:
 def _import_table(element: Any, *, caption: SemanticCaption | None) -> SemanticTable:
     from docx.oxml.ns import qn
 
-    grid = build_docx_table_semantic_grid(
-        element,
-        cell_text_resolver=lambda cell, _row, _column: "".join(text.text or "" for text in cell.iter(qn("w:t"))),
-    )
+    layout = docx_table_layout(element)
     metadata = extract_semantic_table_metadata(element, default_first_row=False)
     cells: list[SemanticTableCell] = []
-    for row in grid:
-        for cell in row:
-            if cell.is_covered:
-                continue
-            role = _role_for_position(
-                cell.row,
-                cell.col,
-                header_rows=metadata.header_rows,
-                header_columns=metadata.header_columns,
+    for cell in layout.anchors_for_headers(metadata.header_columns):
+        blocks: list[SemanticBlock] = []
+        if cell.element is not None:
+            # The dedicated neutral importer reads visible paragraph text only.
+            # Walk the cell once: nested paragraphs (e.g. a text box) must not
+            # be read once as descendants and a second time as paragraphs.
+            para_tag, text_tag, tab_tag = qn("w:p"), qn("w:t"), qn("w:tab")
+            parts: list[list[str]] = []
+            for item in cell.element.iter(para_tag, text_tag, tab_tag, qn("w:br"), qn("w:cr")):
+                if item.tag == para_tag:
+                    parts.append([])
+                elif parts:
+                    parts[-1].append(
+                        (item.text or "") if item.tag == text_tag else "\t" if item.tag == tab_tag else "\n"
+                    )
+            blocks.extend(SemanticParagraph((SemanticText("".join(part)),)) for part in parts)
+        role = _role_for_position(
+            cell.row, cell.column, header_rows=metadata.header_rows, header_columns=metadata.header_columns
+        )
+        cells.append(
+            SemanticTableCell(
+                row=cell.row,
+                column=cell.column,
+                blocks=tuple(blocks),
+                role=role,  # type: ignore[arg-type]
+                row_span=cell.row_span,
+                column_span=cell.column_span,
             )
-            cells.append(
-                SemanticTableCell(
-                    row=cell.row,
-                    column=cell.col,
-                    text=cell.anchor_text,
-                    role=role,  # type: ignore[arg-type]
-                    row_span=cell.rowspan,
-                    column_span=cell.colspan,
-                )
-            )
+        )
     return SemanticTable(
-        row_count=len(grid),
-        column_count=len(grid[0]),
+        row_count=layout.row_count,
+        column_count=layout.column_count,
         cells=tuple(cells),
         repeat_header=metadata.repeat_header,  # type: ignore[arg-type]
         caption=caption,

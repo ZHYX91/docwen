@@ -18,9 +18,13 @@ from typing import TYPE_CHECKING, cast
 from docwen_plugin_markdown.manifest import build_manifest
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from docwen_core.markdown_analysis import MarkdownAnalysis, MarkdownSource
     from docwen_core.models.manifest import PluginManifest
     from docwen_core.models.result import ConversionResult
     from docwen_core.protocols.execution_context import DocumentStyleConverterContext, PluginExecutionContext
+    from docwen_core.text.heading_numbering import HeadingCleanupRules
 
 
 class MarkdownPlugin:
@@ -50,6 +54,31 @@ class MarkdownPlugin:
         if self._manifest is None:
             self._manifest = build_manifest()
         return self._manifest
+
+    @staticmethod
+    def analyze_markdown(
+        source: MarkdownSource,
+        *,
+        options: Mapping[str, object],
+        config: object,
+        template_bytes: bytes,
+        cancellation_check: Callable[[], None] | None = None,
+        numbering_registry: object = None,
+        heading_cleanup_rules: HeadingCleanupRules = (),
+        locale: str = "",
+    ) -> MarkdownAnalysis:
+        from docwen_plugin_markdown.to_docx.analysis import analyze_markdown
+
+        return analyze_markdown(
+            source,
+            options=options,
+            config=config,
+            template_bytes=template_bytes,
+            cancellation_check=cancellation_check,
+            numbering_registry=numbering_registry,
+            heading_cleanup_rules=heading_cleanup_rules,
+            locale=locale,
+        )
 
     def can_handle(self, source_format: str, target_format: str, action_name: str = "") -> bool:
         return self.manifest.declares_route(source_format, target_format, action_name)

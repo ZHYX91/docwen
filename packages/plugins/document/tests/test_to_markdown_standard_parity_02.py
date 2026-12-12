@@ -300,9 +300,9 @@ def test_docx_to_md_convert_indents_extra_indent_table_after_list(tmp_path):
     assert "  | --- |" in content
 
 
-def test_sdt_internal_list_context_indents_continuation_and_table():
+def test_sdt_internal_list_context_indents_continuation_and_table(tmp_path):
     """List context inside one SDT content block applies to continuation paragraphs and tables."""
-    from docwen_core.docx_parsing.list_processing import ListCounterManager
+    from ._to_markdown_standard_parity_support import _convert_document_fixture_to_markdown
 
     doc = Document()
     list_para = doc.add_paragraph("parent item")
@@ -325,27 +325,10 @@ def test_sdt_internal_list_context_indents_continuation_and_table():
     sdt_content.append(continuation._element)
     sdt_content.append(table._tbl)
 
-    level = MagicMock()
-    level.num_fmt = "bullet"
-    numbering_index = MagicMock()
-    numbering_index.lookup.return_value = level
-    numbering_index.lookup_by_style_id.return_value = None
-
-    para_by_element = {
-        id(list_para._element): list_para,
-        id(continuation._element): continuation,
-        id(table.cell(0, 0).paragraphs[0]._element): table.cell(0, 0).paragraphs[0],
-    }
-    converter = DocxToMarkdownConverter()
-    converter._list_indent_spaces = 2
-    lines, _stats = converter._process_sdt(
-        sdt_content,
-        para_by_element=para_by_element,
-        numbering_index=numbering_index,
-        list_counter=ListCounterManager(),
-    )
-
-    output = "\n".join(lines)
+    control = OxmlElement("w:sdt")
+    control.append(sdt_content)
+    doc._element.body.insert(0, control)
+    output = _convert_document_fixture_to_markdown(tmp_path, doc, request_id="sdt-list-context")
     assert "- parent item" in output
     assert "  continued block" in output
     assert "  | sdt cell |" in output

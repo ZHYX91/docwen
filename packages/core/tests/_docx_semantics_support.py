@@ -50,7 +50,7 @@ def _targetless_table() -> SemanticTable:
     return SemanticTable(
         row_count=1,
         column_count=1,
-        cells=(SemanticTableCell(0, 0, "value"),),
+        cells=(SemanticTableCell.from_text(0, 0, "value"),),
         caption=SemanticCaption(
             kind="table",
             target_id=None,
@@ -65,7 +65,7 @@ def _targeted_table(target_id: str = "tbl-sales") -> SemanticTable:
     return SemanticTable(
         row_count=1,
         column_count=1,
-        cells=(SemanticTableCell(0, 0, "value"),),
+        cells=(SemanticTableCell.from_text(0, 0, "value"),),
         caption=SemanticCaption(
             kind="table",
             target_id=target_id,

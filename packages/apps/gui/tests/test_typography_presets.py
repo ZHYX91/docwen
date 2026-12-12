@@ -207,7 +207,7 @@ def test_batch_status_pulse_returns_to_semantic_font_size(qapp) -> None:
     "filename", ["27-markdown.markdown", "very_long_filename_for_status_balance_review_document_v3.docx"]
 )
 def test_batch_entry_wraps_before_name_and_badge_collide(qapp, preset, filename) -> None:
-    from PySide6.QtWidgets import QListWidget, QListWidgetItem
+    from PySide6.QtWidgets import QScrollArea
 
     from docwen_gui.styles.theme_manager import ThemeManager
     from docwen_gui.view_models.batch_list_vm import BatchFileEntry
@@ -226,12 +226,11 @@ def test_batch_entry_wraps_before_name_and_badge_collide(qapp, preset, filename)
         status="completed",
         output_path="very_long_filename_for_status_balance_review_document_v3.md",
     )
-    list_widget = QListWidget()
+    list_widget = QScrollArea()
     list_widget.resize(400, 600)
-    item = QListWidgetItem(list_widget)
     widget = BatchEntryItemWidget(entry)
-    list_widget.setItemWidget(item, widget)
-    widget.bind_list_item(list_widget, item)
+    list_widget.setWidgetResizable(True)
+    list_widget.setWidget(widget)
     list_widget.show()
     try:
         for _ in range(3):
@@ -243,7 +242,7 @@ def test_batch_entry_wraps_before_name_and_badge_collide(qapp, preset, filename)
         assert widget.info_badge.heightForWidth(widget.info_badge.width()) <= widget.info_badge.height()
         item_layout = widget.layout()
         assert item_layout is not None
-        assert item.sizeHint().height() >= item_layout.totalHeightForWidth(list_widget.viewport().width())
+        assert widget.minimumHeight() >= item_layout.totalHeightForWidth(list_widget.viewport().width())
     finally:
         list_widget.close()
         ThemeManager.reset_instance()
@@ -253,7 +252,7 @@ def test_batch_entry_wraps_before_name_and_badge_collide(qapp, preset, filename)
 @pytest.mark.parametrize("status", ["pending", "failed"])
 def test_themed_batch_details_fit_inside_the_actual_list_item(qapp, qtbot, preset, status) -> None:
     from PySide6.QtCore import QPoint
-    from PySide6.QtWidgets import QListWidget, QListWidgetItem
+    from PySide6.QtWidgets import QScrollArea
 
     from docwen_gui.styles.theme_manager import ThemeManager
     from docwen_gui.view_models.batch_list_vm import BatchFileEntry
@@ -274,15 +273,13 @@ def test_themed_batch_details_fit_inside_the_actual_list_item(qapp, qtbot, prese
         warning_message=detail_text if status == "pending" else "",
         error_message=detail_text if status == "failed" else "",
     )
-    list_widget = QListWidget()
+    list_widget = QScrollArea()
     qtbot.addWidget(list_widget)
     list_widget.setObjectName("batchListWidget")
-    list_widget.setSpacing(4)
     list_widget.resize(390, 700)
-    item = QListWidgetItem(list_widget)
     widget = BatchEntryItemWidget(entry)
-    list_widget.setItemWidget(item, widget)
-    widget.bind_list_item(list_widget, item)
+    list_widget.setWidgetResizable(True)
+    list_widget.setWidget(widget)
     widget.set_interaction_state(selected=True, current=True)
     list_widget.show()
     try:
