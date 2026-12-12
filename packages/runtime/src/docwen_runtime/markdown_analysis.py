@@ -22,6 +22,7 @@ from docwen_core.models.file_ref import MANAGED_INPUT_SHA256_METADATA_KEY, MANAG
 from docwen_core.models.request import POSTPROCESS_PROOFREAD_OPTION, ConversionRequest
 from docwen_runtime._execution_context import _RuntimeReadOnlyConfigView
 from docwen_runtime.config import build_heading_cleanup_rules
+from docwen_runtime.config.task_language import configured_output_locale
 from docwen_runtime.templates import TemplateRegistry
 
 if TYPE_CHECKING:
@@ -105,6 +106,7 @@ def _analyze(
             options=options,
             template_bytes=template,
             config=config,
+            locale=configured_output_locale(snapshot),
             numbering_registry=numbering_registry.with_config_snapshot(snapshot, locale=options.get("locale")),
             heading_cleanup_rules=build_heading_cleanup_rules(snapshot),
             cancellation_check=cancellation_check,

@@ -31,14 +31,16 @@ from docwen_runtime.templates import TemplateRegistry, TemplateStateStore
 pytestmark = pytest.mark.contract
 
 
-def _analyze(source, *, options, config, template_bytes, numbering_registry, **kwargs):
+def _analyze(source, *, options, config, template_bytes, numbering_registry, locale, **kwargs):
     return build_analysis(
         source,
         extensions=resolve_input_extensions(options["markdown_extensions"], config),
         consumption=Consumption(
             options["template_name"],
             hashlib.sha256(template_bytes).hexdigest(),
-            hashlib.sha256(str(numbering_registry.list_schemes()).encode()).hexdigest(),
+            hashlib.sha256(
+                str((options.get("locale", locale), numbering_registry.list_schemes())).encode()
+            ).hexdigest(),
         ),
         occurrences=(),
     )
@@ -123,6 +125,19 @@ def scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         source=source,
         analysis=analysis,
     )
+
+
+def test_bound_analysis_tracks_inherited_output_locale_only_when_used(scenario):
+    conversion = scenario.request.config_snapshot["conversion"]
+    explicit = {**scenario.options, "locale": "en_US"}
+    original = scenario.port.analyze(scenario.source, options=explicit)
+    assert "locale" not in scenario.options
+    conversion["output_locale"] = "en_US"
+    inherited = scenario.port.analyze(scenario.source, options=scenario.options)
+    assert inherited.sha256 != scenario.analysis.sha256
+    assert scenario.port.analyze(scenario.source, options=explicit).sha256 == original.sha256
+    with pytest.raises(MarkdownAnalysisError, match="markdown_analysis_changed"):
+        scenario.prepare()
 
 
 def test_empty_source_and_frozen_template(scenario):
