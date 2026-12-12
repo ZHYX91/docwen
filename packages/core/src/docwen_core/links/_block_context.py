@@ -163,9 +163,16 @@ class MarkdownBlockLine:
     paragraph_continuation: bool = False
 
 
-def _starts_fenced_code(line: str) -> bool:
+def code_fence_marker(line: str) -> str:
     match = _FENCED_CODE_START.match(line)
-    return bool(match and (match.group(1)[0] == "~" or "`" not in match.group(2)))
+    if match and (match.group(1)[0] == "~" or "`" not in match.group(2)):
+        return match.group(1)
+    return ""
+
+
+def closes_code_fence(line: str, marker: str) -> bool:
+    closing = re.match(r"^ {0,3}(`{3,}|~{3,})[ \t]*(?:\r\n|\r|\n)?$", line)
+    return bool(closing and closing.group(1)[0] == marker[0] and len(closing.group(1)) >= len(marker))
 
 
 def _list_interrupts_paragraph(match: re.Match[str], line: str) -> bool:
@@ -263,7 +270,7 @@ class MarkdownBlockContext:
                     child = line[quote.end() :].rstrip("\r\n")
                     requires_marker = (
                         _is_markdown_blank_line(child)
-                        or _starts_fenced_code(child)
+                        or bool(code_fence_marker(child))
                         or _indent_end(child, 0, 4) is not None
                     )
                     active.append(self._new_container("quote", 0, requires_marker=requires_marker))
@@ -315,7 +322,7 @@ class MarkdownBlockContext:
             kind = "setext_heading"
         elif THEMATIC_BREAK_RE.fullmatch(content):
             kind = "thematic_break"
-        elif _starts_fenced_code(content):
+        elif code_fence_marker(content):
             kind = "fenced_code"
         elif html_block_mode(content, allow_type7=not paragraph_continuation) is not None:
             kind = "html_block"
@@ -342,7 +349,7 @@ class MarkdownBlockContext:
         # number; an unmarked quote ATX line remains in that quote's child parse.
         return bool(
             THEMATIC_BREAK_RE.fullmatch(line)
-            or _starts_fenced_code(line)
+            or code_fence_marker(line)
             or _LIST.match(line)
             or html_block_mode(line, allow_type7=False) is not None
             or (

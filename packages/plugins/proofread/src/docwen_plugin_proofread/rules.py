@@ -90,12 +90,12 @@ PROOFREAD_OPTIONS_SCHEMA: dict = {
         "skip_code_blocks": {
             "type": "boolean",
             "default": True,
-            "description": "Skip code-like DOCX paragraphs during proofreading",
+            "description": "Skip Markdown code blocks and code-like DOCX paragraphs",
         },
         "skip_quote_blocks": {
             "type": "boolean",
             "default": False,
-            "description": "Skip quote-like DOCX paragraphs during proofreading",
+            "description": "Skip Markdown block quotes and quote-like DOCX paragraphs",
         },
     },
     "required": [],

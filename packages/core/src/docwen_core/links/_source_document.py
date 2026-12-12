@@ -9,12 +9,16 @@ from __future__ import annotations
 
 import html
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
 from docwen_core.links._block_context import (
     SETEXT_HEADING_RE,
     MarkdownBlockContext,
     MarkdownBlockLine,
+    closes_code_fence,
+    code_fence_marker,
+    markdown_source_lines,
     match_atx_heading,
 )
 from docwen_core.links._markdown_inline import (
@@ -35,14 +39,47 @@ def markdown_source_projection(
     source: str,
     *,
     inline_literals: bool = True,
+    skip_code_blocks: bool = True,
+    skip_quote_blocks: bool = False,
     structural_tables: bool = False,
     extended_headings: bool = False,
 ) -> str:
     """Hide block/inline literals, comments, YAML and parsed link metadata."""
-    _front_matter_end, owners = _full_document_owners(
+    front_matter_end, owners = _full_document_owners(
         source, structural_tables=structural_tables, extended_headings=extended_headings
     )
-    return _project_owners(source, owners, inline_literals=inline_literals)
+    projected = _project_owners(source, owners, inline_literals=inline_literals)
+    if skip_code_blocks and not skip_quote_blocks:
+        return projected
+
+    # Use the final block inventory, including comment ownership and container
+    # exits. Expose only payload, never a fence's info string or delimiters.
+    chars = list(projected)
+    marker = ""
+    for start, end, block, row in _context_rows(
+        source,
+        owners,
+        front_matter_end=front_matter_end,
+        extended_headings=extended_headings,
+        physical_lines=True,
+    ):
+        if row.block_kind == "fenced_code":
+            marker = code_fence_marker(row.content)
+        if skip_quote_blocks and any(container.kind == "quote" for container in row.containers):
+            chars[start:end] = _blank(source[start:end])
+        elif (
+            not skip_code_blocks
+            and block is not None
+            and (
+                row.block_kind == "indented_code"
+                or (marker and block.start < start and not closes_code_fence(row.content, marker))
+            )
+        ):
+            payload = start + row.content_start
+            chars[payload:end] = source[payload:end]
+        if block is None or end >= block.end:
+            marker = ""
+    return "".join(chars)
 
 
 def _full_document_owners(
@@ -83,18 +120,40 @@ def _context_lines(
     extended_headings: bool,
     context: MarkdownBlockContext | None = None,
 ) -> list[MarkdownBlockLine]:
+    return [
+        row
+        for _, _, _, row in _context_rows(
+            source,
+            owners,
+            front_matter_end=front_matter_end,
+            extended_headings=extended_headings,
+            context=context,
+            physical_lines=False,
+        )
+    ]
+
+
+def _context_rows(
+    source: str,
+    owners: list[MarkdownInlineSourceOwner],
+    *,
+    front_matter_end: int,
+    extended_headings: bool,
+    physical_lines: bool,
+    context: MarkdownBlockContext | None = None,
+) -> Iterator[tuple[int, int, MarkdownInlineSourceOwner | None, MarkdownBlockLine]]:
     grammar = list(source)
     for owner in owners:
         if owner.kind == "comment":
             grammar[owner.start : owner.end] = _blank(source[owner.start : owner.end])
     grammar[:front_matter_end] = _blank(source[:front_matter_end])
     blocks = [owner for owner in owners if owner.kind == "block"]
-    rows: list[MarkdownBlockLine] = []
     if context is None:
         context = MarkdownBlockContext(extended_headings=extended_headings)
     block_index = 0
     offset = 0
-    for line in "".join(grammar).splitlines(keepends=True):
+    text = "".join(grammar)
+    for line in markdown_source_lines(text) if physical_lines else text.splitlines(keepends=True):
         bom = int(offset == 0 and source.startswith("\ufeff"))
         probe = offset + bom
         while block_index < len(blocks) and blocks[block_index].end <= probe:
@@ -115,9 +174,8 @@ def _context_lines(
                 row = replace(row, block_kind="math_block", paragraph_continuation=False)
             elif row.block_kind not in {"fenced_code", "html_block", "indented_code", "literal", "blank"}:
                 row = replace(row, block_kind="literal", paragraph_continuation=False)
-        rows.append(replace(row, content_start=row.content_start + bom))
+        yield offset, offset + len(line), block, replace(row, content_start=row.content_start + bom)
         offset += len(line)
-    return rows
 
 
 @dataclass(frozen=True, slots=True)

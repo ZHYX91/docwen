@@ -1,8 +1,9 @@
-"""Existing-DOCX admission and cancellation through the composed Machine service."""
+"""Proofread admission and execution through the composed Machine service."""
 
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from docx import Document
 from docwen_application.controller import ApplicationController
 from docwen_application.conversion_contracts import (
     DOCX_MEDIA_TYPE,
+    MARKDOWN_MEDIA_TYPE,
     ConversionPlanRequest,
     ConversionServiceError,
     LocalInputHandle,
@@ -203,3 +205,38 @@ def test_tall_merged_docx_produces_one_exact_comment_without_changing_source(mac
     assert len(starts) == 1
     assert starts[0].getnext().text == "１"
     assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"), [({}, [0, 6]), ({"skip_code_blocks": False, "skip_quote_blocks": True}, [3, 6])]
+)
+def test_machine_markdown_skip_options_control_delivered_report(machine, tmp_path, options, expected):
+    service, config = machine
+    # Machine freezes its advertised defaults even when local preferences differ.
+    assert config.set_many({"proofread.skip.code_blocks": False, "proofread.skip.quote_blocks": True})
+    source = tmp_path / "source.md"
+    data = "> １\n\n~~~\n１\n~~~\n\n１".encode()
+    source.write_bytes(data)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    handle = LocalInputHandle(
+        "doc",
+        str(source),
+        MARKDOWN_MEDIA_TYPE,
+        len(data),
+        hashlib.sha256(data).hexdigest(),
+        "document",
+        "source",
+        source.name,
+    )
+    plan = service.plan(
+        ConversionPlanRequest("validate.markdown", (handle,), StagingOutputTarget(str(staging)), options)
+    )
+    assert plan.effective_options["skip_code_blocks"] is options.get("skip_code_blocks", True)
+    assert plan.effective_options["skip_quote_blocks"] is options.get("skip_quote_blocks", False)
+    outcome = service.execute_accepted(service.accept(plan.plan_id))
+    assert outcome.state == "completed" and outcome.bundle is not None
+    [artifact] = outcome.bundle.artifacts
+    report = json.loads((staging / artifact.locator).read_bytes())
+    assert [issue["range"]["start"]["line"] for issue in report["issues"] if issue["matched_text"] == "１"] == expected
+    assert source.read_bytes() == data

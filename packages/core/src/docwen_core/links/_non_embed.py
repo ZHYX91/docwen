@@ -14,6 +14,8 @@ from urllib.parse import quote, unquote, urlsplit
 
 from docwen_core.links._block_context import (
     MarkdownBlockContext,
+    closes_code_fence,
+    code_fence_marker,
     html_block_mode,
     markdown_source_lines,
 )
@@ -349,13 +351,13 @@ def _split_fenced_code_blocks(
                     literal_containers = source_line.containers
                     buffer.append(line)
                     continue
-            match = re.match(r"^ {0,3}(`{3,}|~{3,})([^\r\n]*)", block_line)
-            if match and (match.group(1)[0] == "~" or "`" not in match.group(2)):
+            marker = code_fence_marker(block_line)
+            if marker:
                 if buffer:
                     segments.append(("".join(buffer), False))
                     buffer = []
                 in_fence = True
-                fence = match.group(1)
+                fence = marker
                 literal_containers = source_line.containers
                 buffer.append(line)
                 continue
@@ -369,11 +371,7 @@ def _split_fenced_code_blocks(
             continue
 
         buffer.append(line)
-        closing = re.match(
-            r"^ {0,3}(`{3,}|~{3,})[ \t]*(?:\r\n|\r|\n)?$",
-            block_line,
-        )
-        if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
+        if closes_code_fence(block_line, fence):
             segments.append(("".join(buffer), True))
             buffer = []
             in_fence = False

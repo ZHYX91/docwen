@@ -65,6 +65,7 @@ class MarkdownValidator:
             DIAGNOSTIC_OK,
             DIAGNOSTIC_SKIPPED,
         )
+        from docwen_plugin_proofread.skip_policy import resolve_skip_options
         from docwen_plugin_proofread.text_validator import TextValidator, rule_key
 
         task_id = context.request.request_id
@@ -122,8 +123,13 @@ class MarkdownValidator:
 
         # ── Sanitize Markdown ──────────────────────────────────────────
         extensions = resolve_markdown_extensions(context.request.options, context.config, direction="input")
+        skip = resolve_skip_options(context)
         sanitized = _sanitize_markdown(
-            text, structural_tables=extensions.structural_tables, extended_headings=extensions.extended_headings
+            text,
+            skip_code_blocks=skip.code_blocks,
+            skip_quote_blocks=skip.quote_blocks,
+            structural_tables=extensions.structural_tables,
+            extended_headings=extensions.extended_headings,
         )
         context.logger.info(f"Sanitized MD: original {len(text)} chars → {len(sanitized.sanitized_text)} chars")
 
@@ -295,15 +301,26 @@ def _build_report_issue(sanitized: _SanitizedMarkdown, error: TextError, issue_r
 
 
 def _sanitize_markdown(
-    text: str, *, structural_tables: bool = False, extended_headings: bool = False
+    text: str,
+    *,
+    skip_code_blocks: bool = True,
+    skip_quote_blocks: bool = False,
+    structural_tables: bool = False,
+    extended_headings: bool = False,
 ) -> _SanitizedMarkdown:
-    """Remove code blocks, YAML frontmatter, and inline code/links from *text*.
+    """Mask excluded blocks, YAML frontmatter and inline literals in *text*.
 
     Keeps newlines so line numbers stay correct.
     """
     text = text or ""
     chars = list(
-        markdown_source_projection(text, structural_tables=structural_tables, extended_headings=extended_headings)
+        markdown_source_projection(
+            text,
+            skip_code_blocks=skip_code_blocks,
+            skip_quote_blocks=skip_quote_blocks,
+            structural_tables=structural_tables,
+            extended_headings=extended_headings,
+        )
     )
     _blank_markdown_escaped_pairing_symbols(chars, text)
 

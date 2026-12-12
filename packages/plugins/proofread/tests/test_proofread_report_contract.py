@@ -416,3 +416,75 @@ def test_proofread_uses_the_frozen_heading_dialect_for_code_ownership(
         }
     assert report["source"]["content_sha256"] == sha256(raw).hexdigest()
     assert source.read_bytes() == raw
+
+
+@pytest.mark.parametrize(
+    ("options", "config", "lines"),
+    [
+        ({}, {}, [4, 5, 15]),
+        ({"skip_code_blocks": False}, {}, [4, 5, 8, 11, 14, 15]),
+        ({"skip_quote_blocks": True}, {}, [15]),
+        ({}, {"code_blocks": False, "quote_blocks": True}, [11, 14, 15]),
+        (
+            {"skip_code_blocks": True, "skip_quote_blocks": False},
+            {"code_blocks": False, "quote_blocks": True},
+            [4, 5, 15],
+        ),
+    ],
+)
+def test_markdown_report_uses_skip_policy_in_original_coordinates(tmp_path: Path, options, config, lines) -> None:
+    from docwen_core.models.proofread import ProofreadRules
+    from docwen_plugin_proofread.md_validator import MarkdownValidator
+
+    rows = [
+        "\ufeff---",
+        "name: 己",
+        "---",
+        "",
+        "> 😀己",
+        "lazy己",
+        "",
+        "- > ~~~己",
+        "  > 己",
+        "  > ~~~",
+        "~~~己",
+        "> 己",
+        "~~~",
+        "",
+        "\t己",
+        "😀己 `己` [link](己) %%己%%",
+    ]
+    text = "\r\n".join(rows)
+    source = tmp_path / "skip.md"
+    source.write_bytes(text.encode("utf-8"))
+    result = MarkdownValidator().convert(
+        _context(
+            source,
+            tmp_path,
+            options=options,
+            config_values={"proofread": {"skip": config}},
+            proofread_rules=ProofreadRules(typos_map={"已": ("己",)}),
+        )
+    )
+    assert result.success
+    issues = [issue for issue in _read_report(result)["issues"] if issue["rule_key"] == "typo"]
+    assert [issue["range"]["start"]["line"] for issue in issues] == lines
+    for issue, line in zip(issues, lines, strict=True):
+        column = rows[line].index("己")
+        offset = sum(len(row) + 2 for row in rows[:line]) + column
+        assert issue["range"] == {
+            "start": {"offset": offset, "line": line, "column": column},
+            "end": {"offset": offset + 1, "line": line, "column": column + 1},
+        }
+        assert issue["matched_text"] == "己"
+
+
+def test_markdown_code_inclusion_keeps_other_literals_and_quote_exits_separate() -> None:
+    from docwen_plugin_proofread.md_validator import _sanitize_markdown
+
+    text = "> ```\n> hidden\noutside\n\n<pre>\nhidden\n</pre>\n\n````info\nx\u2028>visible\n```\n"
+    projection = _sanitize_markdown(text, skip_code_blocks=False, skip_quote_blocks=True).sanitized_text
+    assert len(projection) == len(text)
+    assert "hidden" not in projection and "info" not in projection
+    assert "outside" in projection
+    assert projection.endswith("x\u2028>visible\n```\n")
