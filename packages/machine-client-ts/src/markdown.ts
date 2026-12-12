@@ -280,7 +280,7 @@ function checkDestination(
   } else {
     // Definition ranges include the physical first line's quote and list markers.
     const opening = containers.exec(prefix)![0];
-    const match = /^\[((?:[^\[\]\\]|\\.)*)\]:[ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.exec(prefix.slice(opening.length));
+    const match = /^\[((?:[^\[\]\\]|\\[^\r\n])*)\]:[ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.exec(prefix.slice(opening.length));
     requireThat(match);
     label = referenceKey(match[1]!, context, quoteCount(opening));
   }
@@ -311,7 +311,7 @@ function validateToken(
     requireThat(token.startsWith(prefix) && token.endsWith("]]") && destination.end <= end &&
       destination.start === skipSpace(text, start, end) && !coreSpace.test(text[destination.end - 1]!) &&
       !item.target.startsWith("#") &&
-      /^(?:[^|\]\\]|\\(?!\|).)+$/u.test(item.target) &&
+      /^(?:[^|\]\\]|\\(?!\|)[^\r\n])+$/u.test(item.target) &&
       text.slice(destination.start, destination.end) === item.target);
     const tail = text.slice(skipSpace(text, destination.end, end), end);
     requireThat(!tail || tail.startsWith("|") || tail.startsWith("\\|"));

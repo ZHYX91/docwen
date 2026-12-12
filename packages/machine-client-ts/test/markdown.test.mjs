@@ -204,6 +204,7 @@ test("a definition cannot cover another request even if every digest matches", a
 for (const [prefix, name, kind] of [
   ["![[", "pic.png", "image"], ["[[", "Note", "wiki_navigation"], ["![[", "A B", "wiki_embed"],
   ["[[", "\ufeffnote", "wiki_navigation"],
+  ["[[", "a\\\u2028b", "wiki_navigation"], ["[[", "a\\\u2029b", "wiki_navigation"],
 ]) {
   test("Wiki target excludes exactly the Core whitespace around " + kind, async () => {
     for (const [before, after, alias] of [
@@ -614,5 +615,13 @@ test("zero-width lazy evidence must use an unsigned integer token", async () => 
   for (const value of ["-0", "0.0", "0e0"]) {
     const bytes = Buffer.from(JSON.stringify(report).replace('"reference_prefixes":[0]', '"reference_prefixes":[' + value + ']'));
     await assert.rejects(parse(bytes), MarkdownError);
+  }
+});
+
+test("escaped Unicode separators in Core labels are not physical line breaks", async () => {
+  for (const separator of ["\u2028", "\u2029"]) {
+    const definition = "[a\\" + separator + "b]: img.png";
+    const { parse } = await projection("", "![x][a\\ b]", "\n\n" + definition, definition, "img.png", [], []);
+    assert.equal((await parse()).requests[0].target, "img.png");
   }
 });
