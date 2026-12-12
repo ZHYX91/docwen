@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urljoin, urlparse
 from urllib.request import url2pathname
 
+from docwen_core.errors import CancellationRequested
 from docwen_core.text.placeholders import placeholder_namespace, restore_placeholders
 from docwen_plugin_markup.web_archive.mime_structure import parse_mhtml_structure
 from docwen_plugin_markup.web_archive.resource_identity import (
@@ -110,6 +111,8 @@ class HtmlToMarkdownConverter:
 
         try:
             md_content, stats, aux_artifacts = self._convert(context, input_path, source)
+        except CancellationRequested:
+            raise
         except Exception as exc:
             context.logger.error(f"{source.upper()}→MD conversion failed: {exc}")
             from docwen_core.models.result import ConversionErrorInfo
