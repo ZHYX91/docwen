@@ -228,3 +228,32 @@ for (const [mark, definition, target, valid] of [
     else await assert.rejects(parse(), MarkdownError);
   });
 }
+
+for (const quote of ["> ", "> > "]) {
+  for (const newline of ["\n", "\r\n"]) {
+    test("continued inline destination retains block quote offsets " + JSON.stringify([quote, newline]), async () => {
+      const target = "a.png";
+      const mark = "![a](" + newline + quote + (newline.length === 1 ? target : "<a.png>") + ")";
+      const text = quote + mark;
+      const { report, parse } = await example([text]);
+      const start = text.indexOf(target);
+      report.requests = [{
+        id: "r1", segment_id: "s1", kind: "image", syntax: "inline",
+        token_sha256: sha256(mark), range: span(quote.length, text.length),
+        target_range: span(start, start + target.length), target,
+      }];
+      assert.equal((await parse()).requests[0].target, target);
+    });
+  }
+}
+
+test("Wiki image extensions use lowercase rather than Unicode case folding", async () => {
+  const target = "Teſt.ſvg";
+  const mark = "![[" + target + "]]";
+  const { report, parse } = await example([mark]);
+  report.requests = [{
+    id: "r1", segment_id: "s1", kind: "wiki_embed", syntax: "wiki", token_sha256: sha256(mark),
+    range: span(0, mark.length), target_range: span(3, mark.length - 2), target,
+  }];
+  assert.equal((await parse()).requests[0].kind, "wiki_embed");
+});

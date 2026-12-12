@@ -35,7 +35,12 @@ for (const { role } of resolvedPlan.params.inputs) {
     const { inputs } = request.params;
     for (const item of inputs) item.size_bytes = 8 * 1024 * 1024;
     validateRequest(request, "2.0", resolved);
-    inputs.find(item => item.role === role).size_bytes++;
+    const selected = inputs.find(item => item.role === role);
+    selected.size_bytes++;
+    assert.throws(() => validateRequest(request, "2.0", resolved));
+    selected.size_bytes = 1;
+    validateRequest(request, "2.0", resolved);
+    selected.size_bytes = 0;
     assert.throws(() => validateRequest(request, "2.0", resolved));
   });
 }

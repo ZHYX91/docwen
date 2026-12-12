@@ -173,7 +173,8 @@ function checkDestination(text: string, destination: Span, outer: Span, inline: 
   requireThat(start >= outer.start && end <= limit);
   const prefix = text.slice(outer.start, start);
   if (inline) {
-    requireThat(/\]\([ \t\r\n]*$/u.test(prefix));
+    // Core retains the original offsets of a continued block quote.
+    requireThat(/\]\([ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.test(prefix));
   } else {
     // Reference destinations may continue on the next quoted line.
     let separator = prefix.indexOf("]:");
@@ -208,7 +209,7 @@ function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, 
     if (navigation) {
       requireThat(text[mark.start - 1] !== "!" || escaped(text, mark.start - 1));
     } else {
-      const image = /\.(?:png|jpe?g|gif|bmp|svg|webp|ico)$/iu.test(item.target.split(/[?#]/u, 1)[0]!);
+      const image = /\.(?:png|jpe?g|gif|bmp|svg|webp|ico)$/u.test(item.target.split(/[?#]/u, 1)[0]!.toLowerCase());
       requireThat(image === (item.kind === "image"));
     }
   } else {

@@ -110,7 +110,7 @@ export function validateInputs(value: unknown, cap: Capability): readonly InputH
   const slots = cap.input_shape.slots;
   const media = new Map(slots.map(slot => [slot.role, new Set(slot.media_types)]));
   for (const item of inputs) {
-    if (cap.capability_id === "convert.markdown.to_docx") check(item.size_bytes <= 8 * 1024 * 1024);
+    if (cap.capability_id === "convert.markdown.to_docx") check(item.size_bytes >= 1 && item.size_bytes <= 8 * 1024 * 1024);
     const slot = slots.find(entry => entry.role === item.role);
     check(slot && slot.kind === item.kind && media.get(item.role)?.has(item.media_type));
   }
