@@ -361,3 +361,30 @@ def test_carried_job_new_id_does_not_move_its_artifact_to_the_rerun(replacement)
     if replacement == "failure":
         with pytest.raises(PublicationError):
             verify_candidate_jobs(jobs)
+
+
+@pytest.mark.parametrize("fault", ["unrelated", "extracting", "missing", "absent", "receipt"])
+def test_receipted_windows_candidate_never_restarts_a_transfer(producer, fault):
+    api, _, output, receipt = producer
+    fetch(producer)
+    downloads = list(api.downloads)
+    if fault == "absent":
+        output.rename(output.with_name("moved"))
+    elif fault == "receipt":
+        receipt.write_bytes(b"{}")
+    else:
+        if fault in ("missing", "extracting"):
+            (output / windows_candidate.NAME).unlink()
+        if fault == "extracting":
+            (output / (windows_candidate.NAME + ".extracting")).write_bytes(b"foreign")
+        if fault == "unrelated":
+            (output / "unknown").write_bytes(b"foreign")
+
+    def inventory():
+        return {item.name: item.read_bytes() for item in output.iterdir()} if output.exists() else None
+
+    before = inventory(), receipt.read_bytes()
+    with pytest.raises(PublicationError, match=r"receipted Windows|Windows receipt"):
+        fetch(producer)
+    assert (inventory(), receipt.read_bytes()) == before
+    assert api.downloads == downloads

@@ -222,7 +222,9 @@ def fetch(
         "Windows candidate requires owned output and external receipt",
     )
     require_record_filesystem(receipt.parent)
+    completed = receipt.exists()
     if not output.exists():
+        require(not completed, "missing receipted Windows candidate")
         output.mkdir()
     require(
         output.is_dir() and not getattr(output.stat(), "st_file_attributes", 0) & 0x400,
@@ -237,33 +239,39 @@ def fetch(
         "commit": commit,
         "metadata": metadata["id"],
     }
-    if marker.exists():
+    transferring = marker.exists()
+    if transferring:
         regular_file(marker)
         require(read_object(marker) == binding, "Windows transfer identity mismatch")
-    elif receipt.exists():
+    if completed:
+        # A receipt proves a completed transfer. It grants no ownership over
+        # scratch names in a newly supplied directory and cannot resume a download.
         regular_file(receipt)
-        prior = read_object(receipt)
-        require(
-            prior.get("artifactId") == artifact_id and prior.get("artifactDigest") == digest,
-            "Windows receipt identity mismatch",
-        )
+        inventory = {NAME, ARCHIVE}
+        if transferring:
+            inventory.add(marker.name)
+        require({path.name for path in output.iterdir()} == inventory, "invalid receipted Windows inventory")
+        for name in (NAME, ARCHIVE):
+            regular_file(output / name)
     else:
-        pending = pending_record(marker, canonical_json(binding))
-        require({path.name for path in output.iterdir()} <= {pending.name}, "unowned Windows candidate directory")
-    atomic_record(marker, canonical_json(binding))
-    allowed = {ARCHIVE, NAME, marker.name, ARCHIVE + ".extracting", NAME + ".extracting"}
-    for item in (artifact, metadata):
-        state = output / f"download-{item['id']}.json"
-        identity = {
-            "repository": repository,
-            "id": item["id"],
-            "digest": item["digest"],
-            "bytes": item["size_in_bytes"],
-        }
-        allowed |= {f"download-{item['id']}.zip", state.name, pending_record(state, canonical_json(identity)).name}
-    require({path.name for path in output.iterdir()} <= allowed, "unexpected Windows transfer files")
-    if not (output / NAME).is_file() or (output / f"download-{metadata['id']}.json").exists():
-        _download(api, metadata, output, {NAME}, limit=1024**2)
+        if not transferring:
+            pending = pending_record(marker, canonical_json(binding))
+            require({path.name for path in output.iterdir()} <= {pending.name}, "unowned Windows candidate directory")
+        atomic_record(marker, canonical_json(binding))
+        inventory = {ARCHIVE, NAME, marker.name}
+        allowed = inventory | {ARCHIVE + ".extracting", NAME + ".extracting"}
+        for item in (artifact, metadata):
+            state = output / f"download-{item['id']}.json"
+            identity = {
+                "repository": repository,
+                "id": item["id"],
+                "digest": item["digest"],
+                "bytes": item["size_in_bytes"],
+            }
+            allowed |= {f"download-{item['id']}.zip", state.name, pending_record(state, canonical_json(identity)).name}
+        require({path.name for path in output.iterdir()} <= allowed, "unexpected Windows transfer files")
+        if not (output / NAME).is_file() or (output / f"download-{metadata['id']}.json").exists():
+            _download(api, metadata, output, {NAME}, limit=1024**2)
     require(file_identity(output / NAME)["bytes"] <= 1024**2, "Windows metadata too large")
     record = read_object(output / NAME)
     validate(record, repository=repository, version=version, commit=commit)
@@ -274,11 +282,11 @@ def fetch(
         "Windows manifest origin mismatch",
     )
     verify_provenance(output, record, (NAME,))
-    if not (output / ARCHIVE).is_file() or (output / f"download-{artifact['id']}.json").exists():
+    if not completed and (not (output / ARCHIVE).is_file() or (output / f"download-{artifact['id']}.json").exists()):
         _download(api, artifact, output, {ARCHIVE}, limit=2 * 1024**3)
     require(file_identity(output / ARCHIVE) == record["assets"][ARCHIVE], "Windows archive hash mismatch")
     verify_provenance(output, record, (ARCHIVE,))
-    require({path.name for path in output.iterdir()} == {NAME, ARCHIVE, marker.name}, "unexpected Windows inventory")
+    require({path.name for path in output.iterdir()} == inventory, "unexpected Windows inventory")
     result = {
         "schema": "docwen-platform-candidate-v1",
         "stage": "platform-candidate-verified",
@@ -297,8 +305,14 @@ def fetch(
         "provenance": "verified",
         "scope": "Windows producer only; no full-release, Linux/macOS or native acceptance claim.",
     }
-    atomic_record(receipt, canonical_json(result))
-    marker.unlink()
+    if completed:
+        require(receipt.read_bytes() == canonical_json(result), "Windows receipt identity mismatch")
+    else:
+        atomic_record(receipt, canonical_json(result))
+    if transferring or not completed:
+        regular_file(marker)
+        require(read_object(marker) == binding, "Windows transfer identity changed")
+        marker.unlink()
     return result
 
 
