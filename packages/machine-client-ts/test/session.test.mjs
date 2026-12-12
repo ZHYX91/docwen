@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { encodeFrame } from "../dist/frames.js";
-import { MarkdownError, TextError, ProofreadError } from "../dist/index.js";
-import { MachineError, withMachine } from "../dist/session.js";
+import {
+  buildMarkdownBindings, MachineError, MarkdownError, parseMarkdownAnalysis, ProofreadError,
+  TextError, verifyText, withMachine,
+} from "../dist/index.js";
 
 function fixture(name) {
   return JSON.parse(readFileSync(new URL("../../../contracts/fixtures/valid/machine." + name + ".json", import.meta.url)));
@@ -458,6 +461,118 @@ test("verified failed-task diagnostics survive shutdown", async () => {
     return true;
   });
 });
+
+const sha256 = data => createHash("sha256").update(data).digest("hex");
+const analysisBytes = readFileSync(new URL("../../../contracts/fixtures/valid/markdown-resource-requests.json", import.meta.url));
+const analysisFile = JSON.parse(analysisBytes);
+const docxBytes = Buffer.from("bound output");
+
+function markdownPeer(mode) {
+  const p = peer();
+  p.options.view = "2.1";
+  const discovery = fixture("markdown-bound.response").result;
+  const [scan, convert] = discovery.capabilities;
+  p.respond = ({ method, id, params }) => {
+    if (method === "initialize") {
+      p.send(reply(id, { ...hello, protocol: params.protocol }));
+    } else if (method === "capability/list") {
+      p.send(reply(id, discovery));
+    } else if (method === "task/plan") {
+      const bound = params.capability_id === convert.capability_id;
+      const markdown_extensions = structuredClone(analysisFile.markdown_extensions);
+      if (bound && mode === "effective dialect") markdown_extensions.input.typed_endnotes = true;
+      p.send(reply(id, {
+        plan_id: bound ? "plan.export" : "plan.scan", capability_id: params.capability_id,
+        output_shape: (bound ? convert : scan).output_shape, warnings: [], limitations: [],
+        requires_confirmation: bound,
+        effective_options: { heading_merge_mode: "punct_required", ...params.options, markdown_extensions },
+      }));
+    } else if (method === "task/execute") {
+      const bound = params.plan_id === "plan.export";
+      const bytes = bound ? docxBytes : analysisBytes;
+      const task_id = bound ? "task.export" : "task.scan";
+      const locator = bound ? "export.docx" : "analysis.json";
+      const { bundle } = completed.params;
+      const artifact = { ...bundle.artifacts[0], locator, logical_path: locator, suggested_name: locator,
+        media_type: (bound ? convert : scan).output_media_types[0], size_bytes: bytes.length, sha256: sha256(bytes) };
+      p.send(reply(id, { state: "accepted", task_id }), notification("task/completed", {
+        task_id, metrics: { ...completed.params.metrics, output_bytes: bytes.length },
+        bundle: { ...bundle, task_id, bundle_id: "bundle." + task_id, artifacts: [artifact], relations: [] },
+      }));
+    } else return false;
+    return true;
+  };
+  return p;
+}
+
+function markdownStage(root, bytes) {
+  return {
+    root, async checkEmpty() {},
+    async capture(locator) {
+      return { identity: locator, bytes: bytes.length, sha256: sha256(bytes), handle: { bytes } };
+    },
+  };
+}
+
+async function exportMarkdown(session, mode) {
+  const { capabilities: [scan, convert] } = await session.query("capability/list", {});
+  const text = "😀e\u0301\r\n![图](a.png)";
+  const source = { input_id: "source", role: "source", kind: "document", media_type: "text/markdown",
+    locator: { kind: "local_path", path: "/private/note.md" }, logical_path: "note.md",
+    size_bytes: Buffer.byteLength(text), sha256: sha256(text) };
+  const image = { input_id: "image", role: "linked_resource", kind: "resource", media_type: "image/png",
+    locator: { kind: "local_path", path: "/private/a.png" }, logical_path: "a.png", size_bytes: 3, sha256: sha256("png") };
+  const snapshot = await verifyText(source, text, { sha256, maxBytes: 1024 });
+  const shared = { template_name: analysisFile.consumption.template_id, markdown_extensions: { input: {} },
+    source_segments: analysisFile.source_segments };
+  // An independently verified file is insufficient without a successful analysis in this session.
+  let bytes = analysisBytes;
+  let effective = { ...shared, markdown_extensions: analysisFile.markdown_extensions };
+  if (mode !== "no analysis") {
+    const first = await session.plan({ capability: scan, inputs: [source], options: shared },
+      markdownStage("/private/scan", analysisBytes));
+    const scanned = await session.execute(first, "authorized");
+    bytes = scanned.captures.get(scanned.bundle.entries[0].artifact_id).handle.bytes;
+    effective = first.effective_options;
+  }
+  const analysis = await parseMarkdownAnalysis(bytes, snapshot, effective, { sha256 });
+  const bindings = buildMarkdownBindings(analysis, [{ id: "r1", input_id: "image" }], [image]);
+  const options = { ...structuredClone(shared), proofread: { enable_typos_rule: true }, resource_bindings: bindings };
+  const next = structuredClone(source);
+  if (mode === "template") options.template_name = "template.docx." + "f".repeat(64);
+  if (mode === "sparse dialect") options.markdown_extensions.input.typed_endnotes = false;
+  if (mode === "source locator") next.locator.path = "/private/other.md";
+  if (mode === "analysis digest") options.resource_bindings = { ...bindings, analysis_sha256: "0".repeat(64) };
+  if (mode === "source digest") {
+    // Keep every field of this request internally consistent except its link to the earlier analysis.
+    next.sha256 = sha256(text.replace("a.png", "b.png"));
+    options.source_segments[0].sha256 = next.sha256;
+    options.resource_bindings = { ...bindings, source: { ...bindings.source, sha256: next.sha256 } };
+  }
+  const second = await session.plan({ capability: convert, inputs: [next, image], options },
+    markdownStage("/private/export", docxBytes));
+  return session.execute(second, "confirmed");
+}
+
+for (const mode of ["same source", "template", "sparse dialect", "effective dialect", "source locator",
+  "source digest", "analysis digest", "no analysis"]) {
+  test("2.1 bound export checks the session analysis: " + mode, async () => {
+    const p = markdownPeer(mode);
+    const result = withMachine(p.options, session => exportMarkdown(session, mode));
+    if (mode === "same source") {
+      const output = await result;
+      assert.equal(output.captures.get(output.bundle.entries[0].artifact_id).handle.bytes, docxBytes);
+    } else {
+      await assert.rejects(result, { code: "markdown_analysis_mismatch" });
+    }
+    const expected = ["initialize", "capability/list"];
+    if (mode !== "no analysis") expected.push("task/plan", "task/execute");
+    if (mode === "same source" || mode === "effective dialect") expected.push("task/plan");
+    if (mode === "same source") expected.push("task/execute");
+    assert.deepEqual(p.writes.map(message => message.method), expected);
+    assert.deepEqual(p.events.slice(-2), ["end", "confirm"]);
+  });
+}
 
 test("same-turn abort still closes the acquired owner", async () => {
   const p = peer();
