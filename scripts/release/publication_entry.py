@@ -32,20 +32,16 @@ def route(
         or (event == "workflow_dispatch" and operation == "verify" and not artifact_id and not resume_id),
         "macOS-only is package verification only; no publication or candidate recovery",
     )
-    require(event in {"push", "workflow_dispatch"}, "unsupported publication trigger")
+    require(event == "workflow_dispatch", "unsupported publication trigger")
     for identity in (artifact_id, resume_id):
         require(not identity or re.fullmatch(r"[1-9]\d*", identity) is not None, "positive artifact ID required")
-    if event == "push":
-        require(source_ref == f"refs/tags/{version}", "numeric tag must match the source version")
-        require(not artifact_id and not resume_id, "tag push cannot select recovery artifacts")
-        operation = "publish"
-    else:
-        require(operation in {"verify", "publish"}, "unknown publication operation")
-        require(
-            source_ref == f"refs/tags/{version}"
-            or (source_ref.startswith("refs/heads/") and len(source_ref) > len("refs/heads/")),
-            "select a source branch or its matching numeric tag",
-        )
+    require(operation in {"verify", "publish"}, "unknown publication operation")
+    require(operation != "publish" or bool(artifact_id), "publish requires an exact candidate ID")
+    require(
+        source_ref == f"refs/tags/{version}"
+        or (source_ref.startswith("refs/heads/") and len(source_ref) > len("refs/heads/")),
+        "select a source branch or its matching numeric tag",
+    )
     require(
         not resume_id or (bool(artifact_id) and operation == "publish"),
         "resume requires publish and an exact candidate ID",

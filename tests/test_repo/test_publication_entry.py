@@ -47,12 +47,10 @@ def test_macos_only_has_no_publication_or_hosted_readback_route():
 @pytest.mark.parametrize(
     "event,operation,ref,artifact,resume,build,publish,verify_hosted",
     [
-        ("push", "", "refs/tags/0.12.0", "", "", True, True, False),
         ("workflow_dispatch", "verify", "refs/heads/feature/pr", "", "", True, False, False),
         ("workflow_dispatch", "publish", "refs/heads/feature/pr", "20", "", False, True, False),
         ("workflow_dispatch", "publish", "refs/tags/0.12.0", "20", "80", False, True, False),
         ("workflow_dispatch", "verify", "refs/tags/0.12.0", "20", "", False, False, True),
-        ("workflow_dispatch", "publish", "refs/heads/main", "", "", True, True, False),
     ],
 )
 def test_routes_keep_manual_candidate_acceptance_separate_from_publication(
@@ -77,6 +75,9 @@ def test_routes_keep_manual_candidate_acceptance_separate_from_publication(
         {"source_ref": "refs/tags/0.11.0"},
         {"source_ref": "refs/heads/"},
         {"event": "pull_request"},
+        {"event": "push", "source_ref": "refs/tags/0.12.0"},
+        {"operation": "publish"},
+        {"operation": "publish", "source_ref": "refs/tags/0.12.0"},
         {"event": "push", "source_ref": "refs/heads/main"},
         {"operation": "preflight"},
         {"artifact_id": "0"},

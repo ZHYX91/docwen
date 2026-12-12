@@ -260,7 +260,7 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
     assert "needs.identity.outputs.reused_source_checks != 'true'" in jobs["source-checks"]["if"]
     assert jobs["source-checks"]["needs"] == "identity"
     assert jobs["build-windows"]["needs"] == ["identity", "source-checks"]
-    assert workflow["on"]["push"] == {"tags": ["*.*.*"]}
+    assert set(workflow["on"]) == {"workflow_dispatch"}
     assert publish["env"]["RELEASE_VERSION"] == "${{ needs.identity.outputs.version }}"
     assert "publication_entry.py" in _commands(jobs["identity"])
     reuse = next(step for step in jobs["identity"]["steps"] if step.get("id") == "reuse")
@@ -278,11 +278,11 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
     assert metadata["if"] == "needs.identity.outputs.reused_source_checks != 'true'"
     assert "needs.identity.outputs.publish == 'true'" in publish["if"]
     assert "needs.identity.outputs.verify_hosted == 'true'" in post["if"]
-    assert "needs.verify-release.result == 'success'" in publish["if"]
+    assert "needs.verify-release" not in str(publish)
     assert "github.event_name == 'workflow_dispatch' && inputs.artifact_id != ''" in publish["if"]
     assert publish["environment"] == "release"
-    assert publish["needs"] == ["identity", "verify-release"]
-    assert publish["env"]["ARTIFACT_ID"] == "${{ needs.verify-release.outputs.artifact_id || inputs.artifact_id }}"
+    assert publish["needs"] == "identity"
+    assert publish["env"]["ARTIFACT_ID"] == "${{ inputs.artifact_id }}"
     assert workflow["on"]["workflow_dispatch"]["inputs"]["operation"]["options"] == ["verify", "publish"]
     assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {
         "operation",
@@ -297,7 +297,7 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
     assert "resolve_publication" not in _commands(publish)
     assert not Path("scripts/release/resolve_publication.py").exists()
     assert "DOCWEN_IMMUTABILITY_READ_TOKEN" not in str(publish)
-    assert 'digest_args=(--artifact-digest "$ARTIFACT_DIGEST")' in _commands(publish)
+    assert '--artifact-id "$ARTIFACT_ID"' in _commands(publish)
     assert '--commit "$GITHUB_SHA"' in _commands(publish)
     assert "publication.py verify" in _commands(post)
     assert post["permissions"]["contents"] == "read"

@@ -1,8 +1,6 @@
 name: Release
 
 on:
-  push:
-    tags: ['*.*.*']
   workflow_dispatch:
     inputs:
       operation:
@@ -12,7 +10,7 @@ on:
         options: [verify, publish]
         default: verify
       artifact_id:
-        description: Exact candidate ID to publish or read back; omit to build once from the selected ref
+        description: Exact candidate ID to publish or read back; omit only for verify to build a candidate
         type: string
       resume_artifact_id:
         description: Saved progress artifact ID for an interrupted publication
@@ -62,7 +60,7 @@ jobs:
       - name: Resolve the selected source and operation
         id: identity
         env:
-          OPERATION: ${{ inputs.operation || 'publish' }}
+          OPERATION: ${{ inputs.operation }}
           ARTIFACT_ID: ${{ inputs.artifact_id }}
           RESUME_ID: ${{ inputs.resume_artifact_id }}
           MACOS_ONLY: ${{ inputs.macos_only && 'true' || 'false' }}
@@ -494,12 +492,11 @@ jobs:
           retention-days: 30
 
   publish:
-    needs: [identity, verify-release]
+    needs: identity
     if: >-
-      always() && !cancelled() &&
+      !cancelled() &&
       needs.identity.result == 'success' && needs.identity.outputs.publish == 'true' &&
-      (needs.verify-release.result == 'success' ||
-       (github.event_name == 'workflow_dispatch' && inputs.artifact_id != ''))
+      github.event_name == 'workflow_dispatch' && inputs.artifact_id != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     environment: release
@@ -508,14 +505,12 @@ jobs:
       contents: write
       attestations: read
     outputs:
-      artifact_id: ${{ needs.verify-release.outputs.artifact_id || inputs.artifact_id }}
-      artifact_digest: ${{ needs.verify-release.outputs.artifact_digest }}
+      artifact_id: ${{ inputs.artifact_id }}
     env:
       RELEASE_VERSION: ${{ needs.identity.outputs.version }}
       GH_TOKEN: ${{ github.token }}
       RESUME_ARTIFACT_ID: ${{ inputs.resume_artifact_id }}
-      ARTIFACT_ID: ${{ needs.verify-release.outputs.artifact_id || inputs.artifact_id }}
-      ARTIFACT_DIGEST: ${{ needs.verify-release.outputs.artifact_digest }}
+      ARTIFACT_ID: ${{ inputs.artifact_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -526,13 +521,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RELEASE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          digest_args=()
-          if [[ -n "$ARTIFACT_DIGEST" ]]; then
-            digest_args=(--artifact-digest "$ARTIFACT_DIGEST")
-          fi
           python scripts/release/publication.py fetch \
             --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA" \
-            --artifact-id "$ARTIFACT_ID" "${digest_args[@]}" \
+            --artifact-id "$ARTIFACT_ID" \
             --directory "$RUNNER_TEMP/publication"
       - name: Verify draft assets and publish immutable Release
         run: |
@@ -573,7 +564,6 @@ jobs:
       RELEASE_VERSION: ${{ needs.identity.outputs.version }}
       GH_TOKEN: ${{ github.token }}
       ARTIFACT_ID: ${{ needs.publish.outputs.artifact_id || inputs.artifact_id }}
-      ARTIFACT_DIGEST: ${{ needs.publish.outputs.artifact_digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
