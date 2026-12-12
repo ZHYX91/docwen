@@ -8,6 +8,8 @@ import os
 import stat
 import tempfile
 import tomllib
+from collections.abc import Callable, Iterator, Mapping
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +80,20 @@ def _sync_directory(path: str | Path) -> None:
         os.close(descriptor)
 
 
+_Publisher = Callable[[Path, Path, bytes], None]
+_publishers: ContextVar[Mapping[Path, _Publisher] | None] = ContextVar("toml_publishers", default=None)
+
+
+@contextlib.contextmanager
+def staged_publishers(publishers: Mapping[Path, _Publisher]) -> Iterator[None]:
+    """Override publication for the named logical paths in this transaction only."""
+    token = _publishers.set(publishers)
+    try:
+        yield
+    finally:
+        _publishers.reset(token)
+
+
 def atomic_write_bytes(path: str | Path, content: bytes) -> None:
     """Atomically replace *path* with *content* from a same-directory temp file.
 
@@ -89,7 +105,10 @@ def atomic_write_bytes(path: str | Path, content: bytes) -> None:
     infer that the old entry remains from an exception alone.
     """
     file_path = Path(path)
+    publish = (_publishers.get() or {}).get(file_path)
     if file_path.is_symlink():
+        if publish is not None:
+            raise OSError(f"Refusing to publish staged preferences through a symlink: {file_path}")
         file_path = file_path.resolve(strict=False)
     file_path.parent.mkdir(parents=True, exist_ok=True)
     existing_mode: int | None = None
@@ -111,7 +130,10 @@ def atomic_write_bytes(path: str | Path, content: bytes) -> None:
             if existing_mode is not None:
                 os.chmod(temp_path, existing_mode)
             os.fsync(stream.fileno())
-        os.replace(temp_path, file_path)
+        if publish is None:
+            os.replace(temp_path, file_path)
+        else:
+            publish(file_path, temp_path, content)
         _sync_directory(file_path.parent)
     finally:
         if descriptor_open:

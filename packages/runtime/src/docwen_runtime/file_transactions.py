@@ -12,7 +12,7 @@ import stat
 import threading
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -43,6 +43,7 @@ class UserFilePreimage:
     mode: int | None = None
     atime_ns: int | None = None
     mtime_ns: int | None = None
+    migration_write: tuple[int, int, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,67 @@ def _restore_metadata(path: Path, preimage: UserFilePreimage) -> None:
     toml_io._sync_directory(path.parent)
 
 
+def _decode_migration_write(value: Any) -> tuple[int, int, str] | None:
+    if value is None:
+        return None
+    if (
+        isinstance(value, list)
+        and len(value) == 3
+        and all(type(n) is int and n >= 0 for n in value[:2])
+        and isinstance(value[2], str)
+        and len(value[2]) == 64
+        and all(c in "0123456789abcdef" for c in value[2])
+    ):
+        return value[0], value[1], value[2]
+    raise ConfigJournalError("Invalid migration write identity")
+
+
+def _migration_version(path: Path) -> tuple[int, int, str] | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise ConfigJournalError(f"Unexpected preference file type: {path}")
+    return info.st_dev, info.st_ino, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _is_original(item: UserFilePreimage, version: tuple[int, int, str] | None) -> bool:
+    if item.content is None:
+        return version is None
+    return version is not None and hashlib.sha256(item.content).hexdigest() == version[2]
+
+
+def verify_migration(items: Iterable[UserFilePreimage]) -> None:
+    for item in items:
+        if item.migration_write is None or _migration_version(item.path) != item.migration_write:
+            raise ConfigJournalError(f"Preference changed during migration: {item.path}")
+
+
+def migrate_preferences(user_dir: Path, originals: dict[Path, UserFilePreimage], mutate: Callable[[], None]) -> None:
+    """Record each staged generation durably before publishing its directory entry."""
+
+    def publish(path: Path, staged: Path, content: bytes) -> None:
+        info = staged.stat()
+        item = originals[path]
+        identity = (info.st_dev, info.st_ino, hashlib.sha256(content).hexdigest())
+        originals[path] = replace(item, migration_write=identity)
+        write_transaction_journal(user_dir, "migrate_preferences", originals.values(), state=_PREPARED)
+        if not _is_original(item, _migration_version(path)):
+            raise ConfigJournalError(f"Preference changed before publication: {path}")
+        if item.content is None:
+            if os.name == "nt":
+                os.rename(staged, path)  # Windows rename refuses an existing destination.
+            else:
+                os.link(staged, path)
+        else:
+            os.replace(staged, path)
+
+    with toml_io.staged_publishers(dict.fromkeys(originals, publish)):
+        mutate()
+    verify_migration(originals.values())
+
+
 def restore_user_file_preimage(
     preimage: UserFilePreimage,
     *,
@@ -121,6 +183,13 @@ def restore_user_file_preimage(
     atomic_write: Callable[[Path, bytes], None] = toml_io.atomic_write_bytes,
 ) -> None:
     """Durably restore one before-image; safe to repeat after process death."""
+
+    if operation in {"migrate_preferences", "recovery:migrate_preferences"}:
+        version = _migration_version(preimage.path)
+        if _is_original(preimage, version):
+            return
+        if version is None or version != preimage.migration_write:
+            raise ConfigJournalError(f"External preference edit preserved, recovery required: {preimage.path}")
 
     def restore_regular(path: Path) -> None:
         if preimage.content is None:
@@ -259,6 +328,7 @@ def _serialize_preimage(user_dir: Path, preimage: UserFilePreimage) -> dict[str,
         "mode": preimage.mode,
         "atime_ns": preimage.atime_ns,
         "mtime_ns": preimage.mtime_ns,
+        **({"migration_write": preimage.migration_write} if preimage.migration_write is not None else {}),
     }
 
 
@@ -367,6 +437,7 @@ def _decode_preimage(
         resolved_target = target.resolve(strict=False)
     return UserFilePreimage(
         path=logical,
+        migration_write=_decode_migration_write(raw.get("migration_write")),
         content=content,
         symlink_target=symlink_target,
         resolved_target=resolved_target,

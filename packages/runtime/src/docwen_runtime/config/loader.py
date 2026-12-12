@@ -812,12 +812,17 @@ class ConfigLoader:
             return False
 
         try:
-            mutate()
+            if operation == "migrate_preferences":
+                config_transaction.migrate_preferences(self._user_dir, preimages, mutate)
+            else:
+                mutate()
             if _CONFIG_TRANSACTION_STATE.nested_attempted:
                 raise RuntimeError("nested configuration persistence was rejected")
             self.reload()
             if _CONFIG_TRANSACTION_STATE.nested_attempted:
                 raise RuntimeError("nested configuration persistence was rejected")
+            if operation == "migrate_preferences":
+                config_transaction.verify_migration(preimages.values())
             config_transaction.mark_transaction_committed(
                 self._user_dir,
                 operation,

@@ -177,3 +177,65 @@ def test_readonly_original_is_not_replaced(tmp_path):
         assert not (tmp_path / "ocr.toml").exists()
     finally:
         source.chmod(mode)
+
+
+@pytest.mark.parametrize("name", ["gui.toml", "conversion.toml"])
+@pytest.mark.parametrize("phase", ["before", "after", "restart"])
+def test_migration_preserves_external_edits(tmp_path, legacy, monkeypatch, name, phase):
+    from docwen_runtime import file_transactions as tx
+
+    target = tmp_path / name
+    external = b"# edited elsewhere" + b"\n"
+    journal = tmp_path / tx.CONFIG_JOURNAL_NAME
+    save = toml_io.save_toml_document
+
+    def edit(path, doc):
+        if path == target and phase == "before":
+            target.write_bytes(external)
+        save(path, doc)
+        if path == target:
+            if phase == "restart":
+                raise KeyboardInterrupt
+            if phase == "after":
+                target.write_bytes(external)
+                raise OSError("interruption")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(toml_io, "save_toml_document", edit)
+        with pytest.raises(KeyboardInterrupt if phase == "restart" else OSError):
+            ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+    if phase == "restart":
+        target.write_bytes(external)
+    assert target.read_bytes() == external
+    with pytest.raises(tx.ConfigJournalError, match="External preference edit"):
+        ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+    assert journal.is_file()
+    assert target.read_bytes() == external
+    if target in legacy:
+        target.write_bytes(legacy[target])
+    else:
+        target.unlink()
+    ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+    assert not journal.exists()
+    assert tomllib.loads((tmp_path / "conversion.toml").read_text()) == {"output_locale": "zh_CN"}
+
+
+def test_interrupted_migration_restores_only_confirmed_writes(tmp_path, legacy, monkeypatch):
+    from docwen_runtime import file_transactions as tx
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tx, "mark_transaction_committed", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+    assert (tmp_path / "conversion.toml").exists()
+    with pytest.raises(ConfigSemanticError):
+        ConfigLoader(
+            base_dir=PROJECT_CONFIGS,
+            user_dir=tmp_path,
+            runtime_overrides={"output": {"directory": {"mode": "not-a-mode"}}},
+        )
+    assert {p: p.read_bytes() for p in tmp_path.glob("*.toml")} == legacy
+    assert not (tmp_path / tx.CONFIG_JOURNAL_NAME).exists()
