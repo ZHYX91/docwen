@@ -321,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--attempt", type=int)
             command.add_argument("--claim-id", type=int)
             command.add_argument("--prepare-only", action="store_true")
+            command.add_argument("--prepared", type=Path)
             command.add_argument("--resume-artifact-id", type=int)
             command.add_argument("--resume-artifact-digest", type=canonical_digest)
     args = parser.parse_args(argv)
@@ -438,6 +439,16 @@ def main(argv: list[str] | None = None) -> int:
                     attempt=args.attempt,
                 )
             restored_progress = None
+            if args.operation == "publish" and args.prepared is not None:
+                validate_receipt_path(args.directory, args.prepared)
+                require(
+                    not args.prepare_only
+                    and args.prepared.resolve() != args.receipt.resolve()
+                    and args.receipt.samefile(args.prepared),
+                    "publication checkpoint must originate from this preflight",
+                )
+                # Recovery still independently downloads and compares the predecessor below.
+                restored_progress = args.receipt.read_bytes()
             if args.operation == "publish" and args.resume_artifact_id is not None:
                 restored_progress = restore_progress(
                     api,

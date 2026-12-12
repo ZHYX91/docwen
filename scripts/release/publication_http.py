@@ -230,4 +230,7 @@ class GitHub:
                 raise PublicationError("public release asset did not return HTTP 200")
             length = output.tell()
             output.seek(0)
-            return {"bytes": length, "sha256": hashlib.file_digest(output, "sha256").hexdigest()}
+            digest = hashlib.sha256()
+            while chunk := output.read(1024 * 1024):
+                digest.update(chunk)
+            return {"bytes": length, "sha256": digest.hexdigest()}

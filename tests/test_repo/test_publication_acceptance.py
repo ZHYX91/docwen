@@ -324,6 +324,9 @@ def test_resume_rejects_another_attested_declaration(admission, tmp_path):
         "expired",
         "valid",
         "receipt-only",
+        "prepared-expired",
+        "prepared-unlinked",
+        "prepared-valid",
     ],
 )
 def test_publish_cli_requires_complete_trusted_inputs_before_remote_writes(admission, tmp_path, fault, capsys):
@@ -349,9 +352,19 @@ def test_publish_cli_requires_complete_trusted_inputs_before_remote_writes(admis
         options["--resume-artifact-digest"] = "e" * 64
     if fault == "resume-digest":
         options["--resume-artifact-id"] = "33"
-    if fault == "expired":
-        api.acceptance["expired"] = True
     receipt = tmp_path / "progress.json"
+    if fault.startswith("prepared-"):
+        prepared = tmp_path / "prepared.json"
+        ReleaseSession(api, api.directory, prepared, **api.args).prepare_publication()
+        checkpoint = prepared.read_bytes()
+        if fault == "prepared-unlinked":
+            receipt.write_bytes(checkpoint)
+        else:
+            receipt.hardlink_to(prepared)
+        options["--prepared"] = str(prepared)
+        api.signed_subjects.clear()
+    if fault in ("expired", "prepared-expired"):
+        api.acceptance["expired"] = True
     if fault == "receipt-only":
         receipt.write_bytes(canonical_json({"stage": "candidate-verified", "provenance": "verified"}))
     notes = tmp_path / "CHANGELOG.md"
@@ -372,13 +385,17 @@ def test_publish_cli_requires_complete_trusted_inputs_before_remote_writes(admis
         str(notes),
     ]
     result = publication.main(args + [item for pair in options.items() for item in pair])
-    if fault == "valid":
+    if fault.startswith("prepared-"):
+        assert prepared.read_bytes() == checkpoint
+        if fault != "prepared-valid":
+            assert receipt.read_bytes() == checkpoint
+    if fault in ("valid", "prepared-valid"):
         assert result == 0
         assert api.release["draft"] is False and len(api.writes) == 9
         assert api.signed_subjects == ["acceptance.json"]
         return
     assert result == 1
-    if fault == "expired":
+    if fault in ("expired", "prepared-expired"):
         assert "acceptance artifact expired" in capsys.readouterr().err
         assert not api.signed_subjects
     assert not api.writes

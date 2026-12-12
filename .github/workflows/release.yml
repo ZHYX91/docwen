@@ -632,6 +632,8 @@ jobs:
             --directory "$RUNNER_TEMP/publication" --receipt "$RUNNER_TEMP/prepared.json" \
             --acceptance-artifact-id "$ACCEPTANCE_ID" --acceptance-artifact-digest "$ACCEPTANCE_DIGEST" \
             --notes CHANGELOG.md "${resume_args[@]}"
+          # Atomic initial checkpoint. Later saves replace only the progress path.
+          ln "$RUNNER_TEMP/prepared.json" "$RUNNER_TEMP/publication-progress.json"
       - name: Record single use of this publication input
         id: claim
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -654,7 +656,7 @@ jobs:
           fi
           python scripts/release/publication.py publish \
             --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA" \
-            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --claim-id "$CLAIM_ID" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --claim-id "$CLAIM_ID" --prepared "$RUNNER_TEMP/prepared.json" \
             --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
             --directory "$RUNNER_TEMP/publication" --receipt "$RUNNER_TEMP/publication-progress.json" \
             --acceptance-artifact-id "$ACCEPTANCE_ID" --acceptance-artifact-digest "$ACCEPTANCE_DIGEST" \
@@ -662,7 +664,7 @@ jobs:
           jq -er '"publication_binding=\(.releaseId):\(.draftCreationId):\(.creationBasis)"' \
             "$RUNNER_TEMP/publication-progress.json" | grep -Ex 'publication_binding=[1-9][0-9]*:[0-9a-f]{32}:(created|observed)' >> "$GITHUB_OUTPUT"
       - name: Preserve publication progress, including uncertain writes
-        if: always()
+        if: always() && steps.claim.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: docwen-publication-progress-${{ github.run_id }}-${{ github.run_attempt }}

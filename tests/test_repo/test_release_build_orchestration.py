@@ -314,6 +314,13 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
     claim = next(step for step in publish["steps"] if step.get("id") == "claim")
     assert "inputs.resume_artifact_id" in claim["with"]["name"]
     assert claim["with"]["if-no-files-found"] == "error"
+    steps = publish["steps"]
+    assert (
+        'ln "$RUNNER_TEMP/prepared.json" "$RUNNER_TEMP/publication-progress.json"'
+        in steps[steps.index(claim) - 1]["run"]
+    )
+    assert '--prepared "$RUNNER_TEMP/prepared.json"' in steps[steps.index(claim) + 1]["run"]
+    assert steps[steps.index(claim) + 2]["if"] == "always() && steps.claim.outcome == 'success'"
     assert "publication.py assemble" in _commands(verify)
     assert "publication.py fetch" in _commands(publish)
     assert "publication.py publish" in _commands(publish)
