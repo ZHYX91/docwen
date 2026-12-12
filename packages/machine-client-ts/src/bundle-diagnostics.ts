@@ -103,7 +103,10 @@ export function diagnostics(
     check(identifier(item.code) && typeof item.message === "string" && item.message.length > 0 &&
       item.message.length <= 8192 && [...item.message].length <= 4096);
     if (item.artifact_id !== undefined) check(identifier(item.artifact_id) && artifactIds?.has(item.artifact_id));
-    if (!sourceFields.some(key => Object.hasOwn(item, key))) continue;
+    if (!sourceFields.some(key => Object.hasOwn(item, key))) {
+      check(!item.code.startsWith("docwen.markdown."));
+      continue;
+    }
     check(item.artifact_id === undefined && item.evidence_schema === "docwen.machine.diagnostic_evidence.v1");
     const source = record(item.source, [
       "input_id", "sha256", "encoding", "coordinate_system", "offset_base", "range_end",

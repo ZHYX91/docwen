@@ -105,3 +105,17 @@ test("proofreading counts must satisfy the schema for additional properties", ()
   report.summary.typo = "wrong";
   assert.equal(matches(schemas.proofread_report, report), false);
 });
+
+for (const name of ["task-failed", "task-cancelled"]) {
+  test(name + " requires source evidence for reserved Markdown diagnostics", () => {
+    const trace = readContract("fixtures/valid/machine." + name + ".trace.json");
+    const terminal = trace.find(frame => ["task/completed", "task/failed", "task/cancelled"].includes(frame.method));
+    const note = { code: "docwen.diagnostic", severity: "error", message: "check" };
+    terminal.params.diagnostics = [note];
+    validateMessage(terminal);
+    for (const suffix of ["anchor.dangling", "unknown"]) {
+      note.code = "docwen.markdown." + suffix;
+      assert.throws(() => validateMessage(terminal));
+    }
+  });
+}

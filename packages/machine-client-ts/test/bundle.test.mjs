@@ -532,3 +532,13 @@ test("verified source lengths are required before accepting diagnostic evidence"
   completed.diagnostics[0].range.end = 2;
   assert.equal((await capture(completed, context)).diagnostics.length, 1);
 });
+
+test("completed bundles require source evidence for reserved Markdown diagnostics", () => {
+  const { completed, context } = scenario();
+  completed.diagnostics = [{ severity: "warning", code: "docwen.diagnostic", message: "check" }];
+  validateCompleted(completed, context);
+  for (const suffix of ["image.reference_missing", "anchor.dangling", "unknown"]) {
+    completed.diagnostics[0].code = "docwen.markdown." + suffix;
+    assert.throws(() => validateCompleted(completed, context), { code: "invalid_diagnostic" });
+  }
+});
