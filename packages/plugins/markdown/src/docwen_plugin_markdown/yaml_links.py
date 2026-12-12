@@ -68,7 +68,8 @@ class YamlLinkProjection:
         if not isinstance(value, str):
             return value
         if self.bound_links is not None:
-            value = self.bound_links(value, self._link)
+            # Bound Wiki aliases already contain literal display text.
+            value = self.bound_links(value, self._issue_link)
         if self.declared_inputs:
             reject_declared_input_link_lookups(value, wiki_mode=self.config.non_embed_wiki_mode)
         return project_field_links(
@@ -93,9 +94,11 @@ class YamlLinkProjection:
         return self._link(label, target)
 
     def _link(self, label: str, target: str) -> str:
-        visible = plain_link_label(label)
+        return self._issue_link(plain_link_label(label) or label, target)
+
+    def _issue_link(self, visible: str, target: str) -> str:
         token = f"{self.prefix}N{len(self.links)}END"
-        self.links[token] = (visible or label, target)
+        self.links[token] = (visible, target)
         return token
 
     def plain(self, value: Any) -> Any:

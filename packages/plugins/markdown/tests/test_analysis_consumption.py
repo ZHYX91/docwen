@@ -283,6 +283,35 @@ def test_bound_wiki_alias_is_literal_metadata(tmp_path, alias):
     assert not doc.inline_shapes
 
 
+@pytest.mark.parametrize("alias", ["![a](a.png)", "[here](https://example.org)", "A *B*"])
+def test_bound_yaml_wiki_alias_matches_body_in_each_template_part(tmp_path, alias):
+    doc = Document(BytesIO(_template("{{field}}", "{{field}}")))
+    doc.add_paragraph("{{body}}")
+    stream = BytesIO()
+    doc.save(stream)
+    template = stream.getvalue()
+    token = f"[[Note|{alias}]]"
+    text = f"---\nfield: '{token}'\n---\n{token}"
+    requests = _analyze(template, text).requests
+    assert [(r.kind, r.target, r.range.start) for r in requests] == [
+        ("wiki_navigation", "Note", text.index(token)),
+        ("wiki_navigation", "Note", text.rindex(token)),
+    ]
+    field_href, body_href = "https://example.org/field", "https://example.org/body"
+    result = _convert(tmp_path, template, [text], [{"href": field_href}, {"href": body_href}])
+    assert result.success, result.error
+    output = Document(result.artifacts[0].staging_path)
+    field, body = output.paragraphs
+    for paragraph, href in (
+        (output.sections[0].header.paragraphs[0], field_href),
+        (field, field_href),
+        (body, body_href),
+    ):
+        (link,) = paragraph.hyperlinks
+        assert (paragraph.text, link.text, link.address) == (alias, alias, href)
+    assert not output.inline_shapes
+
+
 def test_bound_wiki_alias_keeps_adjacent_resources_and_link_targets(tmp_path):
     from PIL import Image
 
