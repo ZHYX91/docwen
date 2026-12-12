@@ -773,7 +773,7 @@ def _parse_segments(
         if segment and bound:
             assert navigation_links is not None
             navigation_links.begin_segment(segment.id)
-            content = bound.project(segment, semantic_v3_plan)
+            content = bound.project(segment, semantic_v3_plan, link_config)
         else:
             assert semantic_v3_plan is not None
             content = semantic_v3_plan.shielded_source
@@ -786,7 +786,7 @@ def _parse_segments(
                 source_diagnostics.append(
                     {
                         "severity": "warning",
-                        "code": "MD2DOCX-IMAGE-REFERENCE-MISSING",
+                        "code": "docwen.markdown.image.reference_missing",
                         "message": "Image reference has no definition in this source. The marker was kept as text.",
                         "evidence_schema": DIAGNOSTIC_EVIDENCE_SCHEMA,
                         "source": semantic_v3_plan.analysis.projection["source"],
@@ -847,6 +847,7 @@ def _parse_segments(
             temp_dir=str(workspace.staging_dir),
             image_scope=image_scope,
             image_sources=image_sources,
+            image_originals=bound.originals if bound else None,
             extended_headings=extensions.extended_headings,
             structural_tables=extensions.structural_tables,
             protect_source_comments=True,
@@ -1604,6 +1605,23 @@ class MdToDocxConverter:
                 deferred_note_references=deferred_note_references,
             )
 
+            if bound:
+                for reason, span in bound.omitted:
+                    navigation = reason == "navigation"
+                    diagnostics.append(
+                        ConversionDiagnostic(
+                            level="warning",
+                            code="docwen.markdown.navigation.unresolved"
+                            if navigation
+                            else "docwen.markdown.embed.literal",
+                            message="Internal link could not be resolved and was rendered as text."
+                            if navigation
+                            else "The note embed was preserved as literal text.",
+                            evidence_schema=DIAGNOSTIC_EVIDENCE_SCHEMA,
+                            source=bound.source.source,
+                            range=span,
+                        )
+                    )
             if bound and bound.animated_inputs:
                 for selections in bound.selections.values():
                     for request, binding in selections:
@@ -1611,7 +1629,7 @@ class MdToDocxConverter:
                             diagnostics.append(
                                 ConversionDiagnostic(
                                     level="warning",
-                                    code="MD2DOCX-ANIMATION-FIRST-FRAME",
+                                    code="docwen.markdown.image.animation_first_frame",
                                     message="Animated WebP was exported as its first frame in Word.",
                                     evidence_schema=DIAGNOSTIC_EVIDENCE_SCHEMA,
                                     source=bound.source.source,

@@ -100,7 +100,7 @@ def test_missing_definition_is_local_visible_and_diagnosed(tmp_path):
     Image.new("RGB", (3, 3), "red").save(tmp_path / "a.png")
     result = _convert(tmp_path, _template(), [first, second], [{"input_id": "a.png"}])
     assert result.success, result.error
-    (warning,) = [item for item in result.diagnostics if item.code == "MD2DOCX-IMAGE-REFERENCE-MISSING"]
+    (warning,) = [item for item in result.diagnostics if item.code == "docwen.markdown.image.reference_missing"]
     assert warning.source and warning.source.sha256 == sha256((first + "\n\n" + second).encode()).hexdigest()
     assert warning.range and warning.range.start == len(first) + 2
     doc = Document(result.artifacts[0].staging_path)
@@ -129,7 +129,7 @@ def test_animated_webp_reports_static_projection(tmp_path):
     )
     result = _convert(tmp_path, _template(), ["![x](a.webp)"], [{"input_id": "a.webp"}], media="image/webp")
     assert result.success, result.error
-    (loss,) = [d for d in result.diagnostics if d.code == "MD2DOCX-ANIMATION-FIRST-FRAME"]
+    (loss,) = [d for d in result.diagnostics if d.code == "docwen.markdown.image.animation_first_frame"]
     assert loss.range and loss.range.start == 0 and loss.range.end == 12
     with ZipFile(result.artifacts[0].staging_path) as archive:
         (media,) = [name for name in archive.namelist() if name.startswith("word/media/")]

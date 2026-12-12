@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from urllib.parse import unquote
+from dataclasses import dataclass
+from urllib.parse import unquote, urlsplit
 
 from docwen_core.export_semantics import LinkRuntimeConfig
 from docwen_core.links._block_context import MarkdownBlockContext
@@ -13,9 +14,12 @@ from docwen_core.links._markdown_inline import (
     MarkdownInlineLink,
     _is_backslash_escaped,
     _link_label_close,
+    encode_markdown_destination_escapes,
+    escape_markdown_source_literal,
     parse_markdown_destination,
 )
 from docwen_core.links._markdown_references import MarkdownReferenceDefinition, _reference_image_target
+from docwen_core.links._non_embed import safe_hyperlink_target
 from docwen_core.links._patterns import IMAGE_EXTENSIONS, RESOURCELESS_IMAGE_CARRIER
 from docwen_core.links._source_document import _context_lines
 from docwen_core.links._source_ownership import _collect_source_owners
@@ -180,6 +184,111 @@ def _wiki(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class BodyEdit:
+    """A non-consuming source owner and its literal Word projection."""
+
+    start: int
+    end: int
+    replacement: str
+    warning: str = ""
+    note_indent: bool = False
+
+
+def _label_edit(
+    text: str,
+    start: int,
+    link: MarkdownInlineLink,
+    config: LinkRuntimeConfig,
+    has_heading: Callable[[str], bool] | None,
+) -> BodyEdit | None:
+    """Decide the outer link before requesting anything owned by its label."""
+    if "![" not in link.label:
+        return None
+    mode = config.non_embed_markdown_mode
+    target = link.target.strip()
+    parsed = parse_markdown_destination(target)
+    address = parsed.destination if parsed else target
+    unresolved = False
+    if mode == "hyperlink":
+        fallback = config.markdown_hyperlink_fallback
+        if fallback == "extract_text":
+            return None  # Unlinked labels retain their inline children.
+        if not safe_hyperlink_target(address, internal=True):
+            mode = fallback
+        elif address.startswith("#"):
+            if has_heading is not None and not has_heading(unquote(address[1:])):
+                mode = fallback
+                unresolved = True
+        else:
+            uri = urlsplit(encode_markdown_destination_escapes(address))
+            if not uri.scheme and not uri.netloc and uri.path:
+                mode = fallback  # Declared inputs never resolve a local path.
+    if mode not in ("remove", "extract_address", "keep"):
+        return None
+    visible = "" if mode == "remove" else address if mode == "extract_address" else text[start : link.end]
+    return BodyEdit(start, link.end, escape_markdown_source_literal(visible), "navigation" if unresolved else "")
+
+
+def body_edits(
+    text: str,
+    *,
+    extensions: MarkdownExtensions,
+    link_config: LinkRuntimeConfig,
+    unused_notes: list[tuple[int, int]],
+    has_heading: Callable[[str], bool],
+    cancellation_check: Callable[[], None] | None = None,
+) -> list[BodyEdit]:
+    """Freeze ranges omitted by the writer before any embedded path is resolved."""
+    edits = [BodyEdit(a, b, re.sub(r"[^\r\n]", "", text[a:b])) for a, b in unused_notes]
+    label_can_disappear = link_config.non_embed_markdown_mode in ("keep", "extract_address", "remove") or (
+        link_config.non_embed_markdown_mode == "hyperlink" and link_config.markdown_hyperlink_fallback != "extract_text"
+    )
+    if "%%" not in text and not (label_can_disappear and "![" in text) and not re.search(r"!\[\[\s*#", text):
+        return edits
+    constructs: dict[int, MarkdownInlineLink] = {}
+    owners = _collect_source_owners(
+        text,
+        body_start=yaml_front_matter_end(text),
+        structural_tables=extensions.structural_tables,
+        extended_headings=extensions.extended_headings,
+        constructs=constructs,
+        max_inline_depth=_MAX_CONTAINER_DEPTH,
+        cancellation_check=cancellation_check,
+    )
+    skip = note_index = 0
+    for owner in owners:
+        start = owner.start
+        if start < skip:
+            continue
+        while note_index < len(unused_notes) and unused_notes[note_index][1] <= start:
+            note_index += 1
+        if note_index < len(unused_notes) and start >= unused_notes[note_index][0]:
+            continue
+        edit = None
+        link = constructs.get(start)
+        if owner.kind == "link_metadata" and link:
+            if link.is_image:
+                skip = link.end
+                continue
+            edit = _label_edit(text, start, link, link_config, has_heading)
+        elif owner.kind == "comment" and text.startswith("%%", start):
+            # Inline Obsidian comments are literal outside the block-comment dialect.
+            token = text[start : owner.end]
+            if "![" in token or "[[" in token:
+                edit = BodyEdit(start, owner.end, escape_markdown_source_literal(token))
+        elif (
+            owner.kind == "wikilink" and text.startswith("![[", start) and link_config.embed_wiki_image_mode == "embed"
+        ):
+            match = match_wiki_embed(text, start)
+            if match and match.group(1).strip().startswith("#"):
+                edit = BodyEdit(start, owner.end, escape_markdown_source_literal(match.group()), "local_embed")
+        if edit is not None:
+            edits.append(edit)
+            skip = edit.end
+    return sorted(edits, key=lambda edit: edit.start)
+
+
 def resource_occurrences(
     text: str,
     *,
@@ -246,6 +355,8 @@ def resource_occurrences(
             construct = constructs[start]
             if not construct.is_image:
                 link_end = max(link_end, construct.end)
+                if _label_edit(text, start, construct, link_config, None) is not None:
+                    image_end = link_end
                 continue
             image_end = construct.end
             if not markdown_images:

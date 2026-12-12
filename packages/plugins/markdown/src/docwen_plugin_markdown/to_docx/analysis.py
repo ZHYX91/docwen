@@ -18,7 +18,7 @@ from docwen_core.docx_package_parts import DocxPackageParts, DocxPartError
 from docwen_core.docx_reader import load_docx_document
 from docwen_core.export_semantics import LinkRuntimeConfig
 from docwen_core.links import InlineImageBudget
-from docwen_core.links.resource_occurrences import resource_occurrences
+from docwen_core.links.resource_occurrences import BodyEdit, body_edits, resource_occurrences
 from docwen_core.markdown_analysis import (
     MAX_REQUESTS,
     Consumption,
@@ -33,7 +33,7 @@ from docwen_core.markdown_analysis import (
 from docwen_core.markdown_extensions import MarkdownExtensions
 from docwen_core.models.result import DiagnosticRange
 from docwen_core.text.heading_numbering import HeadingCleanupRules, HeadingFormatter, resolve_heading_numbering_scheme
-from docwen_core.yaml_tools import read_front_matter
+from docwen_core.yaml_tools import read_front_matter, yaml_front_matter_end
 from docwen_plugin_markdown.common_utils import add_md_numbering, remove_md_numbering
 from docwen_plugin_markdown.gongwen_fields import (
     gongwen_review_notes,
@@ -207,6 +207,70 @@ def _restore_ranges(
     ]
 
 
+def segment_edits(
+    text: str, extensions: MarkdownExtensions, links: LinkRuntimeConfig, check: Callable[[], None] | None
+) -> list[BodyEdit]:
+    """Classify source owners on exactly the same shielded segment in both phases."""
+    from docwen_plugin_markdown.mistune_extensions import parse_markdown_text
+    from docwen_plugin_markdown.navigation_links import DocxNavigationLinks
+    from docwen_plugin_markdown.to_docx.notes import NoteWritebackError, normalize_note_syntax
+
+    front = yaml_front_matter_end(text)
+    unused: list[tuple[int, int]] = []
+    continuations: list[tuple[int, int]] = []
+    if "[^" in text and "]:" in text:
+        try:
+            normalize_note_syntax(
+                text[front:],
+                typed_endnotes=extensions.typed_endnotes,
+                unused_ranges=unused,
+                continuation_ranges=continuations,
+            )
+        except NoteWritebackError as exc:
+            raise MarkdownAnalysisError("source_semantics_invalid") from exc
+
+    @cache
+    def headings() -> set[str]:
+        navigation = DocxNavigationLinks(links, allow_implicit=True)
+        marked = text if extensions.captions_references else navigation.mark_heading_ids(text, extensions)
+        nodes = parse_markdown_text(marked[front:], extensions=extensions)
+        navigation.attach_heading_ids(nodes)
+        return {key for _, key in navigation.unique_headings(nodes)}
+
+    # Keep offsets while exposing the contents of note continuations to the
+    # block scanner. A synthetic quote uses the same number of characters as
+    # the note indent. The writer uses two spaces, normalized by notes.py.
+    indents = [
+        BodyEdit(a + front, b + front, "  ", note_indent=True)
+        for a, b in continuations
+        if b - a >= 4 or "\t" in text[a + front : b + front]
+    ]
+    edits = body_edits(
+        _mask_omissions(text, indents),
+        extensions=extensions,
+        link_config=links,
+        unused_notes=[(a + front, b + front) for a, b in unused],
+        has_heading=lambda fragment: fragment in headings(),
+        cancellation_check=check,
+    )
+    return sorted([*edits, *indents], key=lambda x: x.start)
+
+
+def _mask_omissions(text: str, edits: list[BodyEdit]) -> str:
+    if not edits:
+        return text
+    parts = []
+    cursor = 0
+    for edit in edits:
+        if edit.note_indent:
+            mask = ">" + " " * (edit.end - edit.start - 1)
+        else:
+            mask = re.sub(r"[^\r\n]", ".", text[edit.start : edit.end])
+        parts.extend((text[cursor : edit.start], mask))
+        cursor = edit.end
+    return "".join((*parts, text[cursor:]))
+
+
 def analyze_markdown(
     source: MarkdownSource,
     *,
@@ -278,7 +342,12 @@ def analyze_markdown(
         text = source.text[offset : segment.range.end]
         plan = plans[index] if plans else None
         shielded = plan.shielded_source if plan else text
-        projected = shielded
+        visible = (
+            _mask_omissions(shielded, segment_edits(shielded, extensions, links, cancellation_check))
+            if body
+            else shielded
+        )
+        projected = visible
         if body and (heading.remove or (heading.add and heading.mode == "word_native")):
             projected = remove_md_numbering(
                 projected,
@@ -308,7 +377,7 @@ def analyze_markdown(
                 cancellation_check=cancellation_check,
             )
             selected.extend(items)
-        restored = _restore_ranges(shielded, projected, offset, tuple(selected))
+        restored = _restore_ranges(visible, projected, offset, tuple(selected))
         if plan and plan.edits:
             restored = _restore_ranges(text, shielded, offset, tuple(restored), edits=plan.edits)
         occurrences.extend(restored)

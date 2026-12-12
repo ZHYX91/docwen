@@ -6,6 +6,7 @@ import re
 import secrets
 import tempfile
 import warnings
+from bisect import bisect_right
 from collections.abc import Callable
 from hashlib import sha256
 from pathlib import Path
@@ -14,6 +15,7 @@ from urllib.parse import unquote
 
 from PIL import Image, ImageSequence
 
+from docwen_core.export_semantics import LinkRuntimeConfig
 from docwen_core.links import DeclaredResourceResolver, InlineImageBudget, escape_markdown_source_literal
 from docwen_core.links.resource_occurrences import reference_label_source
 from docwen_core.markdown_analysis import (
@@ -98,6 +100,7 @@ class BoundMarkdown:
         self.staging = staging
         self.paths: dict[str, str] = {}
         self.animated_inputs: set[str] = set()
+        self.omitted: list[tuple[str, DiagnosticRange]] = []
         self.inline = DeclaredResourceResolver(
             source_logical_path=source_ref.logical_path,
             resources={},
@@ -113,14 +116,44 @@ class BoundMarkdown:
         self.pattern = re.compile(re.escape(self.prefix) + r"[0-9]+Z")
         self.authorized: dict[str, str] = {}
 
-    def project(self, segment: SourceSegment, plan: RuntimeSemanticsV3Plan | None) -> str:
+    def project(self, segment: SourceSegment, plan: RuntimeSemanticsV3Plan | None, links: LinkRuntimeConfig) -> str:
+        from docwen_plugin_markdown.to_docx.analysis import segment_edits
         from docwen_plugin_markdown.to_docx.segments import shielded_range
 
         source = self.source.text[segment.range.start : segment.range.end]
         text = plan.shielded_source if plan else source
         front_end = yaml_front_matter_end(source)
+
+        edits = iter(segment_edits(text, self.analysis.extensions, links, self.check) if plan else ())
+        edit = next(edits, None)
         pieces = []
         cursor = 0
+
+        def emit_until(stop: int) -> None:
+            nonlocal cursor, edit
+            while edit is not None and edit.start < stop:
+                if edit.start < cursor or edit.end > stop:
+                    raise MarkdownAnalysisError("bound_source_changed")
+                pieces.extend((text[cursor : edit.start], edit.replacement))
+                if edit.warning:
+                    # The warning belongs to the original snapshot, not the shielded projection.
+                    assert plan is not None
+                    i = bisect_right(plan.edits, edit.start, key=lambda item: item[1] + item[2])
+                    delta = plan.edits[i - 1][2] if i else 0
+                    if source[edit.start - delta : edit.end - delta] != text[edit.start : edit.end]:
+                        raise MarkdownAnalysisError("bound_source_changed")
+                    self.omitted.append(
+                        (
+                            edit.warning,
+                            DiagnosticRange(
+                                segment.range.start + edit.start - delta, segment.range.start + edit.end - delta
+                            ),
+                        )
+                    )
+                cursor = edit.end
+                edit = next(edits, None)
+            pieces.append(text[cursor:stop])
+
         for item, binding in self.selections.get(segment.id, ()):
             local = DiagnosticRange(item.range.start - segment.range.start, item.range.end - segment.range.start)
             span = shielded_range(plan, local) if plan else local
@@ -129,6 +162,7 @@ class BoundMarkdown:
                 raise MarkdownAnalysisError("bound_source_changed")
             handle = self.prefix + item.id[1:] + "Z"
             if binding.status == "literal":
+                self.omitted.append(("literal", item.range))
                 replacement = escape_markdown_source_literal(token)
             elif binding.href:
                 alias = token[2:-2].partition("|")[2].strip() or item.target
@@ -162,9 +196,10 @@ class BoundMarkdown:
                     definition.start if definition else None,
                     definition.end if definition else None,
                 )
-            pieces.extend((text[cursor : span.start], replacement))
+            emit_until(span.start)
+            pieces.append(replacement)
             cursor = span.end
-        pieces.append(text[cursor:])
+        emit_until(len(text))
         return "".join(pieces)
 
     def field_links(self, value: str, issue: Callable[[str, str], str]) -> str:

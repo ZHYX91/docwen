@@ -110,6 +110,7 @@ class _Session:
             if message["method"] != "task/progress":
                 break
         assert message["method"] == "task/completed", message
+        self.diagnostics = params.get("diagnostics", [])
         bundle = params["bundle"]
         assert bundle["schema"] == "docwen.artifact_bundle.v3" and bundle["task_id"] == accepted["task_id"]
         (artifact,) = bundle["artifacts"]
@@ -416,3 +417,72 @@ def test_identical_occurrences_bind_by_id_not_literal_text(machine, tmp_path):
         for blip in document.element.iter(qn("a:blip"))
     ]
     assert hashes == [first["sha256"], second["sha256"], first["sha256"]]
+
+
+@pytest.mark.parametrize(
+    ("mode", "fallback", "expected"),
+    [
+        ("keep", "extract_text", "[![alt](img.png)](#missing)"),
+        ("remove", "extract_text", ""),
+        ("extract_address", "extract_text", "#missing"),
+        ("hyperlink", "keep", "[![alt](img.png)](#missing)"),
+        ("hyperlink", "extract_address", "#missing"),
+    ],
+)
+def test_hidden_image_label_needs_no_input_and_never_displays_a_private_handle(
+    machine, tmp_path, mode, fallback, expected
+):
+    assert machine.config.set_value("link.non_embed_links.markdown_mode", mode)
+    assert machine.config.set_value("link.non_embed_links.markdown_hyperlink_fallback", fallback)
+    source, options, requests = _analyze(machine, tmp_path, "pre [![alt](img.png)](#missing) post")
+    assert requests == []
+    staging = tmp_path / "bound"
+    document = Document(str(machine.execute(staging, machine.plan(staging, [source], options), DOCX_MEDIA)))
+    assert not document.inline_shapes
+    assert f"pre {expected} post" in [p.text for p in document.paragraphs]
+
+
+def test_local_and_literal_embeds_and_comments_do_not_resolve_hidden_paths(machine, tmp_path):
+    text = "%% ![hidden](x.png) %%\n\n![[#Section]] ![[#^id]] ![[Note]]\n\n[^unused]: ![](one.png) [[Go]]"
+    source, options, requests = _analyze(machine, tmp_path, text)
+    assert [r["target"] for r in requests] == ["Note"]
+    options["resource_bindings"]["items"] = [{"id": "r1", "status": "literal"}]
+    staging = tmp_path / "bound"
+    document = Document(str(machine.execute(staging, machine.plan(staging, [source], options), DOCX_MEDIA)))
+    assert not document.inline_shapes
+    assert "![[#Section]] ![[#^id]] ![[Note]]" in [p.text for p in document.paragraphs]
+    assert [d["range"] for d in machine.diagnostics if d["code"] == "docwen.markdown.embed.literal"][-1] == requests[0][
+        "range"
+    ]
+
+
+def test_wiki_image_and_resolved_anchor_retain_clickable_images(machine, tmp_path):
+    assert machine.config.set_value("link.non_embed_links.markdown_hyperlink_fallback", "keep")
+    text = "# Target\n\n[![[a.png]]](https://example.org) [![alt](b.png)](#Target)"
+    source, options, requests = _analyze(machine, tmp_path, text)
+    assert [r["target"] for r in requests] == ["a.png", "b.png"]
+    image = _picture(tmp_path, "shared.png", "red")
+    options["resource_bindings"]["items"] = [{"id": r["id"], "input_id": image["input_id"]} for r in requests]
+    staging = tmp_path / "bound"
+    document = Document(str(machine.execute(staging, machine.plan(staging, [source, image], options), DOCX_MEDIA)))
+    links = document.element.xpath(".//w:hyperlink[.//w:drawing]")
+    assert len(links) == 2
+    assert document.part.rels[links[0].get(qn("r:id"))].target_ref == "https://example.org"
+    assert links[1].get(qn("w:anchor"))
+
+
+@pytest.mark.parametrize("indent", ["    ", "\t"])
+def test_note_indents_and_missing_reference_diagnostics(machine, tmp_path, indent):
+    text = (
+        f"a[^1] ![x][missing]\n\n[^1]: Title\n\n{indent}> ![blue](one.png)\n\n[^2]: ignored\n\n    ![hidden](none.png)"
+    )
+    source, options, requests = _analyze(machine, tmp_path, text)
+    assert [r["target"] for r in requests] == ["one.png"]
+    image = _picture(tmp_path, "shared.png", "red")
+    options["resource_bindings"]["items"] = [{"id": "r1", "input_id": image["input_id"]}]
+    staging = tmp_path / "bound"
+    path = machine.execute(staging, machine.plan(staging, [source, image], options), DOCX_MEDIA)
+    with ZipFile(path) as archive:
+        xml = archive.read("word/footnotes.xml")
+        assert b"<w:drawing" in xml and b"none.png" not in xml
+    assert any(d["code"] == "docwen.markdown.image.reference_missing" for d in machine.diagnostics)

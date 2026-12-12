@@ -859,6 +859,28 @@ def project_field_links(
     )
 
 
+def safe_hyperlink_target(target: str, *, internal: bool) -> bool:
+    target = encode_markdown_destination_escapes(target)
+    if not target or any(ord(char) < 32 for char in target):
+        return False
+    if target.startswith("#"):
+        return internal
+    if target.startswith("//"):
+        return False
+    if re.match(r"^[A-Za-z]:[/\\]", target):
+        return True
+    try:
+        parsed_uri = urlsplit(target)
+        scheme = parsed_uri.scheme.lower()
+    except ValueError:
+        return False
+    if scheme in ("http", "https", "ftp", "obsidian"):
+        return bool(parsed_uri.netloc)
+    if scheme in ("mailto", "file"):
+        return bool(parsed_uri.path)
+    return not scheme
+
+
 def _process_non_embed_links(
     text: str,
     *,
@@ -908,25 +930,7 @@ def _process_non_embed_links(
         return literal(original)
 
     def safe_target(target: str) -> bool:
-        target = encode_markdown_destination_escapes(target)
-        if not target or any(ord(char) < 32 for char in target):
-            return False
-        if target.startswith("#"):
-            return hyperlink_projection is not None and normalized_target == "docx"
-        if target.startswith("//"):
-            return False
-        if re.match(r"^[A-Za-z]:[/\\]", target):
-            return True
-        try:
-            parsed_uri = urlsplit(target)
-            scheme = parsed_uri.scheme.lower()
-        except ValueError:
-            return False
-        if scheme in ("http", "https", "ftp", "obsidian"):
-            return bool(parsed_uri.netloc)
-        if scheme in ("mailto", "file"):
-            return bool(parsed_uri.path)
-        return not scheme
+        return safe_hyperlink_target(target, internal=hyperlink_projection is not None and normalized_target == "docx")
 
     issued_links: set[str] = set()
 

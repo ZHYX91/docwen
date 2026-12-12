@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -347,6 +347,7 @@ def process_markdown_links(
     table_safe: bool = False,
     image_scope: str | None = None,
     image_sources: dict[str, tuple[str, str]] | None = None,
+    image_originals: Mapping[str, str] | None = None,
     include_front_matter: bool = True,
     _visited_files: set[str] | None = None,
     _depth: int = 0,
@@ -412,7 +413,11 @@ def process_markdown_links(
         return alias
 
     def authored_link(original: str) -> str:
-        return image_alias_re.sub(lambda match: image_aliases.get(match.group(), (match.group(), ""))[0], original)
+        def restore(match: re.Match[str]) -> str:
+            source = image_aliases.get(match.group(), (match.group(), ""))[0]
+            return image_originals.get(source, source) if image_originals is not None else source
+
+        return image_alias_re.sub(restore, original)
 
     def _protect_expansion(expanded: str) -> str:
         index = len(protected_expansions)
@@ -444,6 +449,7 @@ def process_markdown_links(
             table_safe=table_safe,
             image_scope=image_scope,
             image_sources=image_sources,
+            image_originals=image_originals,
             include_front_matter=False,
             _visited_files=inner_visited,
             _depth=inner_depth,
@@ -478,6 +484,19 @@ def process_markdown_links(
             construct = parse_markdown_image(segment, index)
             if construct is None:
                 construct = parse_inline_link(segment, index, image=False)
+            if (
+                construct is not None
+                and not construct.is_image
+                and image_originals is not None
+                and "![[" in construct.label
+            ):
+                # The label is visible, the URL and title are metadata.
+                label_start = index + 1
+                label_end = label_start + len(construct.label)
+                parts.extend((segment[cursor:label_start], _resolve_embeds(construct.label)))
+                cursor = label_end
+                index = construct.end
+                continue
             if construct is not None:
                 index = construct.end
                 continue
@@ -636,6 +655,7 @@ def process_markdown_links(
                 table_safe=False,
                 image_scope=image_scope,
                 image_sources=image_sources,
+                image_originals=image_originals,
                 include_front_matter=False,
                 _visited_files=_visited_files,
                 _depth=_depth,

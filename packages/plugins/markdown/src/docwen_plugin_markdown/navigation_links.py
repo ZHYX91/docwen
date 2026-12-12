@@ -158,7 +158,8 @@ class DocxNavigationLinks:
         self.hints[token] = target
         return f"[{label}](<{token}>)"
 
-    def prepare(self, nodes: list[dict[str, Any]], allocator: Any) -> None:
+    def unique_headings(self, nodes: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+        """Use the same ambiguity and explicit-ID rules during planning and binding."""
         candidates: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         explicit: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         parse_inline = create_extended_markdown().inline
@@ -210,17 +211,17 @@ class DocxNavigationLinks:
             return contains_authored_image
 
         visit(nodes)
+        for fragment, count in self._explicit_counts.items():
+            candidates[fragment] = explicit.get(fragment, []) if count == 1 else []
+        return {key: matches[0] for key, matches in candidates.items() if len(matches) == 1}
+
+    def prepare(self, nodes: list[dict[str, Any]], allocator: Any) -> None:
+        unique = self.unique_headings(nodes)
         for link in self.links.values():
             fragment = (link.segment, link.fragment)
-            if fragment in self._explicit_counts:
-                if self._explicit_counts[fragment] != 1:
-                    continue
-                matching = explicit.get(fragment, [])
-            else:
-                matching = candidates.get(fragment, [])
-            if len(matching) != 1:
+            node = unique.get(fragment)
+            if node is None:
                 continue
-            node = matching[0]
             if id(node) not in self.nodes:
                 name = "DWNav_" + secrets.token_hex(16)
                 self.nodes[id(node)] = (name, allocator.reserve(name))
