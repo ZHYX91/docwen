@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from docwen_application.execution_outcomes import retained_outputs
 from docwen_cli.error_registry import public_error_code
 from docwen_cli.protocol import category_for_error_code, make_envelope
 from docwen_runtime.path_io import filesystem_path
@@ -118,7 +119,7 @@ class JsonPresenter:
         success = getattr(result, "success", False)
         error_obj = self._result_error(result) if not success else None
         del action_name  # internal runtime actions are not part of protocol 3
-        data = self._single_data(result, input_files=input_files) if success else None
+        data = self._single_data(result, input_files=input_files) if success else self._retained_data(result)
         meta = self._timing_info(result) if self._include_timing else None
         self._warnings.extend(self._result_warning_payloads(result))
 
@@ -165,9 +166,30 @@ class JsonPresenter:
                 raw_inputs.append(result_input)
         normalized_inputs = [str(Path(value).expanduser().resolve(strict=False)) for value in raw_inputs]
         normalized_output = str(Path(output_file).expanduser().resolve(strict=False)) if output_file else ""
-        artifact_items = [
+        data: dict[str, Any] = {
+            "inputs": normalized_inputs,
+            "output": normalized_output,
+            "artifacts": self._artifact_items(artifacts),
+            "details": metadata,
+        }
+        return data
+
+    def _retained_data(self, result: Any) -> dict[str, Any]:
+        artifacts = retained_outputs(result)
+        if not artifacts:
+            return {}
+        # Preserve committed destinations even if the file has since been replaced.
+        return {
+            "output": artifacts[0].staging_path,
+            "artifacts": self._artifact_items(artifacts, finalized=True),
+        }
+
+    def _artifact_items(self, artifacts: Any, *, finalized: bool = False) -> list[dict[str, Any]]:
+        return [
             {
-                "path": str(Path(self._artifact_path(item)).expanduser().resolve(strict=False)),
+                "path": self._artifact_path(item)
+                if finalized
+                else str(Path(self._artifact_path(item)).expanduser().resolve(strict=False)),
                 "kind": str(getattr(item, "kind", "") or ""),
                 "media_type": str(getattr(item, "media_type", "") or ""),
                 "primary": bool(getattr(item, "is_primary", False)),
@@ -175,13 +197,6 @@ class JsonPresenter:
             for item in artifacts
             if self._artifact_path(item)
         ]
-        data: dict[str, Any] = {
-            "inputs": normalized_inputs,
-            "output": normalized_output,
-            "artifacts": artifact_items,
-            "details": metadata,
-        }
-        return data
 
     @staticmethod
     def _proofread_report_from_metrics(result: Any) -> dict[str, Any] | None:
@@ -292,6 +307,7 @@ class JsonPresenter:
         data: dict[str, Any] = {
             "total": total,
             "processed": processed_count,
+            "not_started": sum(self._execution_state(r) == "not_started" for r in results),
             "succeeded": success_count,
             "failed": failed_count,
             "interrupted": interrupted,
@@ -363,12 +379,15 @@ class JsonPresenter:
         item: dict[str, Any] = {
             "input": str(Path(file_path).expanduser().resolve(strict=False)) if file_path else "",
             "success": success,
-            "output": self._normalized_output_path(result),
+            "output": self._normalized_output_path(result) if success else "",
             "error": None,
             "details": {},
         }
         if state := self._execution_state(result):
             item["details"]["execution_state"] = state
+            reason = result.metrics.extra.get("stop_reason")
+            if reason in ("previous_failure", "timeout", "interrupted"):
+                item["details"]["stop_reason"] = reason
         # ── Embed proofread report inline ───────────────────────────
         if success:
             proofread = self._proofread_report_from_metrics(result)
@@ -378,6 +397,7 @@ class JsonPresenter:
             if proofread is not None:
                 item["details"]["proofread"] = proofread
         if not success:
+            item.update(self._retained_data(result))
             err = getattr(result, "error", None)
             if err is not None:
                 error_code = str(getattr(err, "error_type", "internal_error") or "internal_error")

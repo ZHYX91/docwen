@@ -93,7 +93,22 @@ Conversions to Markdown publish a result folder inside the parent selected with 
 - On Windows, every public input and output path must use ordinary absolute syntax and be at most 259 UTF-16 code units. DocWen rejects `\\?\` / `\\.\` extended-length syntax before a backend starts because the supported conversion backends do not share one reliable extended-path contract. Runtime-generated artifact names may cross that boundary internally; DocWen keeps reported paths ordinary while adapting only its own filesystem calls.
 - Global options are limited to language, JSON/text verbosity and timing; batch, parallelism and confirmation flags belong to their commands.
 
+## Partial output / 部分交付
+
+If a local conversion fails after committing files, the exit status remains nonzero. JSON lists those files
+in `data.artifacts` or the failed batch item's `artifacts`. The first retained path appears in `output`.
+Existing files skipped during publication and private staging files are excluded. Check the retained paths before retrying.
+
+本地转换中途失败时，命令仍以非零状态退出。已写入的文件列在 JSON 的 `data.artifacts` 或失败批次项的
+`artifacts` 中，`output` 指向其中第一个文件。清单排除跳过的已有文件和私有暂存文件。重试前请核对保留的路径。
+
 ## Deadlines and proofreading / 截止与校对
+
+JSON counts unstarted inputs in `data.not_started`, a subset of `failed`. For those inputs,
+`details.stop_reason` distinguishes `previous_failure` (error code `batch_stopped_on_error`), `timeout` and `interrupted`.
+
+JSON 的 `data.not_started` 统计 `failed` 中尚未启动的输入。每项的 `details.stop_reason` 分别用
+`previous_failure`、`timeout`、`interrupted` 表示前项失败、超时和用户中断。前项失败对应错误码 `batch_stopped_on_error`。
 
 A batch deadline or Ctrl+C stops further submission and cancels outstanding Application request IDs before
 waiting for workers. JSON keeps one result per input, including successful publications and their paths.

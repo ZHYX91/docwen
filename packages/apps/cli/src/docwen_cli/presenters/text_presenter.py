@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from docwen_application.execution_outcomes import retained_outputs
+
 
 class TextPresenter:
     """Formats conversion results as plain text for terminal output.
@@ -27,6 +29,11 @@ class TextPresenter:
             self._present_warnings(result)
         else:
             self._error(self._format_failure(result))
+            self._present_retained_outputs(result)
+
+    def _present_retained_outputs(self, result: Any) -> None:
+        for artifact in retained_outputs(result):
+            self._error(f"已保留 → {artifact.staging_path}")
 
     def _format_success(self, result: Any) -> str:
         """Format a successful conversion result."""
@@ -77,6 +84,7 @@ class TextPresenter:
             error = getattr(result, "error", None)
             msg = getattr(error, "message", "未知错误") if error else "未知错误"
             self._error(f"  FAIL  {input_path}: {msg}")
+            self._present_retained_outputs(result)
 
     # ── Generic messages ──────────────────────────────────────────
 
