@@ -46,6 +46,7 @@ from docwen_core.models.result import (
 )
 from docwen_core.models.task import TaskEvent
 from docwen_runtime._request_admission import admit_markdown_ocr_options
+from docwen_runtime.capabilities import InputDependencyUnavailable, require_input_capabilities
 from docwen_runtime.config.document_styles import DocumentStyleCatalogError
 from docwen_runtime.engine.route_resolver import RouteResolutionError
 from docwen_runtime.markdown_analysis import RuntimeMarkdownAnalysis, prepare_bound_request
@@ -263,6 +264,16 @@ class TaskManager:
             )
         except CancellationRequested:
             return self._cancelled_result(state)
+        except InputDependencyUnavailable as exc:
+            return self._known_failure_result(
+                state,
+                ConversionErrorInfo(
+                    error_type="dependency_missing",
+                    message=str(exc),
+                    diagnostic_code="INPUT_DEPENDENCY_UNAVAILABLE",
+                ),
+                metrics=ConversionMetrics(input_bytes=input_ref.size_bytes),
+            )
         except RouteResolutionError as exc:
             return self._known_failure_result(
                 state,
@@ -396,6 +407,9 @@ class TaskManager:
         if plugin is None:
             raise RuntimeError(f"Plugin {plugin_id!r} not found in registry")
 
+        require_input_capabilities(
+            route_spec, (ref.format for ref in state.request.input_refs if ref.input_role == "source")
+        )
         if "resource_bindings" in state.request.options or (
             {"markdown_analysis", "markdown_analysis_sha256"} & state.input_ref.metadata.keys()
         ):

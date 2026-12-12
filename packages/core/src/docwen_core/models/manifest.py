@@ -146,6 +146,9 @@ class RouteSpec:
     visibility: Literal["public", "internal"] = "public"
     """Discovery visibility. Internal routes remain executable but are not public file formats."""
 
+    input_requirements: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    """Additional required gates keyed by each concrete source format on a shared route."""
+
     def __post_init__(self) -> None:
         if self.visibility not in {"public", "internal"}:
             raise ValueError("route visibility must be 'public' or 'internal'")
@@ -158,6 +161,7 @@ class RouteSpec:
             "label": self.label,
             "options_schema": dict(self.options_schema),
             "visibility": self.visibility,
+            "input_requirements": {key: list(gates) for key, gates in self.input_requirements.items()},
         }
 
     @classmethod
@@ -169,6 +173,7 @@ class RouteSpec:
             label=data.get("label", ""),
             options_schema=dict(data.get("options_schema", {})),
             visibility=data.get("visibility", "public"),
+            input_requirements={key: tuple(gates) for key, gates in data.get("input_requirements", {}).items()},
         )
 
 
