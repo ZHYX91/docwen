@@ -38,6 +38,18 @@ from tools.workspace_root import is_governed_workspace_root, registered_reposito
 
 LEASE_NAME = ".docwen-temp-lease.json"
 PRODUCTION_WORK_KIND = "production-build-work"
+_PRODUCTION_OWNERS = {
+    PRODUCTION_WORK_KIND: PRODUCTION_BUILD_OWNER,
+    PRODUCTION_OUTPUT_KIND: PRODUCTION_BUILD_OWNER,
+    "msix-build-work": "docwen.release.msix",
+    "msix-publication": "docwen.release.msix",
+    "macos-package": "docwen.release.macos",
+    "macos-publication": "docwen.release.macos",
+    "macos-candidate": "docwen.release.macos",
+    "portable-smoke": "docwen.release.windows",
+    "packaged-gui-verification": "docwen.release.verify-packaged-gui",
+}
+_REVIEW_OUTPUTS = (PRODUCTION_OUTPUT_KIND, "msix-publication", "macos-publication", "macos-candidate")
 PLAN_SCHEMA = "docwen.housekeeping-plan.v1"
 WORKSPACE_ROOT_ENV = _WORKSPACE_ROOT_ENV
 DEFAULT_FAILURE_TTL = timedelta(hours=72)
@@ -259,6 +271,8 @@ def cleanup(*, workspace_root: Path, max_age: timedelta, apply: bool, now: datet
     for marker in markers:
         try:
             runtime_root, payload = _read_lease(marker, temp_root=temp_root)
+            if runtime_root == temp_root:
+                raise HousekeepingError(f"managed_root_forbidden:{runtime_root}")
             age = current_time - _created_at(payload)
             if age < max_age:
                 result["skipped"].append({"path": str(runtime_root), "reason": "not_expired"})
@@ -266,6 +280,9 @@ def cleanup(*, workspace_root: Path, max_age: timedelta, apply: bool, now: datet
             if _lease_process_alive(payload):
                 result["skipped"].append({"path": str(runtime_root), "reason": "owner_process_alive"})
                 continue
+            _validate_target_chain(runtime_root, boundary=temp_root)
+            _assert_no_pending_run_recovery(runtime_root)
+            _check_plan_leases(runtime_root, _snapshot_tree(runtime_root)["leases"], source="lease-policy")
             result["eligible"].append(str(runtime_root))
         except (OSError, ValueError, json.JSONDecodeError) as error:
             result["skipped"].append({"path": str(marker.parent), "reason": str(error)})
@@ -376,9 +393,11 @@ def _owned_dangling_link(path: Path, metadata: os.stat_result, lease: dict[str, 
 
 
 def _production_identity(lease: object) -> bool:
-    return isinstance(lease, dict) and (
-        lease.get("owner") == PRODUCTION_BUILD_OWNER
-        or lease.get("kind") in (PRODUCTION_WORK_KIND, PRODUCTION_OUTPUT_KIND)
+    if not isinstance(lease, dict):
+        return False
+    owner, kind = lease.get("owner"), lease.get("kind")
+    return (isinstance(owner, str) and owner.startswith("docwen.release.")) or (
+        isinstance(kind, str) and kind in _PRODUCTION_OWNERS
     )
 
 
@@ -394,7 +413,9 @@ def _production_record(path: Path, *, recovery: bool = False) -> bool:
             # Existing QA fixtures include arbitrary text in recovery files.
             # A partially written lease marker cannot exclude a running build.
             return not recovery
-    return _production_identity(record.get("lease") if recovery and isinstance(record, dict) else record)
+    return _production_identity(record) or (
+        recovery and isinstance(record, dict) and _production_identity(record.get("lease"))
+    )
 
 
 def _snapshot_tree(root: Path) -> dict[str, Any]:
@@ -575,11 +596,12 @@ def _snapshot_lease(marker: Path, *, root: Path) -> dict[str, Any]:
         raise HousekeepingError(f"foreign_lease_owner:{marker}")
     is_output = marker.name == PRODUCTION_OUTPUT_LEASE
     if is_output or _production_identity(payload):
-        expected_kind = PRODUCTION_OUTPUT_KIND if is_output else PRODUCTION_WORK_KIND
+        kind = payload.get("kind")
         allowed_states = ("active", "retained-cleanup-failure") if is_output else STATES
         if (
-            owner != PRODUCTION_BUILD_OWNER
-            or payload.get("kind") != expected_kind
+            not isinstance(kind, str)
+            or _PRODUCTION_OWNERS.get(kind) != owner
+            or (kind == PRODUCTION_OUTPUT_KIND) != is_output
             or metadata.st_nlink != 1
             or type(payload.get("pid")) is not int
             or payload["pid"] <= 0
@@ -760,6 +782,21 @@ def _assert_no_pending_run_recovery(root: Path) -> None:
     raise HousekeepingError(f"pending_run_recovery:{recovery}")
 
 
+def _check_plan_leases(target: Path, leases: list[dict[str, Any]], *, source: str) -> None:
+    if source == "lease-policy" and not any(lease["path"] == LEASE_NAME for lease in leases):
+        raise HousekeepingError(f"automatic_root_lease_missing:{target}")
+    for lease in leases:
+        if _lease_process_alive(lease):
+            raise HousekeepingError(f"lease_process_alive:{target}:{lease.get('pid')}")
+    for lease in leases:
+        if source == "lease-policy" and lease["kind"] in _REVIEW_OUTPUTS:
+            raise HousekeepingError(f"production_output_requires_review:{target}")
+        if lease["kind"] == "macos-candidate" and (source != "explicit" or lease["path"] != LEASE_NAME):
+            raise HousekeepingError(f"production_candidate_requires_exact_target:{target}")
+        if source == "lease-policy" and _production_identity(lease) and lease["path"] != LEASE_NAME:
+            raise HousekeepingError(f"nested_production_work_requires_review:{target}")
+
+
 def _entry_for_target(
     target: Path,
     *,
@@ -783,14 +820,7 @@ def _entry_for_target(
     _assert_no_pending_run_recovery(absolute_target)
     print(f"[housekeeping] scan: {absolute_target}", file=sys.stderr)
     identity = _snapshot_tree(absolute_target)
-    for lease in identity["leases"]:
-        if _lease_process_alive(lease):
-            raise HousekeepingError(f"lease_process_alive:{absolute_target}:{lease.get('pid')}")
-    for lease in identity["leases"]:
-        if source == "lease-policy" and lease["kind"] == PRODUCTION_WORK_KIND and lease["path"] != LEASE_NAME:
-            raise HousekeepingError(f"nested_production_work_requires_review:{absolute_target}")
-        if source == "lease-policy" and lease["kind"] == PRODUCTION_OUTPUT_KIND:
-            raise HousekeepingError(f"production_output_requires_review:{absolute_target}")
+    _check_plan_leases(absolute_target, identity["leases"], source=source)
     return {
         "path": str(absolute_target),
         "source": source,
@@ -937,6 +967,9 @@ def _automatic_lease_candidates(
             continue
         if _lease_process_alive(payload):
             skipped.append({"path": str(leased_root), "reason": "owner_process_alive"})
+            continue
+        if payload.get("kind") in _REVIEW_OUTPUTS:
+            skipped.append({"path": str(leased_root), "reason": "production_output_requires_review"})
             continue
         if payload.get("state") == "retained-manual":
             skipped.append(
@@ -1101,6 +1134,8 @@ def create_plan(
 
 def observation_action(reason: str) -> str:
     """Explain a refusal without weakening its boundary or mutating a lease."""
+    if "production_output_requires_review" in reason:
+        return "Preserve production output and publication records until the release owner verifies their disposition."
     if "run_recovery" in reason:
         return "Preserve the run and its sibling recovery record; reconcile them manually before retiring either."
     if "apply_progress" in reason or "apply_outcome" in reason:
@@ -1212,9 +1247,7 @@ def _revalidate_entry(entry: dict[str, Any], *, workspace: Path) -> dict[str, An
         _bind_recycle_payload(current_identity, path)
     if current_identity != entry.get("identity"):
         raise HousekeepingError(f"target_identity_changed:{path}")
-    for lease in current_identity["leases"]:
-        if _lease_process_alive(lease):
-            raise HousekeepingError(f"lease_process_alive:{path}:{lease.get('pid')}")
+    _check_plan_leases(path, current_identity["leases"], source=source)
     return current_identity
 
 
