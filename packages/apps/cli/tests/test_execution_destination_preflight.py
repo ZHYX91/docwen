@@ -215,3 +215,32 @@ def test_markdown_source_exact_output_overwrite_is_not_rejected_by_input_format(
     )
     assert execution_v3._preflight_destination(args) is None
     assert output.read_bytes() == b"old"
+
+
+@pytest.mark.parametrize("directory", [True, False])
+def test_expanded_inputs_cannot_share_one_explicit_destination(tmp_path, monkeypatch, directory):
+    from docwen_cli.main import _build_parser
+
+    for name in ("first.md", "second.md"):
+        (tmp_path / name).write_text("# Title", encoding="utf-8")
+    pattern = tmp_path if directory else tmp_path / "*.md"
+    output = tmp_path / "chosen.docx"
+    args = _build_parser().parse_args(["convert", str(pattern), "--to", "docx", "--output", str(output), "--overwrite"])
+    monkeypatch.setattr(execution_v3, "_directory_accepts_write_probe", lambda _: pytest.fail("must not probe"))
+    assert execution_v3.preflight_execution(args) == 2
+    assert not output.exists()
+
+
+def test_expanded_merge_inputs_still_protect_the_original(tmp_path, monkeypatch):
+    docs = [tmp_path / name for name in ("a.pdf", "b.pdf")]
+    for path in docs:
+        path.write_bytes(b"source")
+    args = _args(output_path=docs[0])
+    args.command_path = "merge pdf"
+    args.files = [str(tmp_path / "*.pdf")]
+    monkeypatch.setattr(execution_v3, "_directory_accepts_write_probe", lambda _: pytest.fail("must not probe"))
+    error = execution_v3._preflight_destination(args)
+    assert error and "must not replace" in error[1]
+    args.output_path = str(tmp_path / "merged.pdf")
+    monkeypatch.setattr(execution_v3, "_directory_accepts_write_probe", lambda _: True)
+    assert execution_v3._preflight_destination(args) is None

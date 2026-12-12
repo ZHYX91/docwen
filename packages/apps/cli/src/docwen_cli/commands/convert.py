@@ -13,7 +13,7 @@ import sys
 from typing import Any
 
 from docwen_application.controller import CapabilityUnavailableError
-from docwen_application.conversion_routes import resolve_conversion_route_plan
+from docwen_application.conversion_routes import available_conversion_routes, resolve_conversion_route_plan
 from docwen_application.execution_outcomes import stopped_result
 from docwen_application.runtime_capability_catalog import RuntimeCapabilityCatalog, RuntimeRoute
 from docwen_cli.batch_execution import execute_batch_requests
@@ -91,6 +91,16 @@ def _resolve_runtime_route(
             workflow_category=inspection.workflow_category,
             action_name=action,
         )
+        if route is None:
+            candidates = [
+                candidate
+                for candidate in available_conversion_routes(
+                    catalog, inspection.detected_format, inspection.workflow_category
+                )
+                if candidate.action_name == action
+            ]
+            if len(candidates) == 1:
+                route = candidates[0]
     else:
         if not target_format:
             raise ValueError("Conversion target must be explicit.")
@@ -113,7 +123,8 @@ def _resolve_runtime_route(
         valid_targets = sorted(
             {
                 candidate.target
-                for candidate in catalog.effective_routes(
+                for candidate in available_conversion_routes(
+                    catalog,
                     inspection.detected_format,
                     inspection.workflow_category,
                 )
@@ -164,7 +175,8 @@ def execute_convert(
         raw_files = list(args.files)
     elif hasattr(args, "file") and args.file:
         raw_files = [str(args.file)]
-    files = expand_paths(raw_files)
+    frozen = getattr(args, "_docwen_expanded_inputs", None)
+    files = list(frozen) if frozen is not None else expand_paths(raw_files)
 
     if not files:
         return _print_invalid_input(

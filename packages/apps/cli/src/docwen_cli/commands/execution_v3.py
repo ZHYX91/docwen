@@ -156,6 +156,8 @@ def preflight_execution(args: argparse.Namespace) -> int | None:
             else:
                 print(f"Error: {message}", file=sys.stderr)
             return int(ExitCode.INVALID_INPUT)
+    # Freeze expansion once, before destination checks and runtime creation.
+    args._docwen_expanded_inputs = tuple(expand_paths(list(args.files)))
     preflight = _preflight_destination(args)
     if preflight is not None:
         code, message, details = preflight
@@ -200,7 +202,12 @@ def _preflight_destination(args: argparse.Namespace) -> tuple[str, str, dict[str
         parent = resolved.parent
         if not parent.is_dir():
             return "invalid_input", f"Output parent directory does not exist: {parent}", {"path": str(resolved)}
-        inputs = [Path(value).expanduser().resolve(strict=False) for value in getattr(args, "files", [])]
+        sources = _expanded_inputs(args)
+        if len(sources) > 1 and not args.command_path.startswith("merge "):
+            return "invalid_input", "An exact output path requires one input. Use an output directory.", {}
+        inputs = [Path(value).expanduser().resolve(strict=False) for value in sources]
+        if getattr(args, "in_place", False) and inputs != [resolved]:
+            return "invalid_input", "In-place numbering requires one explicit Markdown file.", {}
         if resolved in inputs and not getattr(args, "in_place", False):
             return "invalid_input", "Output path must not replace an input file.", {"path": str(resolved)}
         if resolved.exists() and not getattr(args, "overwrite", False):
@@ -268,16 +275,21 @@ def _directory_accepts_write_probe(directory: Path) -> bool:
     return succeeded
 
 
+def _expanded_inputs(args: argparse.Namespace) -> tuple[str, ...]:
+    frozen = getattr(args, "_docwen_expanded_inputs", None)
+    return frozen if frozen is not None else tuple(expand_paths(list(getattr(args, "files", []))))
+
+
 def _preflight_batch_collisions(args: argparse.Namespace, output_dir: Path) -> tuple[str, str, dict[str, Any]] | None:
     """Reject deterministic many-to-one output collisions before runtime creation."""
 
-    if getattr(args, "command_path", "") != "batch convert":
+    expanded_inputs = _expanded_inputs(args)
+    if args.command_path != "batch convert" and not (args.command_path == "convert" and len(expanded_inputs) > 1):
         return None
     target_format = normalize_target_format(str(getattr(args, "to", "")))
     markdown_target = target_format == "md"
     extension = target_format
     destinations: dict[str, tuple[Path, list[str]]] = {}
-    expanded_inputs = expand_paths(list(getattr(args, "files", [])))
     for raw_input in expanded_inputs:
         source = Path(raw_input).expanduser().resolve(strict=False)
         if markdown_target or source.suffix.lower() in {".md", ".markdown"}:
