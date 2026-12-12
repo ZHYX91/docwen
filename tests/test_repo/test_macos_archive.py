@@ -11,6 +11,7 @@ from scripts.release import macos_package
 from scripts.release.macos_archive import archive_payload, inventory, verify_extracted, write_inventory
 from scripts.release.macos_package import read_contract
 from scripts.release.publication_contract import PublicationError
+from tests.support.macos_receipt import profile_report
 
 pytestmark = pytest.mark.contract
 
@@ -200,7 +201,12 @@ def test_signature_report_records_maximum_minimum_across_all_macho_files(tmp_pat
 def _checked_packages(archives):
     return {
         "packages": {
-            role: {"asset": path.name, "machine": {"status": "passed"}, **macos_package.file_identity(path)}
+            role: {
+                "asset": path.name,
+                "machine": {"status": "passed"},
+                "profileUpgrade": profile_report(),
+                **macos_package.file_identity(path),
+            }
             for role, path in zip(("gui-cli", "cli-only"), archives, strict=True)
         }
     }

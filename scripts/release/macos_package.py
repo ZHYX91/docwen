@@ -22,7 +22,8 @@ if __package__ in {None, ""}:
 
 from scripts.release.macos_archive import archive_payload, inventory, verify_extracted, write_inventory
 from scripts.release.macos_functional import run_cases, run_machine_case
-from scripts.release.macos_functional_cases import MARKDOWN, TOKEN
+from scripts.release.macos_functional_cases import MARKDOWN, TOKEN, input_fingerprint
+from scripts.release.macos_profile import profile_checks_passed, run_profile_upgrade
 from scripts.release.publication_contract import PublicationError, canonical_json, file_identity, require
 from scripts.release.publication_destination import NewDestination
 from scripts.release.publication_download import atomic_record
@@ -274,6 +275,7 @@ def package(dist: Path, output: Path, report: Path) -> None:
                 "No browser quarantine or manual Gatekeeper exception acceptance",
                 "No interactive menu, drag/drop or physical-device acceptance",
                 "No Developer ID signing or notarization",
+                "Synthetic profile rollback checks original bytes without running older binaries",
             ],
         }
         archives = []
@@ -303,6 +305,7 @@ def package(dist: Path, output: Path, report: Path) -> None:
             require(verify_signatures(installed, app=extracted_app) == signatures, "signature drift after extraction")
             binary_dir = installed / "DocWen.app/Contents/Resources/payload" if app else installed
             cases = run_cases(binary_dir / "DocWenCLI", run.root / (artifact["id"] + "-cases"), REPO)
+            upgrade = run_profile_upgrade(binary_dir / "DocWenCLI", run.root / (artifact["id"] + "-upgrade"))
             machine = run_machine_case(binary_dir / "DocWenCLI", run.root / (artifact["id"] + "-machine"))
             if app:
                 # Test the actual bundle launcher too, independent of the caller's cwd.
@@ -355,6 +358,7 @@ def package(dist: Path, output: Path, report: Path) -> None:
                 )
                 default_input = run.root / "default-profile.md"
                 default_input.write_text(MARKDOWN, encoding="utf-8")
+                default_original = input_fingerprint(default_input)
                 # User configs are sparse and deliberately not backfilled on read.
                 # Observe a seeded override instead of assuming startup creates configs/.
                 profile = default_home / "Library/Application Support/docwen"
@@ -381,6 +385,7 @@ def package(dist: Path, output: Path, report: Path) -> None:
                     timeout=90,
                 )
                 require(converted.returncode == 0, "default-profile conversion failed: " + converted.stderr[-2000:])
+                require(input_fingerprint(default_input) == default_original, "default-profile input changed")
                 default_payload = json.loads(converted.stdout)
                 from docx import Document
 
@@ -438,6 +443,7 @@ def package(dist: Path, output: Path, report: Path) -> None:
                 "signatures": signatures,
                 "cases": cases,
                 "machine": machine,
+                "profileUpgrade": upgrade,
                 "guiSettingsAndLauncher": "passed-offscreen-and-native-launchservices-cocoa"
                 if app
                 else "not-applicable",
@@ -465,6 +471,7 @@ def _publish_archives(
     identities = {}
     for checked in packages.values():
         require(checked["machine"]["status"] == "passed", "Machine verification missing")
+        require(profile_checks_passed(checked.get("profileUpgrade", {})), "profile upgrade verification missing")
         identities[checked["asset"]] = {"bytes": checked["bytes"], "sha256": checked["sha256"]}
     require(set(identities) == {archive.name for archive in archives}, "candidate archive names differ")
     for archive in archives:

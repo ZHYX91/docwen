@@ -13,11 +13,15 @@ import pytest
 from docx import Document
 from scripts.release import macos_functional, macos_package, verify_packaged_cli, verify_packaged_gui
 from scripts.release.publication_contract import PublicationError
+from tests.support.macos_receipt import profile_report
 
 pytestmark = pytest.mark.contract
 
 
-@pytest.mark.parametrize("fault", ["none", "protocol", "timeout", "missing", "payload", "archive", "replaced-parent"])
+@pytest.mark.parametrize(
+    "fault",
+    ["none", "protocol", "timeout", "missing", "payload", "archive", "replaced-parent", "upgrade", "input-replaced"],
+)
 def test_mac_machine_checks_both_extracted_archives_before_publication(tmp_path: Path, monkeypatch, fault: str):
     repo = macos_package.REPO
     manifest = Path("release/macos-production-manifest.v1.json")
@@ -45,6 +49,19 @@ def test_mac_machine_checks_both_extracted_archives_before_publication(tmp_path:
     monkeypatch.setattr(macos_package, "run_cases", lambda *a: [])
     monkeypatch.setattr(verify_packaged_gui, "_verify_settings_smoke_report", lambda _: {})
 
+    upgrades = []
+
+    def check_upgrade(binary, root):
+        name = binary.read_text(encoding="ascii")
+        assert root.name == f"{name}-upgrade"
+        upgrades.append(binary)
+        upgrade = profile_report()
+        if fault == "upgrade" and name == "cli-only":
+            upgrade["profiles"].pop("0.24.2")
+        return upgrade
+
+    monkeypatch.setattr(macos_package, "run_profile_upgrade", check_upgrade)
+
     def compose(_payload, root, _version):
         app = root / "DocWen.app"
         payload = app / "Contents/Resources/payload"
@@ -53,6 +70,10 @@ def test_mac_machine_checks_both_extracted_archives_before_publication(tmp_path:
         return app
 
     def convert(_args, *, env, **_kwargs):
+        if fault == "input-replaced":
+            source = Path(_args[2])
+            previous = source.rename(tmp_path / "old")
+            source.write_bytes(previous.read_bytes())
         logs = Path(env["HOME"]) / "Library/Application Support/docwen/logs"
         logs.mkdir()
         (logs / "mac-profile-proof.log").touch()
@@ -71,6 +92,7 @@ def test_mac_machine_checks_both_extracted_archives_before_publication(tmp_path:
     def smoke(binary, *, work_dir):
         kind = binary.read_text(encoding="ascii")
         seen.append(kind)
+        assert upgrades[-1] == binary
         asset = contract["artifacts"][len(seen) - 1]
         assert kind == asset["id"]
         installed = work_dir.parent / f"{kind}-extracted" / asset["root"]
@@ -100,6 +122,8 @@ def test_mac_machine_checks_both_extracted_archives_before_publication(tmp_path:
     report = tmp_path / "receipts" / "checks.json"
     report.parent.mkdir()
     failures = {
+        "upgrade": (PublicationError, "profile upgrade verification missing"),
+        "input-replaced": (PublicationError, "default-profile input changed"),
         "replaced-parent": (PublicationError, "package report must be new"),
         "protocol": (RuntimeError, "invalid machine terminal"),
         "timeout": (TimeoutError, "session exceeded"),
@@ -119,6 +143,7 @@ def test_mac_machine_checks_both_extracted_archives_before_publication(tmp_path:
         for kind in seen:
             record = packages[kind]
             assert record["machine"]["status"] == "passed"
+            assert record["profileUpgrade"]["status"] == "passed"
             assert record["machine"]["document"]["sha256"] == hashlib.sha256(kind.encode()).hexdigest()
             assert record["sha256"] == hashlib.sha256((output / record["asset"]).read_bytes()).hexdigest()
     timer.alarm.assert_called_with(0)

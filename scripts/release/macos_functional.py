@@ -9,7 +9,14 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from scripts.release.macos_functional_cases import identity, make_cases, make_inputs, require, verify_case
+from scripts.release.macos_functional_cases import (
+    identity,
+    input_fingerprint,
+    make_cases,
+    make_inputs,
+    require,
+    verify_case,
+)
 from scripts.release.verify_packaged_cli import verify_packaged_machine
 
 
@@ -35,7 +42,7 @@ def run_machine_case(binary: Path, root: Path) -> dict[str, Any]:
 def run_cases(binary: Path, root: Path, repo: Path) -> list[dict[str, Any]]:
     root.mkdir()
     inputs = make_inputs(root / "inputs", repo)
-    originals = {name: identity(path) for name, path in inputs.items()}
+    originals = {name: input_fingerprint(path) for name, path in inputs.items()}
     environment = os.environ.copy()
     for key in ("PYTHONPATH", "PYTHONHOME", "DOCWEN_CONFIG_DIR", "DOCWEN_LOG_DIR"):
         environment.pop(key, None)
@@ -68,7 +75,9 @@ def run_cases(binary: Path, root: Path, repo: Path) -> list[dict[str, Any]]:
             payload = json.loads(result.stdout)
             require(payload.get("success") is (case.expected_exit == 0), f"{case.name}: wrong success state")
             outputs = verify_case(case, payload, inputs)
-            require({name: identity(path) for name, path in inputs.items()} == originals, "source input changed")
+            require(
+                {name: input_fingerprint(path) for name, path in inputs.items()} == originals, "source input changed"
+            )
             results.append(
                 {"name": case.name, "exitCode": result.returncode, "outputs": outputs, "inputsUnchanged": True}
             )
