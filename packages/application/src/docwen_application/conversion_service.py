@@ -360,8 +360,23 @@ class ConversionService:
                 "runtime_task_mismatch",
                 "runtime result belongs to a different task",
             )
+        try:
+            outcome = self._validate_and_commit_result(task, result)
+        except ConversionServiceError as exc:
+            if not self._discard_result_artifacts(task.staging_root, result):
+                exc.details["staging_cleanup_failed"] = True
+            raise
+        if outcome.bundle is not None or self._discard_result_artifacts(task.staging_root, result):
+            return outcome
+        warning = ConversionDiagnostic(
+            level="warning",
+            code="staging_cleanup_failed",
+            message="The task ended but some temporary outputs could not be removed.",
+        )
+        return replace(outcome, diagnostics=(*outcome.diagnostics, warning))
+
+    def _validate_and_commit_result(self, task: _TaskRecord, result: ConversionResult) -> ConversionTaskOutcome:
         if not result.success:
-            self._discard_result_artifacts(task.staging_root, result)
             bound_diagnostics = sorted(
                 {diagnostic.artifact_id for diagnostic in result.diagnostics if diagnostic.artifact_id is not None}
             )
@@ -391,7 +406,6 @@ class ConversionService:
                 artifacts=result.artifacts,
             )
         except BundleMappingError as exc:
-            self._discard_result_artifacts(task.staging_root, result)
             raise ConversionServiceError(
                 exc.category,
                 exc.code,
@@ -401,7 +415,6 @@ class ConversionService:
         try:
             validate_artifact_bundle_draft(draft)
         except ArtifactBundleValidationError as exc:
-            self._discard_result_artifacts(task.staging_root, result)
             raise ConversionServiceError(
                 "conversion_failed",
                 exc.code,
@@ -416,7 +429,6 @@ class ConversionService:
             }
         )
         if dangling_diagnostics:
-            self._discard_result_artifacts(task.staging_root, result)
             raise ConversionServiceError(
                 "conversion_failed",
                 "dangling_diagnostic_artifact",
@@ -444,7 +456,6 @@ class ConversionService:
                 (not expected_recognition or expected_placement == "main_md") and bool(ocr_relations)
             )
             if invalid_public_contract or producer_drift:
-                self._discard_result_artifacts(task.staging_root, result)
                 raise ConversionServiceError(
                     "internal",
                     "document_fidelity_option_mismatch",
@@ -458,7 +469,6 @@ class ConversionService:
             try:
                 validate_physical_page_diagnostics(draft, result.diagnostics)
             except BundleMappingError as exc:
-                self._discard_result_artifacts(task.staging_root, result)
                 raise ConversionServiceError(
                     exc.category,
                     exc.code,
@@ -475,7 +485,6 @@ class ConversionService:
                 or preferred[0].metadata.get("ocr_enabled") is not expected_ocr
                 or preferred[0].metadata.get("keep_images") is not expected_images
             ):
-                self._discard_result_artifacts(task.staging_root, result)
                 raise ConversionServiceError(
                     "internal",
                     "physical_page_option_mismatch",
@@ -489,7 +498,6 @@ class ConversionService:
             )
         except Exception as exc:
             logger.exception("Artifact Bundle commit rejected for task %s", result.task_id)
-            self._discard_result_artifacts(task.staging_root, result)
             raise ConversionServiceError(
                 "security",
                 "bundle_commit_failed",
@@ -503,16 +511,16 @@ class ConversionService:
             metrics=result.metrics,
         )
 
-    def _discard_result_artifacts(self, staging_root: str, result: ConversionResult) -> None:
+    def _discard_result_artifacts(self, staging_root: str, result: ConversionResult) -> bool:
         paths = [artifact.staging_path for artifact in result.artifacts]
         if not paths:
-            return
+            return True
         try:
             self._bundle_committer.discard(staging_root=staging_root, artifact_paths=paths)
         except Exception:
-            # Preserve the authoritative task failure. The machine adapter never
-            # projects rejected paths as deliverables even if local cleanup is denied.
-            return
+            # The exception may include private staging paths.
+            return False
+        return True
 
     def _validate_plan_request(
         self,
