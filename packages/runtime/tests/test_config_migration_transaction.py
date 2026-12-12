@@ -239,3 +239,26 @@ def test_interrupted_migration_restores_only_confirmed_writes(tmp_path, legacy, 
         )
     assert {p: p.read_bytes() for p in tmp_path.glob("*.toml")} == legacy
     assert not (tmp_path / tx.CONFIG_JOURNAL_NAME).exists()
+
+
+def test_edit_while_staging_rollback_is_preserved(tmp_path, legacy, monkeypatch):
+    from docwen_runtime import file_transactions as tx
+    from docwen_runtime.config import loader
+
+    target = tmp_path / "gui.toml"
+    external = b"# outside edit while staging rollback"
+
+    def fail_commit(*args, **kwargs):
+        raise OSError("commit failed")
+
+    def change_during_restore(path, content):
+        if path == target:
+            path.write_bytes(external)
+        toml_io.atomic_write_bytes(path, content)
+
+    monkeypatch.setattr(tx, "mark_transaction_committed", fail_commit)
+    monkeypatch.setattr(loader, "atomic_write_bytes", change_during_restore)
+    with pytest.raises(OSError, match="migration"):
+        ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+    assert target.read_bytes() == external
+    assert (tmp_path / tx.CONFIG_JOURNAL_NAME).is_file()

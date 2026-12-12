@@ -190,6 +190,20 @@ def restore_user_file_preimage(
             return
         if version is None or version != preimage.migration_write:
             raise ConfigJournalError(f"External preference edit preserved, recovery required: {preimage.path}")
+        if preimage.content is None:
+            toml_io.durable_unlink(preimage.path)
+            return
+
+        def restore_owned(path: Path, staged: Path, _content: bytes) -> None:
+            # Staging and fsync can be slow. Recheck after both, immediately before rename.
+            if _migration_version(path) != preimage.migration_write:
+                raise ConfigJournalError(f"External preference edit preserved, recovery required: {path}")
+            os.replace(staged, path)
+
+        with toml_io.staged_publishers({preimage.path: restore_owned}):
+            atomic_write(preimage.path, preimage.content)
+        _restore_metadata(preimage.path, preimage)
+        return
 
     def restore_regular(path: Path) -> None:
         if preimage.content is None:
