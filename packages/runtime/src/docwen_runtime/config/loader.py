@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
+import stat
 import tempfile
 import threading
 from collections.abc import Mapping, MutableMapping
@@ -29,11 +30,8 @@ from typing import Any
 
 import docwen_runtime.file_transactions as config_transaction
 from docwen_core.models.result import ConversionDiagnostic
-from docwen_runtime.config.display_migration import migrate_display_preferences
-from docwen_runtime.config.heading_numbering_migration import (
-    MIGRATION_VERSION_KEY,
-    migrate_heading_numbering_preferences,
-)
+from docwen_runtime.config.heading_numbering_migration import MIGRATION_VERSION_KEY
+from docwen_runtime.config.preference_migration import migrate_preferences
 from docwen_runtime.config.registry import (
     CONFIG_FILES,
     relative_key_for_spec,
@@ -436,6 +434,8 @@ def _save_migration_originals(root: Path, originals: dict[Path, _UserFilePreimag
     for path, original in originals.items():
         if path.parent != root or original.symlink_target is not None:
             raise OSError("Migration requires regular preferences in the selected profile")
+        if original.mode is not None and not original.mode & stat.S_IWUSR:
+            raise PermissionError("Read-only preferences cannot be migrated")
         destination = recovery / path.name
         if original.content is None:
             destination = destination.with_suffix(".toml.absent")
@@ -584,7 +584,23 @@ class ConfigLoader:
         """
         merged: dict[str, Any] = {}
         shipped_tree: dict[str, Any] = {}
-        legacy_output_locale: str | None = None
+        if any((self._user_dir / name).exists() for name in ("gui_config.toml", "conversion_config.toml")):
+            raise ConfigSemanticError(
+                "Legacy installation defaults are not a user profile. "
+                "Keep the old directory and follow docs/specs/user-profile.md to import preferences."
+            )
+        originals: dict[str, dict[str, Any]] = {}
+        parse_errors: dict[str, TOMLDecodeError] = {}
+        for spec in CONFIG_FILES:
+            try:
+                originals[spec.rel_path] = _read_toml_file(self._user_dir / spec.rel_path, missing_ok=True)
+            except TOMLDecodeError as exc:
+                parse_errors[spec.rel_path] = exc
+                originals[spec.rel_path] = {}
+        planned = migrate_preferences(originals)
+        migrating = planned != originals
+        if migrating and self._user_dir.resolve() == self._base_dir.resolve():
+            raise ConfigSemanticError("Shipped defaults cannot be used as a migration destination")
         heading_cleanup_recovery_backup: str | None = None
         migrations: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         for spec in CONFIG_FILES:
@@ -595,30 +611,16 @@ class ConfigLoader:
             shipped_tree = deep_merge(shipped_tree, wrap_namespace(base_data, spec.namespace))
 
             try:
-                user_data = _read_toml_file(user_path, missing_ok=True)
-                migrated = migrate_display_preferences(user_data) if spec.rel_path == "gui.toml" else user_data
-                if spec.rel_path == "text.toml":
-                    try:
-                        legacy_template_fill = _read_toml_file(self._user_dir / "template_fill.toml", missing_ok=True)
-                    except TOMLDecodeError:
-                        # Its own registry iteration owns validation/quarantine.
-                        legacy_template_fill = {}
-                    migrated = migrate_heading_numbering_preferences(user_data, legacy_template_fill)
-                if spec.rel_path == "conversion.toml" and legacy_output_locale and "output_locale" not in user_data:
-                    migrated = {**user_data, "output_locale": legacy_output_locale}
+                if spec.rel_path in parse_errors:
+                    raise parse_errors[spec.rel_path]
+                user_data = originals[spec.rel_path]
+                migrated = planned[spec.rel_path]
                 file_data = _merge_file_layers(spec, base_data, migrated)
                 file_data = validate_config_file(spec.rel_path, file_data, base_data)
                 if migrated != user_data:
                     migrations[spec.rel_path] = (user_data, migrated)
-                if spec.rel_path == "gui.toml":
-                    from docwen_core.docx_styles import SHIPPED_STYLE_LOCALES
-
-                    language = migrated.get("language")
-                    old_locale = language.get("locale") if isinstance(language, Mapping) else None
-                    if old_locale in SHIPPED_STYLE_LOCALES:
-                        legacy_output_locale = str(old_locale)
             except (TOMLDecodeError, ConfigSemanticError) as exc:
-                if getattr(_CONFIG_TRANSACTION_STATE, "operation", None) is not None:
+                if migrating or getattr(_CONFIG_TRANSACTION_STATE, "operation", None) is not None:
                     raise
                 try:
                     same_physical_path = base_path.resolve(strict=False) == user_path.resolve(strict=False)
@@ -659,6 +661,11 @@ class ConfigLoader:
         # A nested reload validates the outer transaction. It must never
         # write a file outside that transaction's durable before-images.
         if migrations and getattr(_CONFIG_TRANSACTION_STATE, "operation", None) is None:
+            # An external editor need not share DocWen's lock. Recheck even
+            # unchanged inputs such as the locale or existing destination.
+            for name, previous in originals.items():
+                if _read_toml_file(self._user_dir / name, missing_ok=True) != previous:
+                    raise OSError("User preferences changed before migration")
             self._persist_migrations(migrations)
             return  # The transaction already reloaded and published the new generation.
         self._config = merged

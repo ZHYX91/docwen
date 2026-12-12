@@ -78,3 +78,102 @@ def test_recovery_copy_failure_leaves_preferences_untouched(tmp_path, legacy, mo
         ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
     assert {p: p.read_bytes() for p in tmp_path.glob("*.toml")} == legacy
     assert not list(tmp_path.glob("before-preferences-v1-*/complete"))
+
+
+def test_sparse_profile_direct_upgrade_and_manual_rollback(tmp_path):
+    import shutil
+
+    user = tmp_path / "user"
+    user.mkdir()
+    old = {
+        "image.toml": b'# retain\nocr_language = "japanese"\nsize_limit = 128\nto_md_enable_optimization = true\n',
+        "conversion.toml": b'[md_to_docx]\nlist_separator = ""\neach_line_paragraph = true\n',
+        "document.toml": b'to_md_enable_optimization = false\nto_md_optimization_type = "gongwen"\n',
+        "layout.toml": b'to_md_enable_optimization = true\nto_md_optimization_type = "custom"\n',
+        "output.toml": b'[directory]\nmode = "source"\n',
+    }
+    for name, data in old.items():
+        (user / name).write_bytes(data)
+    loader = ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=user)
+    for _ in range(2):
+        assert loader.config.ocr.language == "japanese"
+        assert loader.config.image.to_md_optimization == "invoice_cn"
+        assert loader.config.layout.to_md_optimization == "custom"
+        assert loader.config.document.to_md_optimization == "none"
+        assert loader.config.template_fill.list_separator == ""
+        assert loader.config.image.size_limit == 128
+        assert "# retain" in (user / "image.toml").read_text()
+        loader.reload()
+    assert loader.set_value("ocr.language", "latin")
+    newer = shutil.copytree(user, tmp_path / "newer")
+    (backup,) = user.glob("before-preferences-v1-*")
+    assert (backup / "complete").read_bytes() == b"1\n"
+    for file in backup.glob("*.toml"):
+        shutil.copyfile(file, user / file.name)
+    for marker in backup.glob("*.toml.absent"):
+        (user / marker.stem).unlink()
+    assert {p.name: p.read_bytes() for p in user.glob("*.toml")} == old
+    assert tomllib.loads((newer / "ocr.toml").read_text())["language"] == "latin"
+
+
+def test_current_explicit_overrides_win_over_old_names(tmp_path):
+    (tmp_path / "image.toml").write_text('ocr_language = "japanese"\n')
+    (tmp_path / "ocr.toml").write_text('language = "english"\n')
+    (tmp_path / "conversion.toml").write_text('[md_to_docx]\nlist_separator = "|"\n')
+    (tmp_path / "template_fill.toml").write_text('list_separator = ""\n')
+    loader = ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+    assert loader.config.ocr.language == "english"
+    assert loader.config.template_fill.list_separator == ""
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("text.toml", "heading_numbering_migration_version = 2"),
+        ("gui_config.toml", "[window]"),
+        ("ocr.toml", "[broken"),
+        ("logger.toml", "console_colorize = 123"),
+    ],
+)
+def test_unsafe_generation_is_left_in_place(tmp_path, name, content):
+    (tmp_path / "image.toml").write_text('ocr_language = "japanese"\n')
+    (tmp_path / name).write_text(content)
+    original = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises((ConfigSemanticError, tomllib.TOMLDecodeError)):
+        ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == original
+
+
+def test_concurrent_edit_of_destination_aborts_migration(tmp_path, monkeypatch):
+    from docwen_runtime.config import loader
+
+    source = tmp_path / "image.toml"
+    source.write_text('ocr_language = "japanese"\n')
+    destination = tmp_path / "ocr.toml"
+    plan = loader.migrate_preferences
+
+    def edit_after_plan(files):
+        result = plan(files)
+        destination.write_text('language = "english"\n')
+        return result
+
+    monkeypatch.setattr(loader, "migrate_preferences", edit_after_plan)
+    with pytest.raises(OSError, match="changed"):
+        ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+    assert source.read_text() == 'ocr_language = "japanese"\n'
+    assert destination.read_text() == 'language = "english"\n'
+    assert not list(tmp_path.glob("before-preferences-v1-*"))
+
+
+def test_readonly_original_is_not_replaced(tmp_path):
+    source = tmp_path / "image.toml"
+    source.write_text('ocr_language = "japanese"\n')
+    mode = source.stat().st_mode
+    source.chmod(0o400)
+    try:
+        with pytest.raises(OSError, match="migration"):
+            ConfigLoader(base_dir=PROJECT_CONFIGS, user_dir=tmp_path)
+        assert source.read_text() == 'ocr_language = "japanese"\n'
+        assert not (tmp_path / "ocr.toml").exists()
+    finally:
+        source.chmod(mode)
