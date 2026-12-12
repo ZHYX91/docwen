@@ -9,8 +9,10 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
 from docwen_core.docx_parsing.table_extraction import (
+    MAX_DOCX_GRID_CELLS,
     DocxTableGeometryError,
     build_docx_table_semantic_grid,
+    docx_table_layout,
     iter_docx_table_origin_cells,
     markdown_table_lines,
     render_docx_table_rows,
@@ -407,3 +409,30 @@ def test_structural_markdown_projection_allows_row_headers_without_column_header
         "| North | 10 |",
         "| South | 8 |",
     ]
+
+
+def test_large_span_keeps_one_sparse_anchor_but_rejects_dense_projection_before_read() -> None:
+    table = _table_with_grid_span(Document(), str(MAX_DOCX_GRID_CELLS + 1))
+    layout = docx_table_layout(table._tbl)
+    assert (layout.row_count, layout.column_count) == (1, MAX_DOCX_GRID_CELLS + 1)
+    assert len(layout.anchors) == 1 and layout.anchors[0].column_span == layout.column_count
+    with pytest.raises(DocxTableGeometryError) as rejected:
+        build_docx_table_semantic_grid(
+            table._tbl, cell_text_resolver=lambda *_: pytest.fail("read contents before validating geometry")
+        )
+    assert rejected.value.code == "grid_budget_exceeded"
+
+
+def test_sparse_layout_does_not_invent_contents_for_omitted_grid_intervals() -> None:
+    table = Document().add_table(rows=1, cols=1)
+    table._tbl.remove(table._tbl.tblGrid)
+    _set_row_grid_offset(table.rows[0]._tr, "gridBefore", "3")
+    _set_row_grid_offset(table.rows[0]._tr, "gridAfter", "13")
+    layout = docx_table_layout(table._tbl)
+    assert [(a.column, a.column_span, a.element is None) for a in layout.anchors] == [
+        (0, 3, True),
+        (3, 1, False),
+        (4, 13, True),
+    ]
+
+    assert [(a.column, a.column_span) for a in layout.anchors_for_headers(2)] == [(0, 2), (2, 1), (3, 1), (4, 13)]

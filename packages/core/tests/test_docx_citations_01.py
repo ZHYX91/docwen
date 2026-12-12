@@ -424,7 +424,7 @@ def test_package_audit_reports_marker_in_body_paragraph_owned_by_a_caption() -> 
     table = SemanticTable(
         row_count=1,
         column_count=1,
-        cells=(SemanticTableCell(0, 0, "value"),),
+        cells=(SemanticTableCell.from_text(0, 0, "value"),),
         caption=SemanticCaption(
             kind="table",
             target_id=None,

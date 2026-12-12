@@ -44,18 +44,18 @@ def _neutral_document() -> SemanticDocument:
             content="Sales channels",
         ),
         cells=(
-            SemanticTableCell(0, 0, "Region", "corner_header", row_span=2),
-            SemanticTableCell(0, 1, "Sales", "column_header", column_span=2),
-            SemanticTableCell(0, 3, "Total", "column_header"),
-            SemanticTableCell(1, 1, "Online", "column_header"),
-            SemanticTableCell(1, 2, "Retail", "column_header"),
-            SemanticTableCell(1, 3, "Combined", "column_header"),
-            SemanticTableCell(2, 0, "North", "row_header", row_span=2),
-            SemanticTableCell(2, 1, "10", "data", column_span=2),
-            SemanticTableCell(2, 3, "22", "data"),
-            SemanticTableCell(3, 1, "8", "data"),
-            SemanticTableCell(3, 2, "9", "data"),
-            SemanticTableCell(3, 3, "17", "data"),
+            SemanticTableCell.from_text(0, 0, "Region", "corner_header", row_span=2),
+            SemanticTableCell.from_text(0, 1, "Sales", "column_header", column_span=2),
+            SemanticTableCell.from_text(0, 3, "Total", "column_header"),
+            SemanticTableCell.from_text(1, 1, "Online", "column_header"),
+            SemanticTableCell.from_text(1, 2, "Retail", "column_header"),
+            SemanticTableCell.from_text(1, 3, "Combined", "column_header"),
+            SemanticTableCell.from_text(2, 0, "North", "row_header", row_span=2),
+            SemanticTableCell.from_text(2, 1, "10", "data", column_span=2),
+            SemanticTableCell.from_text(2, 3, "22", "data"),
+            SemanticTableCell.from_text(3, 1, "8", "data"),
+            SemanticTableCell.from_text(3, 2, "9", "data"),
+            SemanticTableCell.from_text(3, 3, "17", "data"),
         ),
     )
     return SemanticDocument(
@@ -209,7 +209,7 @@ def test_targetless_table_caption_real_docx_round_trip_uses_explicit_pairing(tmp
     table = SemanticTable(
         row_count=1,
         column_count=1,
-        cells=(SemanticTableCell(0, 0, "value"),),
+        cells=(SemanticTableCell.from_text(0, 0, "value"),),
         caption=SemanticCaption(
             kind="table",
             target_id=None,
@@ -242,3 +242,19 @@ def test_targetless_table_caption_real_docx_round_trip_uses_explicit_pairing(tmp
 
     assert imported.diagnostics == ()
     assert imported.document == semantic_document
+
+
+def test_neutral_cell_paragraphs_survive_merge_save_and_reopen(tmp_path):
+    cell = SemanticTableCell(
+        0, 0, (SemanticParagraph((SemanticText("a\tb"),)), SemanticParagraph((SemanticText("second"),))), column_span=2
+    )
+    source = SemanticDocument((SemanticTable(1, 2, (cell,)),))
+    document = Document()
+    DocxSemanticRenderer(document).render_blocks(source.blocks)
+    output = tmp_path / "paragraphs.docx"
+    document.save(output)
+    reopened = Document(output)
+    assert [p.text for p in reopened.tables[0].cell(0, 0).paragraphs] == ["a\tb", "second"]
+    imported = DocxSemanticImporter().import_document(reopened)
+    assert not imported.has_errors
+    assert imported.document == source

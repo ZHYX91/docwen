@@ -67,7 +67,7 @@ def test_generic_table_import_preserves_a_complete_plain_grid_without_diagnostic
     assert imported.diagnostics == ()
     assert len(tables) == 1
     assert (tables[0].row_count, tables[0].column_count) == (2, 2)
-    assert [cell.text for cell in tables[0].cells] == ["A", "B", "1", "2"]
+    assert [cell.plain_text() for cell in tables[0].cells] == ["A", "B", "1", "2"]
     assert imported.document.blocks[-1] == SemanticParagraph((SemanticText("Tail paragraph"),))
 
 
@@ -87,7 +87,7 @@ def test_generic_table_import_preserves_wrapped_rows_and_cells(wrapper: str, wra
 
     assert imported.diagnostics == ()
     assert imported.document.blocks == (
-        SemanticTable(row_count=1, column_count=1, cells=(SemanticTableCell(0, 0, "wrapped"),)),
+        SemanticTable(row_count=1, column_count=1, cells=(SemanticTableCell.from_text(0, 0, "wrapped"),)),
         SemanticParagraph((SemanticText("Tail paragraph"),)),
     )
 

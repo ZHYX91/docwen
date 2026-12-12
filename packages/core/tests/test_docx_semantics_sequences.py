@@ -26,7 +26,7 @@ def _table(target: str, number: str) -> SemanticTable:
     return SemanticTable(
         row_count=1,
         column_count=1,
-        cells=(SemanticTableCell(0, 0, target),),
+        cells=(SemanticTableCell.from_text(0, 0, target),),
         caption=SemanticCaption("table", target, number, "表", target),
     )
 
