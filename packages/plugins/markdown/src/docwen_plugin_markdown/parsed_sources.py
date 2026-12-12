@@ -9,6 +9,7 @@ from string import punctuation
 from typing import Any
 
 import mistune
+from mistune.list_parser import LIST_PATTERN
 from mistune.plugins import import_plugin
 
 from docwen_core.links import markdown_table_cell_ranges
@@ -16,6 +17,7 @@ from docwen_core.markdown_projection import MarkdownProjection
 from docwen_core.models.semantic_document import SemanticMarkdownSource
 
 type Token = dict[str, Any]
+_LIST_ITEM = re.compile(LIST_PATTERN, re.MULTILINE)
 _STRIP = " \r\n\t\f"
 
 
@@ -169,9 +171,11 @@ class _State(mistune.BlockState):
         start = self.next_line
         while start < self.cursor and self.src[start : self.find_line_end_at(start)].strip() == "":
             start = self.find_line_end_at(start)
-        child.view, self.next_line = _lines(self.view, start, src)
-        # Mistune can emit an empty child for a marker-only list item.
-        self.next_line = max(self.next_line, self.find_line_end_at(start))
+        # Mistune omits a marker-only first line from the child parser's
+        # input. The list item itself still owns that line, even if empty.
+        marker = _LIST_ITEM.match(self.src, start)
+        body_start = self.find_line_end_at(start) if marker and not marker["list_3"].strip() else start
+        child.view, self.next_line = _lines(self.view, body_start, src)
         self.env.setdefault("docwen_list_items", {})[id(child.tokens)] = self.view.origin(start, self.next_line)
         return child
 
