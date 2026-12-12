@@ -49,6 +49,7 @@ from docwen_plugin_document.to_markdown.content_tree import (
     images,
     leaves,
     picture_click,
+    resolve_table_metadata,
     visible_pictures,
 )
 from docwen_plugin_document.to_markdown.image_ocr import ImageOcrState, primary_blocks, semantic_ocr, table_grid
@@ -61,7 +62,6 @@ from docwen_core.docx_bookmarks import DocxBookmarkInventory, build_docx_bookmar
 from docwen_core.docx_parsing.document_semantics import (
     extract_object_target,
     extract_semantic_caption,
-    extract_semantic_table_metadata,
     render_semantic_reference_text,
 )
 from docwen_core.docx_parsing.format_features import (
@@ -1190,9 +1190,7 @@ class DocxToMarkdownConverter:
                     table=block,
                 )
                 if semantic_caption is not None or self._extensions.structural_tables:
-                    metadata = extract_semantic_table_metadata(
-                        child, verified_roles=self._table_role_overrides.get(child)
-                    )
+                    metadata = content.table_metadata[child]
                     attributes = (
                         [f"header-rows={metadata.header_rows}", f"header-cols={metadata.header_columns}"]
                         if semantic_caption is not None
@@ -2925,26 +2923,26 @@ class DocxToMarkdownConverter:
         table: SemanticTable | None = None,
         image_renderer: Callable[[Any], str] | None = None,
     ) -> tuple[list[str], int]:
-        """Process a ``<w:tbl>`` element into a Markdown table.
+        """Render a semantic table with the same header boundaries used at import.
 
-        Detects ``w:gridSpan`` (colspan) and ``w:vMerge`` (rowspan) to
-        build a merge-aware semantic grid via ``build_table_semantic_grid``,
-        then renders with ``render_table_semantic_grid``.
-
-        Args:
-            tbl_element: The ``<w:tbl>`` lxml element.
-            para_by_element: Lookup from element id to python-docx Paragraph.
-            _depth: Recursion depth for nested tables.
-
-        Returns (list_of_markdown_lines, image_count).
+        Standalone native callers resolve those boundaries from the physical layout.
         """
         from docwen_core.docx_parsing.table_extraction import (
+            docx_table_layout,
             markdown_table_lines,
             render_docx_table_rows,
         )
 
-        table_metadata = extract_semantic_table_metadata(
-            tbl_element, verified_roles=self._table_role_overrides.get(tbl_element)
+        table_metadata = (
+            content.table_metadata[tbl_element]
+            if content is not None
+            else resolve_table_metadata(
+                tbl_element,
+                docx_table_layout(tbl_element),
+                self._table_role_overrides.get(tbl_element),
+                self._projection_diagnostics,
+                "/word/document.xml",
+            )
         )
         structural = table_metadata.header_rows != 1 or table_metadata.header_columns > 0
         if not self._extensions.structural_tables:

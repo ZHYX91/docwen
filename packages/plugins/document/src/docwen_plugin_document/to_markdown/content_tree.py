@@ -12,11 +12,11 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 
-from docwen_core.docx_parsing.document_semantics import extract_semantic_table_metadata
+from docwen_core.docx_parsing.document_semantics import DocxSemanticTableMetadata, extract_semantic_table_metadata
 from docwen_core.docx_parsing.format_features import detect_paragraph_style_type
 from docwen_core.docx_parsing.list_processing import detect_list_item
 from docwen_core.docx_parsing.style_properties import resolve_run_formatting
-from docwen_core.docx_parsing.table_extraction import docx_table_layout
+from docwen_core.docx_parsing.table_extraction import DocxTableLayout, docx_table_layout
 from docwen_core.models.semantic_document import (
     SemanticBlock,
     SemanticBookmark,
@@ -217,6 +217,41 @@ class _OpenList:
         )
 
 
+def resolve_table_metadata(
+    node: Any,
+    geometry: DocxTableLayout,
+    verified_roles: tuple[int, int] | None,
+    diagnostics: list[tuple[str, str, str]],
+    part_uri: str,
+) -> DocxSemanticTableMetadata:
+    """Keep native and default header hints only when they respect whole cells."""
+    metadata = extract_semantic_table_metadata(node, verified_roles=verified_roles)
+    rows, columns, repeat = metadata.header_rows, metadata.header_columns, metadata.repeat_header
+    for anchor in geometry.anchors:
+        if anchor.element is None:  # Omitted intervals can be split at a role boundary.
+            continue
+        row_conflict = anchor.row < rows < anchor.row + anchor.row_span
+        column_conflict = anchor.column < columns < anchor.column + anchor.column_span
+        if not (row_conflict or column_conflict):
+            continue
+        location = f"{part_uri}:{node.getroottree().getpath(anchor.element)}"
+        if verified_roles is not None:
+            raise ValueError(f"Verified table header boundary crosses a merged cell at {location}")
+        if row_conflict:
+            rows, repeat = 0, "inherit"
+        if column_conflict:
+            columns = 0
+        axis = "row and column" if row_conflict and column_conflict else "row" if row_conflict else "column"
+        diagnostics.append(
+            (
+                "DOCX-TABLE-HEADER-CONFLICT",
+                f"Ignored inferred header {axis} roles crossing a merged cell. Mark whole rows or columns as headers.",
+                location,
+            )
+        )
+    return DocxSemanticTableMetadata(rows, columns, repeat)
+
+
 class DocxContent:
     """The native binding is only for specialist OOXML formatting and recovery."""
 
@@ -240,6 +275,7 @@ class DocxContent:
         self.occurrence = 0
         self._paths: dict[Any, tuple[int, ...]] = dict.fromkeys(flow.parts, ())
         self._native: dict[int, Any] = {}
+        self.table_metadata: dict[Any, DocxSemanticTableMetadata] = {}
         self._order = 0
         self._bookmarks: dict[str, str] = {}
 
@@ -475,10 +511,11 @@ class DocxContent:
         if depth > 16:
             raise ValueError("DOCX table nesting exceeds 16 levels")
         source = self.source(node)
-        metadata = extract_semantic_table_metadata(
-            node, default_first_row=False, verified_roles=self.converter._table_role_overrides.get(node)
-        )
         geometry = docx_table_layout(node, check_cancelled=self.check)
+        metadata = resolve_table_metadata(
+            node, geometry, self.converter._table_role_overrides.get(node), self.flow.diagnostics, source.part_uri
+        )
+        self.table_metadata[node] = metadata
         cells = []
         for anchor in geometry.anchors_for_headers(metadata.header_columns):
             row, col, cell, width = anchor.row, anchor.column, anchor.element, anchor.column_span
