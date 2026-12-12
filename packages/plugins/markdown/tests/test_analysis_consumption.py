@@ -262,6 +262,52 @@ def test_bound_jpeg_reused_in_body_and_hyperlink(tmp_path, variant, monkeypatch)
             assert image.getpixel((0, 0)) == (254, 0, 0)
 
 
+@pytest.mark.parametrize(
+    "alias",
+    ["![a](a.png)", "[here](https://example.org)", "![a][ref]", "![[a.png]]", "![[Other]]", "See [draft]"],
+)
+def test_bound_wiki_alias_is_literal_metadata(tmp_path, alias):
+    template = _template()
+    token = f"[[Note|{alias}]]"
+    text = f"{token}\n\n[ref]: a.png"
+    [request] = _analyze(template, text).requests
+    assert (request.id, request.kind, request.target) == ("r1", "wiki_navigation", "Note")
+    assert text[request.range.start : request.range.end] == token
+    href = "https://example.org/r1"
+    result = _convert(tmp_path, template, [text], [{"href": href}])
+    assert result.success, result.error
+    doc = Document(result.artifacts[0].staging_path)
+    [link] = doc.paragraphs[0].hyperlinks
+    assert (link.text, link.address) == (alias, href)
+    assert doc.paragraphs[0].text == alias
+    assert not doc.inline_shapes
+
+
+def test_bound_wiki_alias_keeps_adjacent_resources_and_link_targets(tmp_path):
+    from PIL import Image
+
+    Image.new("RGB", (3, 4), "blue").save(tmp_path / "real.png")
+    template = _template()
+    alias = "![a](private.png) [here](https://example.org/hidden)"
+    text = rf"\![[Note|{alias}]] [![visible](real.png)](https://example.org/outer) [[Next]]"
+    assert [request.target for request in _analyze(template, text).requests] == ["Note", "real.png", "Next"]
+    result = _convert(
+        tmp_path,
+        template,
+        [text],
+        [{"href": "https://example.org/r1"}, {"input_id": "real.png"}, {"href": "https://example.org/r3"}],
+    )
+    assert result.success, result.error
+    paragraph = Document(result.artifacts[0].staging_path).paragraphs[0]
+    assert paragraph.text.startswith("!" + alias)
+    assert [(link.text, link.address) for link in paragraph.hyperlinks] == [
+        (alias, "https://example.org/r1"),
+        ("", "https://example.org/outer"),
+        ("Next", "https://example.org/r3"),
+    ]
+    assert paragraph._p.xml.count("<w:drawing>") == 1
+
+
 def test_header_and_body_navigation_use_different_targets(tmp_path):
     text = "---\nfield: '[[Go]]'\n---\n[[Go]] ![[Note]]"
     result = _convert(

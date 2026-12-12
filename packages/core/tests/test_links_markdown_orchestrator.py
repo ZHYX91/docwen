@@ -60,6 +60,25 @@ def test_source_projection_preserves_link_label_literal_spans(source: str) -> No
     assert "](https://example.test/item)" in visible or "](picture.png)" in visible
 
 
+@pytest.mark.parametrize("mode", ["keep", "extract_text"])
+@pytest.mark.parametrize("alias", ["![a](private.png)", "[here](https://example.org)", "![[hidden.png]]"])
+def test_wiki_alias_owns_inner_syntax_without_masking_ordinary_neighbors(tmp_path: Path, mode: str, alias: str) -> None:
+    wiki = f"[[Note|{alias}]]"
+    source = f"![before](before.png) {wiki} [after](https://example.org/after)"
+    result = process_markdown_links(
+        source,
+        str(tmp_path / "note.md"),
+        link_config=replace(
+            _ORCHESTRATOR_POLICY,
+            non_embed_wiki_mode=mode,
+            non_embed_markdown_mode="extract_text",
+            embed_wiki_image_mode="extract_text",
+            embed_markdown_image_mode="extract_text",
+        ),
+    )
+    assert result == f"before {wiki if mode == 'keep' else alias} after"
+
+
 def test_source_projection_does_not_protect_escaped_label_backticks() -> None:
     source = r"[visible \`%%\`](https://example.test/item)"
     assert split_markdown_inline_segments(source, protect_bare_urls=False, protect_link_label_atoms=True) == [

@@ -584,6 +584,11 @@ def _visible_markdown_images(
             index += 1
             label_end, link_end = index + len(link.label), link.end
             label_atoms = {index + atom.start: index + atom.end for atom in _inline_source_owners(link.label)}
+        elif segment[index] in "[!":
+            # Unlike a Markdown link label, a Wiki alias never owns a nested image.
+            limit = label_end if index < label_end else None
+            wiki = match_wiki_link(segment, index, limit) or match_wiki_embed(segment, index, limit)
+            index = wiki.end() if wiki is not None else index + 1
         else:
             index += 1
 
@@ -813,14 +818,17 @@ def _replace_markdown_links(
             index = image_construct.end
             continue
         if segment[index] != "[":
-            index += 1
+            embed = match_wiki_embed(segment, index) if segment[index] == "!" else None
+            index = embed.end() if embed is not None else index + 1
             continue
 
         construct = parse_inline_link(segment, index, image=False)
         if construct is None and resource_references:
             construct = parse_resource_label_reference(segment, index, image_prefix=image_prefix)
         if construct is None:
-            index += 1
+            # Keep the original label intact for the subsequent Wiki policy pass.
+            navigation = match_wiki_link(segment, index)
+            index = navigation.end() if navigation is not None else index + 1
             continue
         original = segment[index : construct.end]
         if projection:
@@ -1202,6 +1210,10 @@ def _process_non_embed_links(
                 construct = parse_inline_link(segment, index, image=False)
             if construct is not None:
                 index = construct.end
+                continue
+            embed = match_wiki_embed(segment, index)
+            if embed is not None:
+                index = embed.end()
                 continue
             match = match_wiki_link(segment, index)
             if match is None:

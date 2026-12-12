@@ -536,6 +536,11 @@ def process_markdown_links(
             if construct is not None:
                 index = construct.end
                 continue
+            # A Wiki navigation owns its entire display label, including embed-like text.
+            navigation = match_wiki_link(segment, index)
+            if navigation is not None:
+                index = navigation.end()
+                continue
             match = match_wiki_embed(segment, index)
             if match is None:
                 index += 1
