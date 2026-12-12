@@ -156,7 +156,7 @@ def test_non_json_numbers_are_rejected_in_both_directions(literal: str) -> None:
         b'{"id":1e999}',
         b'{"id":1e-999}',
         b'{"id":1.0000000000000001}',
-        b'{"id":9007199254740992}',
+        b'{"id":9007199254740993.0}',
         b'{"items":' + b"[" * 128 + b"]" * 128 + b"}",
     ],
 )
@@ -167,8 +167,17 @@ def test_reader_rejects_ambiguous_wire_values(body: bytes) -> None:
     assert rejected.value.code == "invalid_frame_payload"
 
 
-def test_safe_integer_boundary_and_unicode_scalar_roundtrip() -> None:
-    payload = {"id": 2**53 - 1, "key": "💡", "weight": 0.25}
-    assert read_frame(io.BytesIO(encode_frame(payload))) == payload
-    with pytest.raises(FramingError):
-        encode_frame({"id": -(2**53)})
+@pytest.mark.parametrize("request_id", [2**53 - 1, 2**53, 2**53 + 1, -(2**53 + 1), 10**80 + 1])
+def test_python_integer_tokens_round_trip_exactly(request_id: int) -> None:
+    payload = {"id": request_id, "key": "💡", "items": [-request_id, 0.25]}
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    raw = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body
+    decoded = read_frame(io.BytesIO(raw))
+    assert decoded == payload
+    assert decoded is not None and type(decoded["id"]) is int
+    assert encode_frame(decoded) == raw
+
+
+def test_writer_rejects_float_whose_json_token_would_change_integer_value() -> None:
+    with pytest.raises(FramingError, match="UTF-8 JSON object"):
+        encode_frame({"weight": 1e23})

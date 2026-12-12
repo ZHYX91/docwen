@@ -89,9 +89,16 @@ Content-Length: <decimal UTF-8 byte count>\r\n
 
 There is exactly one canonical `Content-Length` header, its value is in the range `1..16777216`, and line endings
 are CRLF. Each object has unique decoded keys. Strings contain only Unicode scalars. The maximum nesting is
-128 containers including the root. Numbers are finite and integral values must lie within ±(2^53−1).
-Reject a fractional value that rounds to an integer or underflows to zero. Artifact bytes never travel through JSON-RPC. stderr is for human/runtime logs and must not contain
-protocol frames. EOF terminates an idle server; the client must first cancel or await any accepted task.
+128 containers including the root. Numbers must be finite. Reject a fractional value that rounds to an integer
+or underflows to zero.
+
+Before negotiation and in both 2.0 and 2.1, the Python service preserves JSON integer tokens exactly, subject
+to Python's integer conversion limit, the frame budget and field-specific constraints. This includes numeric
+request IDs echoed in responses. The TypeScript client sends string request IDs and rejects integers outside
+±(2^53−1) because JavaScript cannot reliably distinguish adjacent integers beyond that range.
+
+Artifact bytes never travel through JSON-RPC. stderr is for human/runtime logs and must not contain protocol
+frames. EOF terminates an idle server. The client must first cancel or await any accepted task.
 
 ## Machine lifecycle
 

@@ -55,8 +55,9 @@ def _check_wire_value(value: Any, depth: int = 0) -> None:
                 _check_wire_value(item, depth + 1)
     elif isinstance(value, str):
         value.encode("utf-8")
-    elif isinstance(value, (int, float)) and abs(value) > 2**53 - 1:
-        raise ValueError("unsafe numeric range")
+    elif isinstance(value, float) and value.is_integer() and Decimal(repr(value)) != value:
+        # The JSON encoder would emit an exponent token that _parse_decimal rejects.
+        raise ValueError("unrepresentable JSON number")
 
 
 def read_frame(stream: BinaryIO) -> dict[str, Any] | None:

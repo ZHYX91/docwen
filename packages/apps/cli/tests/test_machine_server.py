@@ -268,6 +268,21 @@ def _run(
     return exit_code, responses
 
 
+@pytest.mark.parametrize("minor", [0, 1])
+def test_server_echoes_distinct_large_integer_ids_across_negotiation(minor: int) -> None:
+    init = _initialize()
+    init["params"]["protocol"]["minor"] = minor
+    init["id"] = 2**53
+    requests = [init, _request("capability/list", 2**53 + 1, {}), _request("capability/list", -(2**53 + 1), {})]
+    exit_code, responses = _run(requests, _Service())
+
+    assert exit_code == 0
+    assert responses[0]["result"]["protocol"] == init["params"]["protocol"]
+    assert [reply["id"] for reply in responses] == [request["id"] for request in requests]
+    assert all("result" in reply and type(reply["id"]) is int for reply in responses)
+    validate_trace([*requests, *responses], requires_terminal=False)
+
+
 def test_initialize_discovery_plan_execute_and_terminal_trace() -> None:
     requests = [
         _initialize(),
