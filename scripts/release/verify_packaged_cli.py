@@ -2795,6 +2795,13 @@ class _MachineSmokeResources:
         return errors
 
 
+def verify_packaged_machine(binary_path: Path, *, work_dir: Path) -> Path:
+    """Exercise the shipped executable with a fresh profile and return its verified DOCX."""
+    (work_dir / "config_home").mkdir()
+    (work_dir / "log_home").mkdir()
+    return _run_machine_protocol_smoke(binary_path, work_dir=work_dir)
+
+
 def _run_machine_protocol_smoke(binary_path: Path | Sequence[str], *, work_dir: Path) -> Path:
     resources = _MachineSmokeResources()
     failure: BaseException | None = None
@@ -2873,12 +2880,18 @@ def _run_machine_protocol_smoke_impl(
     # deliberately 200+ characters for separate long-path coverage.
     resources.physical_temp = tempfile.TemporaryDirectory(prefix="dw-physical-")
     physical_governed_root = Path(resources.physical_temp.name)
+    if sys.platform == "darwin":
+        # Match the canonical /private/var path used by the packaged process.
+        physical_governed_root = physical_governed_root.resolve(strict=True)
     (physical_governed_root / "README.md").write_text("# DocWen 本地工作区\n", encoding="utf-8")
     physical_runtime_temp = physical_governed_root / "temp" / "runtime"
     physical_system_temp = physical_governed_root / "temp" / "system"
     physical_runtime_temp.mkdir(parents=True)
     physical_system_temp.mkdir()
     env = os.environ.copy()
+    if sys.platform == "darwin" and isinstance(binary_path, Path):
+        env.pop("PYTHONPATH", None)
+        env.pop("PYTHONHOME", None)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["DOCWEN_CONFIG_DIR"] = str(work_dir / "config_home")
@@ -3829,12 +3842,10 @@ def main(argv: list[str]) -> int:
     with _temporary_directory_with_long_path_cleanup(prefix="docwen-packaged-cli-") as temp_dir:
         work_dir = _build_long_path_work_dir(Path(temp_dir))
         work_dir.mkdir(parents=True)
-        (work_dir / "config_home").mkdir(parents=True, exist_ok=True)
-        (work_dir / "log_home").mkdir(parents=True, exist_ok=True)
         source = work_dir / "示例 数据.xlsx"
         _write_xlsx(source)
 
-        machine_output_file = _run_machine_protocol_smoke(binary_path, work_dir=work_dir)
+        machine_output_file = verify_packaged_machine(binary_path, work_dir=work_dir)
         _verify_capability_discovery(binary_path, work_dir=work_dir)
         _verify_optimization_discovery(binary_path, work_dir=work_dir)
         template_output_file = _run_template_resource_smoke(binary_path, work_dir=work_dir)

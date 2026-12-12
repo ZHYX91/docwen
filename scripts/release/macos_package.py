@@ -21,7 +21,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.release.macos_archive import archive_payload, inventory, verify_extracted, write_inventory
-from scripts.release.macos_functional import run_cases
+from scripts.release.macos_functional import run_cases, run_machine_case
 from scripts.release.macos_functional_cases import MARKDOWN, TOKEN
 from scripts.release.publication_contract import PublicationError, canonical_json, file_identity, require
 from scripts.release.publication_download import atomic_record
@@ -301,6 +301,7 @@ def package(dist: Path, output: Path, report: Path) -> None:
             require(verify_signatures(installed, app=extracted_app) == signatures, "signature drift after extraction")
             binary_dir = installed / "DocWen.app/Contents/Resources/payload" if app else installed
             cases = run_cases(binary_dir / "DocWenCLI", run.root / (artifact["id"] + "-cases"), REPO)
+            machine = run_machine_case(binary_dir / "DocWenCLI", run.root / (artifact["id"] + "-machine"))
             if app:
                 # Test the actual bundle launcher too, independent of the caller's cwd.
                 environment = os.environ.copy()
@@ -429,12 +430,12 @@ def package(dist: Path, output: Path, report: Path) -> None:
                 )
             verify_extracted(installed)
             verify_signatures(installed, app=extracted_app)
-            require(file_identity(archive) == archive_identity, "candidate archive changed during tests")
             results["packages"][artifact["id"]] = {
                 "asset": artifact["name"],
                 **archive_identity,
                 "signatures": signatures,
                 "cases": cases,
+                "machine": machine,
                 "guiSettingsAndLauncher": "passed-offscreen-and-native-launchservices-cocoa"
                 if app
                 else "not-applicable",
@@ -442,6 +443,14 @@ def package(dist: Path, output: Path, report: Path) -> None:
                 "defaultUserProfile": "passed-with-isolated-home" if app else "not-applicable",
             }
             archives.append(archive)
+        # The first archive also has to survive all tests of the second package.
+        for archive, artifact in zip(archives, contract["artifacts"], strict=True):
+            checked = results["packages"][artifact["id"]]
+            require(checked["machine"]["status"] == "passed", "Machine verification missing")
+            require(
+                file_identity(archive) == {"bytes": checked["bytes"], "sha256": checked["sha256"]},
+                "candidate archive changed during tests",
+            )
         _publish_archives(archives, output=output, report=report, results=results)
 
 

@@ -4,11 +4,32 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 from pathlib import Path
 from typing import Any
 
 from scripts.release.macos_functional_cases import identity, make_cases, make_inputs, require, verify_case
+from scripts.release.verify_packaged_cli import verify_packaged_machine
+
+
+def run_machine_case(binary: Path, root: Path) -> dict[str, Any]:
+    """Bound the entire stdio session, including a blocked frame read, on the Mac build's main thread."""
+    root.mkdir()
+    work_dir = root.resolve(strict=True)
+
+    def expired(*_: object) -> None:
+        raise TimeoutError("packaged Machine session exceeded 600 seconds")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.alarm(600)
+        output = verify_packaged_machine(binary, work_dir=work_dir)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    require(output.is_file() and output.resolve().is_relative_to(work_dir), "missing local Machine output")
+    return {"status": "passed", "document": identity(output)}
 
 
 def run_cases(binary: Path, root: Path, repo: Path) -> list[dict[str, Any]]:
