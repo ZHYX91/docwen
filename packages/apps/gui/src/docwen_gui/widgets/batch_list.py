@@ -407,7 +407,8 @@ class BatchEntryItemWidget(QWidget):
         self._header_layout = QGridLayout(header_row)
         self._header_layout.setContentsMargins(0, 0, 0, 0)
         set_metric(self._header_layout, "setSpacing", _SPACING_XS)
-        self._header_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        # Let the grid use its height-for-width allocation; top-align its
+        # individual items without capping the layout at its flat size hint.
 
         self.status_button = QToolButton(header_row)
         self.status_button.setObjectName("batchEntryStatusIcon")
@@ -865,8 +866,11 @@ class BatchEntryItemWidget(QWidget):
     # ── List item binding ──────────────────────────────────────────────
 
     def bind_list_item(self, list_widget: QListWidget, item: QListWidgetItem) -> None:
+        if self._list_widget is not None:
+            self._list_widget.viewport().removeEventFilter(self)
         self._list_widget = list_widget
         self._list_item = item
+        list_widget.viewport().installEventFilter(self)
         self._sync_item_size_hint()
 
     def _sync_item_size_hint(self) -> None:
@@ -897,14 +901,28 @@ class BatchEntryItemWidget(QWidget):
                 except RuntimeError:
                     return
                 if self._list_widget is not None:
-                    self._list_widget.doItemsLayout()
+                    # Resize callbacks update sibling cards too. Let Qt
+                    # coalesce their hints after this stack has unwound.
+                    self._list_widget.scheduleDelayedItemsLayout()
                 return
         try:
             self._list_item.setSizeHint(self.sizeHint())
             if self._list_widget is not None:
-                self._list_widget.doItemsLayout()
+                self._list_widget.scheduleDelayedItemsLayout()
         except RuntimeError:
             return
+
+    def eventFilter(self, watched, event) -> bool:
+        if (
+            self._list_widget is not None
+            and watched is self._list_widget.viewport()
+            and event.type() == QEvent.Type.Resize
+        ):
+            # The explicit item width can keep Qt from resizing the card when
+            # only its viewport changes. Recompute from that owning viewport;
+            # share the existing timer with typography and layout requests.
+            self._typography_layout_timer.start(0)
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
