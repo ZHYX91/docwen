@@ -6,7 +6,8 @@
 
 - 根目录保留入口：`README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`CHANGELOG.md`，以及既有许可与声明文件。开发步骤只在 `docs/development.md` 及其语言版本维护。
 - `docs/README.md` 索引产品指南、开发、架构和规格。README 译本放 `docs/i18n/README.<locale>.md`，任务指南放 `docs/guides/`，截图放 `docs/assets/screenshots/`。
-- 公开产品 README 保留 `# DocWen` 和统一原生语言导航，使用 `·` 分隔及 GitHub `blob/main` 绝对链接；保留既有语言代码。
+- 产品 README 的简体中文标题用 `# DocWen · 博文简记`，繁体中文用 `# DocWen · 博文簡記`，其他语言用 `# DocWen`。中文正文可直接称“博文简记”或“博文簡記”。命令、文件名和协议标识保持原样。
+- 语言导航统一使用各语言的原生名称、`·` 分隔符和 GitHub `blob/main` 绝对链接，保留既有语言代码。
 - 普通文件使用小写英文和连字符。保留 `README.md` 等惯用名称及既有许可证文件名。日期用于历史记录，不用于长期指南。
 - 完整语言版本分文件：英文 `name.md`，中文 `name.zh-CN.md`。专业术语、界面原文和样例可包含多种语言；不要求为所有工程参考新增翻译。
 - 正式技术决策随源码保存在 `docs/architecture/decisions/`。本机计划、迁移回执、运行日志和历史验收记录属于维护工作区。普通 clone 必须自带使用、构建、测试与发布所需说明。

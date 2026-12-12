@@ -1,4 +1,4 @@
-# DocWen
+# DocWen · 博文簡記
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/ZHYX91/docwen/main/assets/icon.svg" alt="DocWen logo" width="120">
@@ -6,7 +6,7 @@
 
 [English](https://github.com/ZHYX91/docwen/blob/main/README.md) · [简体中文](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.zh-CN.md) · [繁體中文](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.zh-TW.md) · [Deutsch](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.de-DE.md) · [Français](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.fr-FR.md) · [Español](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.es-ES.md) · [Português](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.pt-BR.md) · [Русский](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.ru-RU.md) · [日本語](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.ja-JP.md) · [한국어](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.ko-KR.md) · [Tiếng Việt](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.vi-VN.md) · [العربية](https://github.com/ZHYX91/docwen/blob/main/docs/i18n/README.ar.md)
 
-DocWen 在本機轉換辦公檔案。它能把 Word 轉成 Markdown、把 Markdown 匯出為 Word、從 PDF 中擷取文字和表格，也能處理試算表、圖片和常見的檔案整理工作。日常操作使用圖形介面；需要批次自動化時使用命令列。
+博文簡記可在本機轉換和校對辦公文件。你可以把 Word 轉成 Markdown，將 Markdown 匯出為 Word，從 PDF 擷取文字和表格，也可以整理試算表和圖片。日常操作可用圖形介面，批次處理可用命令列。
 
 介面語言僅控制應用程式文字與版面；一般設定中的「工作輸出語言」獨立控制產生的標籤、文件樣式與校對註解，不翻譯內文。切換介面不會更改已儲存的輸出語言或範本。OCR「自動」跟隨工作輸出語言。「解析 Markdown」中的每行獨立成段選項預設關閉，可將一般內文逐行轉成 Word 段落。
 
@@ -19,13 +19,13 @@ DocWen 在本機轉換辦公檔案。它能把 Word 轉成 Markdown、把 Markdo
 - **範本與校對**：使用自訂範本產生文件，依自己的詞庫檢查錯別字、標點與符號。
 - **單檔或批次處理**：桌面介面適合日常操作，CLI 適合重複工作。
 
-DocWen 支援 DOCX、XLSX、PDF 和一些舊版辦公、圖片格式，但**並非所有格式之間都能互轉**。實際取決於操作、系統平台及安裝的轉換軟體，參見[功能說明](../capabilities.md)。
+博文簡記支援 DOCX、XLSX、PDF 和一些舊版辦公、圖片格式，但**並非所有格式之間都能互轉**。實際取決於操作、系統平台及安裝的轉換軟體，參見[功能說明](../capabilities.md)。
 
 **依工作查找：** [命令列參考](../cli.md)列出可用參數，[格式能力表](../capabilities.md)記錄轉換路線與相依套件，[Markdown 相容性說明](../specs/markdown-compatibility.md)解釋延伸語法，[疑難排解](../maintenance/troubleshooting.md)協助定位失敗。本頁保留常用流程與範例。
 
 ## 離線處理
 
-檔案由本機處理，不需要上傳到線上轉換服務。DocWen 限制自身 Python 程序內相依套件的網路存取；外部啟動的 Office、WPS、LibreOffice 仍遵循它們自身及系統的網路原則。處理敏感檔案時，也應檢查這些外部軟體的設定。
+博文簡記在本機處理檔案，無須將檔案上傳至線上轉換服務。程式會限制自身 Python 程序內相依套件的網路存取。外部啟動的 Office、WPS 和 LibreOffice 仍遵循各自及系統的網路原則。處理敏感檔案時，也請檢查這些軟體的設定。
 
 ## 📸 介面截圖
 
@@ -102,7 +102,7 @@ Mac 套件保留 ad-hoc 簽章，未使用 Developer ID 簽章或 Apple 公證�
 
 ### Linux GUI 版本前置條件
 
-**支援的打包目標**：DocWen 支援 Ubuntu 24.04 x64 打包 GUI 與 CLI。以下前置條件
+**支援的打包目標**：博文簡記提供 Ubuntu 24.04 x64 的圖形介面版與命令列版。以下前置條件
 不會把支援承諾擴展到其他發行版或架構。
 
 - 已安裝桌面環境（GNOME、KDE、XFCE 等均可）
@@ -200,7 +200,7 @@ Mac 套件保留 ad-hoc 簽章，未使用 Developer ID 簽章或 Apple 公證�
 4. `convert <file> --to <fmt> (--output-dir <dir> | --output <path>) --dry-run --json`：檢查辨識到的格式、轉換方法和參數，不產生檔案。
 5. `convert <file> --to <fmt> (--output-dir <dir> | --output <path>) ...`：確認後再執行正式轉換。
 
-其他軟體或外掛透過 `serve --stdio` 使用 Machine Protocol v2：查詢可用操作、規劃工作，再執行。這是用於軟體整合的穩定介面；CLI 的 `--json` 供終端機指令碼讀取結果。需要開啟桌面介面或將檔案傳給 DocWen 時，使用 `gui open|activate|status`。詳見[命令列說明](../cli.md)和[整合協定](../specs/machine-protocol-v2.md)。
+其他軟體或外掛透過 `serve --stdio` 使用 Machine Protocol v2：查詢可用操作、規劃工作，再執行。這是用於軟體整合的穩定介面；CLI 的 `--json` 供終端機指令碼讀取結果。需要開啟桌面介面或將檔案傳給博文簡記時，使用 `gui open|activate|status`。詳見[命令列說明](../cli.md)和[整合協定](../specs/machine-protocol-v2.md)。
 
 ### 常用範例
 
@@ -261,7 +261,7 @@ DocWenCLI.exe validate input.md --check typo --check punct
 | `resources list optimizations --json` | 列出可用最佳化類型及其適用的轉換。 |
 | `resources list templates` | 列出可用模板。 |
 | `resources list numbering-schemes` | 列出可用編號方案。 |
-| `gui open [ABSOLUTE_FILE] [--timeout <seconds>] [--json]` | 開啟 DocWen 視窗，並可同時傳入一個檔案。檔案路徑必須是絕對路徑。 |
+| `gui open [ABSOLUTE_FILE] [--timeout <seconds>] [--json]` | 開啟博文簡記視窗，並可同時傳入一個檔案。檔案路徑必須是絕對路徑。 |
 | `--template <id>` | 請填寫 `resources list templates` 回傳的資源 ID，不能使用範本名稱或路徑。DOCX ID 用於 `docx/doc/odt/rtf/wps/pdf`，XLSX ID 用於 `xlsx/xls/ods/csv`。 |
 | `--extract-img` / `--no-extract-img` / `--ocr` | `convert --to md` 的圖片提取與 OCR 選項。 |
 | `--image-mode file\|base64\|embed\|omit` | 選擇匯出圖片的儲存或嵌入方式。 |
@@ -282,12 +282,12 @@ DocWenCLI.exe validate input.md --check typo --report report.json
 
 ## 📝 Markdown 語法約定
 
-**需要識別 Obsidian 擴充語法嗎？** 新安裝 DocWen 時，四種選用擴充預設**關閉**：`structural_tables`（合併儲存格、多列表頭）、`captions_references`（Number Suite 題註與交互參照）、`extended_headings`（第七至九級標題）、`typed_endnotes`（類型化尾註）。
+**需要識別 Obsidian 擴充語法嗎？** 初次安裝博文簡記時，四種選用擴充預設**關閉**：`structural_tables`（合併儲存格、多列表頭）、`captions_references`（Number Suite 題註與交互參照）、`extended_headings`（第七至九級標題）、`typed_endnotes`（類型化尾註）。
 
 - **Markdown → Word**：在 **設定 → 解析 Markdown** 啟用所需擴充，或套用輸入方向的 **使用 Obsidian 擴充預設**預設。未啟用時，部分標記會保留為一般文字。
 - **Word → Markdown**：在 **設定 → 產生 Markdown** 啟用對應的輸出擴充（或該頁預設），否則可能簡化結構、正規化語法並提示警告。
 
-保留原始 Markdown 並檢查輸出的 DOCX。Word 編號由 DocWen 轉換選項決定，往返轉換不保證逐字還原原始標記及空白。參閱 [Markdown 相容規範](../specs/markdown-compatibility.md)。
+保留原始 Markdown 並檢查輸出的 DOCX。Word 編號取決於你選擇的轉換選項，往返轉換不保證逐字還原原始標記及空白。參閱 [Markdown 相容規範](../specs/markdown-compatibility.md)。
 
 ### 標題級別映射
 
@@ -506,7 +506,7 @@ Word/WPS 多層次清單產生的標題編號在匯出時會保留。勾選「�
 
 1. 選擇內建範本並**複製並編輯**，或匯入現有 DOCX/XLSX 檔案。
 2. 在 Word、Excel 或 WPS 中修改自訂副本的內容、樣式與預留位置，規則見下文。
-3. 儲存檔案，返回 DocWen 並**重新整理**，無須重新啟動。
+3. 儲存檔案，回到博文簡記，按一下**重新整理**，無須重新啟動。
 
 ### 占位符使用說明
 
@@ -604,15 +604,15 @@ DocWen Assistant 支援 Windows 與 Linux 桌面端；Windows Microsoft Store �
 
 ### 安裝方法
 
-請先獨立安裝 DocWen，再從 [DocWen Assistant 正式發行頁](https://github.com/ZHYX91/obsidian-docwen-assistant/releases)選擇相容版本。外掛不會代為安裝主程式，適用版本請依發行說明確認，不要依手冊中的固定版本號推斷。整合使用 Machine Protocol v2 和 Artifact Bundle v3。
+請先單獨安裝博文簡記，再從 [DocWen Assistant 正式發行頁](https://github.com/ZHYX91/obsidian-docwen-assistant/releases)選擇相容版本。外掛不會代為安裝主程式。請以對應版本的發行說明為準。整合使用 Machine Protocol v2 和 Artifact Bundle v3。
 
 ## 🔌 OpenClaw（插件 + Skill）
 
-[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.zh-TW.md) 可讓 OpenClaw 使用本機 DocWen 轉換與校對檔案。需另外安裝 DocWen，並從[已發行的外掛版本](https://github.com/ZHYX91/docwen-openclaw/releases)查明相容要求。開發整合請參閱 [Machine Protocol v2 與 Artifact Bundle v3](../specs/machine-protocol-v2.md)。
+[docwen-openclaw](https://github.com/ZHYX91/docwen-openclaw/blob/main/docs/user-guides/README.zh-TW.md) 可讓 OpenClaw 使用本機的博文簡記轉換與校對檔案。請單獨安裝主程式，並從[已發行的外掛版本](https://github.com/ZHYX91/docwen-openclaw/releases)查明相容要求。開發整合請參閱 [Machine Protocol v2 與 Artifact Bundle v3](../specs/machine-protocol-v2.md)。
 
 ## DeepSeek Harness Web
 
-[DeepSeek Harness 的 DocWen 外掛（簡體中文指南）](https://github.com/ZHYX91/docwen-dsh/blob/main/README.zh-CN.md) 可將 Harness Web 中已完成的回覆匯出為 Word，也能將文件中選取的段落加入草稿。安裝指南列出了所需的宿主版本與本機 DocWen 設定。
+[DeepSeek Harness 的 DocWen 外掛（簡體中文指南）](https://github.com/ZHYX91/docwen-dsh/blob/main/README.zh-CN.md) 可將 Harness Web 中已完成的回覆匯出為 Word，也能將文件中選取的段落加入草稿。安裝指南列出了所需的宿主版本與博文簡記的本機設定。
 
 ## ❓ 常見問題
 
@@ -643,7 +643,7 @@ DocWen Assistant 支援 Windows 與 Linux 桌面端；Windows Microsoft Store �
 
 ### Excel轉Markdown後公式儲存格為空？
 
-DocWen 匯出的是公式儲存格**上次儲存的計算結果**。如果檔案裡沒有儲存這個結果，匯出的儲存格就會為空；由其他程式產生的檔案，或修改後沒有重新計算並儲存的檔案，都可能出現這種情況。
+博文簡記匯出的是公式儲存格**上次儲存的計算結果**。如果檔案裡沒有儲存這個結果，匯出的儲存格就會為空；由其他程式產生的檔案，或修改後沒有重新計算並儲存的檔案，都可能出現這種情況。
 
 **解決方法**：
 1. 在 Excel 中打開文件
@@ -653,7 +653,7 @@ DocWen 匯出的是公式儲存格**上次儲存的計算結果**。如果檔案
 
 ## 🔒 安全特性
 
-DocWen 在本機處理檔案，不提供檔案上傳、遙測、線上下載或網路服務功能。程式會限制自身 Python 元件的網路存取；如果這項防護無法啟用，DocWen 不會繼續執行。
+博文簡記在本機處理檔案，不提供檔案上傳、遙測、線上下載或網路服務功能。程式會限制自身 Python 元件的網路存取。如果這項防護無法啟用，程式會停止執行。
 
 另外啟動的 Word/Office、WPS、LibreOffice 等程式及相關輔助程序，仍遵循各自和系統的網路設定，不受這項限制。處理敏感檔案時，也請檢查這些程式的設定。
 

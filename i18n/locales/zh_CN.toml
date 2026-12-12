@@ -15,7 +15,7 @@ add_file = "添加文件"
 start_conversion = "开始转换"
 cancel = "取消"
 close_waiting_for_tasks = "正在取消活动任务，完成后关闭…"
-close_wait_timeout = "任务仍在停止中。清理完成前，DocWen 将保持打开。"
+close_wait_timeout = "任务正在停止。清理完成后，博文简记会自动关闭。"
 thread_start_uncertain = "任务工作线程已启动，但启动状态报告失败；已请求取消。"
 close_cancel_failed = "无法请求取消任务 {task_id}：{message}"
 runtime_folder_unavailable = "无法创建临时工作目录。请检查文件夹权限或安全软件设置后重试。"
@@ -43,10 +43,10 @@ ocr_table_fallback = "表格结构识别失败；已保留普通 OCR 文本。"
 aggregate_need_two = "至少需要两个匹配的文件（当前找到 {count} 个）。"
 route_unavailable = "此文件没有兼容的可用操作。"
 output_settings_unavailable = "无法加载输出设置，未启动本次任务。"
-window_title = "DocWen 离线版"
+window_title = "DocWen · 博文简记（离线版）"
 version_offline = "离线版"
 settings_tooltip = "设置 (Ctrl+,)"
-about_tooltip = "关于 DocWen"
+about_tooltip = "关于博文简记"
 font_size_tooltip = "切换字体大小"
 no_file_for_locate = "未选中文件，无法定位输出。"
 runtime_unavailable = "转换服务暂不可用，无法开始转换。"
@@ -89,7 +89,7 @@ merge_result_summary = "{source} / {sheet} · {mode}：新增 {added}，替换 {
 merge_formula_cache_missing = "汇总已停止：公式没有已保存的结果。请在电子表格软件中重新计算并保存后重试；文件和单元格位置见失败详情。"
 [common]
 action_file_count = "{action}（{count} 个文件）"
-app_name = "DocWen"
+app_name = "DocWen · 博文简记"
 default = "默认"
 close = "关闭"
 apply = "应用"
@@ -123,7 +123,7 @@ activity_count = "活动记录（{count}）"
 notice_title = "提示"
 task_state_cancelling = "正在取消"
 copy_path = "复制路径"
-ipc_file_missing = "传给 DocWen 的文件不存在：{path}"
+ipc_file_missing = "找不到要打开的文件：{path}"
 font_size_applied = "字号：{label}"
 
 transient_title = "当前状态"
@@ -149,7 +149,7 @@ window_topmost_disabled = "已取消窗口置顶，按 Ctrl+Shift+T 可再次置
 # CLI 命令行界面
 # =============================================================================
 [cli]
-description = "DocWen 命令行工具 - 支持文档/表格/图片/版式文件的转换"
+description = "DocWen · 博文简记命令行工具，可在本机转换文档、表格、图片和版式文件。"
 example = "示例"
 
 # CLI帮助文本
@@ -161,7 +161,7 @@ settings_reset = "将设置还原为默认值"
 files = "输入文件路径（支持通配符，如 *.docx）"
 template = "模板资源 ID（来自 resources list templates）；请使用返回的 ID，不要填写显示名称、文件名或路径"
 inspect = "检查文件实际类型、格式和可用操作"
-doctor = "运行自检"
+doctor = "环境诊断"
 
 # CLI参数组标题
 [cli.groups]
@@ -586,7 +586,7 @@ enable_ocr_tooltip = "其他文件转MD时默认勾选\"图片文字识别\""
 [settings.link]
 # Markdown链接格式区域
 format_section = "Markdown链接格式"
-format_desc = "设置 DocWen 生成 Markdown 时使用的链接语法。"
+format_desc = "选择生成 Markdown 时使用的链接语法。"
 image_link_style_label = "图片链接格式:"
 image_link_style_tooltip = "设置图片在MD文件中的链接格式\n\n• Markdown嵌入显示: ![alt](image.png)\n• Markdown链接: [alt](image.png)\n• Wiki嵌入显示: ![[image.png]] (Obsidian)\n• Wiki链接: [[image.png]] (Obsidian)"
 md_file_link_style_label = "MD文件链接格式:"
@@ -954,9 +954,8 @@ export = "导出…"
 export_failed = "导出失败"
 exported = "完整规则已导出。"
 [about]
-title = "关于"
-# 仅简体中文使用的品牌副标题，其他语言 locale 无需翻译该键
-subtitle = "文档与表格格式转换工具（公文转换器）"
+title = "关于博文简记"
+subtitle = "在本机转换和校对办公文档"
 version_info = "版本 {version}"
 version_tooltip = "本软件离线运行，请手动检查更新。"
 contact = "联系邮箱: {email}"

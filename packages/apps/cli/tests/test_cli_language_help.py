@@ -19,6 +19,7 @@ from docwen_core.text import LOCALE_TO_OCR_LANGUAGE, resolve_ocr_language
 
 pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[4]
+CHINESE_BRANDS = {"zh_CN": "DocWen · 博文简记", "zh_TW": "DocWen · 博文簡記"}
 
 
 def _catalog_help(locale: str) -> str:
@@ -41,6 +42,16 @@ def test_language_help_has_matching_runtime_and_standalone_copy(locale, monkeypa
     monkeypatch.setattr(i18n, "_get_runtime_i18n", lambda: None)
     assert i18n.cli_t("cli.help.lang") == expected
     assert "OCR" in expected
+
+
+@pytest.mark.parametrize("locale", CHINESE_BRANDS)
+def test_chinese_brand_matches_in_standalone_help(locale, monkeypatch):
+    i18n.init_cli_locale(locale)
+    description = i18n.cli_t("cli.description")
+    assert description.startswith(CHINESE_BRANDS[locale])
+    monkeypatch.setattr(i18n, "_get_runtime_i18n", lambda: None)
+    assert i18n.cli_t("cli.description") == description
+    assert i18n.cli_t("common.app_name") == CHINESE_BRANDS[locale]
 
 
 @pytest.mark.parametrize("locale", get_available_locale_codes())
@@ -75,6 +86,8 @@ def test_real_cli_help_renders_the_requested_language(locale, command, tmp_path)
     assert result.returncode == 0, result.stderr
     assert " ".join(_catalog_help(locale).split()) in " ".join(result.stdout.split())
     assert "Override interface language" not in result.stdout
+    if not command and locale in CHINESE_BRANDS:
+        assert CHINESE_BRANDS[locale] in result.stdout
 
 
 def test_cached_parent_help_follows_repeated_entry_point_language_changes(capsys):

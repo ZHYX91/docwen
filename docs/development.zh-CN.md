@@ -2,7 +2,7 @@
 
 [English](development.md)
 
-DocWen 使用 Python 3.12，通过 uv workspace 管理 core、application、runtime、apps、plugins 和 bundle 包。以下命令在仓库根目录运行。
+博文简记（DocWen）使用 Python 3.12，通过 uv workspace 管理 core、application、runtime、apps、plugins 和 bundle 包。以下命令在仓库根目录运行。
 
 ## 准备环境
 

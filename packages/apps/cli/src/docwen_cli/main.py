@@ -611,7 +611,7 @@ def _handle_unknown_error(
             details={"exception_type": type(exc).__name__},
         )
     else:
-        print("错误: DocWen 内部错误。请检查本地日志。", file=sys.stderr)
+        print("程序内部出错，请查看本地日志。", file=sys.stderr)
 
     return int(ExitCode.INTERNAL_ERROR)
 

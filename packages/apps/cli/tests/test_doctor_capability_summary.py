@@ -315,14 +315,24 @@ def test_doctor_temp_failure_is_typed_path_free_and_nonzero(
     assert secret_path not in json.dumps(payload, ensure_ascii=False)
 
 
-def test_doctor_text_reports_runtime_counts(capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize(
+    ("locale", "title"),
+    [("zh_CN", "DocWen · 博文简记 — 环境诊断"), ("zh_TW", "DocWen · 博文簡記 — 環境診斷")],
+)
+def test_doctor_text_reports_runtime_counts(capsys: pytest.CaptureFixture[str], locale: str, title: str) -> None:
     from docwen_cli.commands.doctor import execute_doctor
+    from docwen_cli.i18n import get_cli_locale, init_cli_locale
 
-    exit_code = execute_doctor(_args(json_mode=False), _Controller(_projection()))
+    previous = get_cli_locale()
+    try:
+        init_cli_locale(locale)
+        exit_code = execute_doctor(_args(json_mode=False), _Controller(_projection()))
+    finally:
+        init_cli_locale(previous)
     output = capsys.readouterr().out
 
     assert exit_code == 0
-    assert "DocWen 环境诊断" in output
+    assert output.startswith(title + "\n")
     assert "── 基础检查 ──" in output
     assert "✓ 基础检查通过" in output
     assert "── 运行时能力 ──" in output

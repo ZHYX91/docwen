@@ -150,10 +150,12 @@ def test_v090_changelog_explicitly_declares_removed_python_import_surfaces() -> 
 
 def test_public_readmes_share_one_language_navigation_contract() -> None:
     public_readmes = [ROOT / "README.md", *(DOCS / "i18n" / name for name in LOCALIZED_READMES)]
+    titles = {"README.zh-CN.md": "DocWen · 博文简记", "README.zh-TW.md": "DocWen · 博文簡記"}
 
     for path in public_readmes:
         text = path.read_text(encoding="utf-8")
-        assert text.startswith(f"# DocWen\n\n{LOGO_BLOCK}\n\n{LANGUAGE_NAV}")
+        title = titles.get(path.name, "DocWen")
+        assert text.startswith(f"# {title}\n\n{LOGO_BLOCK}\n\n{LANGUAGE_NAV}")
         assert text.count(LOGO_BLOCK) == 1
         assert text.count(LANGUAGE_NAV) == 1
 

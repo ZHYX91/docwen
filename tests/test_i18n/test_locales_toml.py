@@ -264,6 +264,21 @@ def test_numbering_cleanup_uses_scheme_source_and_handwritten_opt_in() -> None:
     assert add["schemes"]
 
 
+def test_display_name_is_localized_for_chinese_interfaces() -> None:
+    chinese = {"zh_CN": ("博文简记", "离线版", "关于"), "zh_TW": ("博文簡記", "離線版", "關於")}
+    for path in LOCALES_DIR.glob("*.toml"):
+        catalog = _read_toml_file(path)
+        if path.stem not in chinese:
+            assert catalog["common"]["app_name"] == "DocWen"
+            continue
+        name, edition, about = chinese[path.stem]
+        brand = f"DocWen · {name}"
+        assert catalog["common"]["app_name"] == brand
+        assert catalog["main_window"]["window_title"] == f"{brand}（{edition}）"
+        assert catalog["main_window"]["about_tooltip"] == catalog["about"]["title"] == about + name
+        assert catalog["cli"]["description"].startswith(brand)
+
+
 def test_about_subtitle_exists_in_all_locales() -> None:
     """AboutDialog uses about.subtitle, so every locale should provide it."""
     reference_path = _reference_locale_path()

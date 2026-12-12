@@ -40,9 +40,15 @@ _current_locale = _DEFAULT_LOCALE
 
 # Key → locale → translation
 _TRANSLATIONS: dict[str, dict[str, str]] = {
+    "common.app_name": {
+        "zh_CN": "DocWen · 博文简记",
+        "zh_TW": "DocWen · 博文簡記",
+        "en_US": "DocWen",
+    },
     # CLI description
     "cli.description": {
-        "zh_CN": "DocWen — 文档转换工具",
+        "zh_CN": "DocWen · 博文简记命令行工具，可在本机转换文档、表格、图片和版式文件。",
+        "zh_TW": "DocWen · 博文簡記命令列工具，可在本機轉換文件、試算表、圖片和固定版面檔案。",
         "en_US": "DocWen — Document conversion tool",
     },
     "cli.example": {
@@ -219,6 +225,7 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "cli.help.doctor": {
         "zh_CN": "环境诊断",
+        "zh_TW": "環境診斷",
         "en_US": "Environment diagnostics",
     },
     "cli.help.settings": {

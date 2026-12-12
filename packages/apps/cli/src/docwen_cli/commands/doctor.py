@@ -279,7 +279,7 @@ def execute_doctor(args: argparse.Namespace, controller: Any = None) -> int:
 
         JsonPresenter().present_data("doctor", data, success=True)
     else:
-        print("DocWen 环境诊断\n")
+        print(f"{cli_t('common.app_name')} — {cli_t('cli.help.doctor')}\n")
         print("── 基础检查 ──")
         for check in checks:
             marker = "[OK]" if check.ok else "[FAIL]"

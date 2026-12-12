@@ -366,6 +366,26 @@ class TestAboutDialog:
         assert len(title) > 0
         dialog.close()
 
+    @pytest.mark.parametrize(
+        ("locale", "brand", "title"),
+        [("zh_CN", "DocWen · 博文简记", "关于博文简记"), ("zh_TW", "DocWen · 博文簡記", "關於博文簡記")],
+    )
+    def test_chinese_about_dialog_brand(self, qapp, qtbot, locale, brand, title) -> None:
+        from PySide6.QtWidgets import QLabel
+
+        from docwen_gui.dialogs.about import AboutDialog
+        from docwen_gui.i18n import get_locale, set_locale
+
+        previous = get_locale()
+        try:
+            set_locale(locale)
+            dialog = AboutDialog()
+            qtbot.addWidget(dialog)
+            assert dialog.windowTitle() == title
+            assert dialog.findChild(QLabel, "aboutTitle").text() == brand
+        finally:
+            set_locale(previous)
+
     def test_about_dialog_has_version(self, qapp, main_window) -> None:
         """AboutDialog displays version information."""
         from docwen_gui.dialogs.about import AboutDialog
