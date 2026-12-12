@@ -146,6 +146,16 @@ def decode_data_uri_image(data_uri: str) -> tuple[bytes, str] | None:
     return image_bytes, ext
 
 
+def normalize_docx_jpeg(image: Image.Image, header: bytes) -> bytes | None:
+    """Return replacement bytes only when a decoded JPEG needs a DOCX-compatible representation."""
+    # python-docx dispatches on the signature at offset 6, ignoring the file extension.
+    if image.mode != "CMYK" and header[6:10] in {b"JFIF", b"Exif"}:
+        return None
+    with image.convert("RGB") as rgb, BytesIO() as normalized:
+        rgb.save(normalized, format="JPEG", quality=95)
+        return normalized.getvalue()
+
+
 def _decode_docx_raster_data_uri(data_uri: str) -> tuple[bytes, str] | None:
     separator = data_uri.find(",", 0, 32)
     if separator < 0:
@@ -159,7 +169,6 @@ def _decode_docx_raster_data_uri(data_uri: str) -> tuple[bytes, str] | None:
         return None
     content, _extension = decoded
     formats = [_DOCX_RASTER_FORMATS[mime]]
-    known_jpeg_header = content[6:10] in {b"JFIF", b"Exif"}
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -172,12 +181,12 @@ def _decode_docx_raster_data_uri(data_uri: str) -> tuple[bytes, str] | None:
                     if Image.MAX_IMAGE_PIXELS is not None and pixels > Image.MAX_IMAGE_PIXELS:
                         return None
                     frame.load()
-                if formats == ["JPEG"] and (image.mode == "CMYK" or not known_jpeg_header):
-                    with image.convert("RGB") as rgb, BytesIO() as normalized:
-                        rgb.save(normalized, format="JPEG", quality=95)
-                        if normalized.tell() > _MAX_DATA_URI_IMAGE_BYTES:
+                if formats == ["JPEG"]:
+                    normalized = normalize_docx_jpeg(image, content[:10])
+                    if normalized is not None:
+                        if len(normalized) > _MAX_DATA_URI_IMAGE_BYTES:
                             return None
-                        return normalized.getvalue(), _extension
+                        return normalized, _extension
     except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, SyntaxError, ValueError):
         return None
     return decoded

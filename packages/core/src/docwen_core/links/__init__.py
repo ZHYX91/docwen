@@ -15,6 +15,7 @@ from docwen_core.links._data_uri import (
     InlineImageBudget,
     decode_data_uri_image,
     is_data_uri_image,
+    normalize_docx_jpeg,
     resolve_data_uri_image_to_temp_file,
 )
 from docwen_core.links._embed_dispatch import (
@@ -136,6 +137,7 @@ __all__ = [
     "markdown_source_projection",
     "markdown_table_cell_ranges",
     "markdown_table_delimiter",
+    "normalize_docx_jpeg",
     "normalize_link_target",
     "parse_anchor",
     "process_embedded_image",

@@ -16,7 +16,12 @@ from urllib.parse import unquote
 from PIL import Image, ImageSequence
 
 from docwen_core.export_semantics import LinkRuntimeConfig
-from docwen_core.links import DeclaredResourceResolver, InlineImageBudget, escape_markdown_source_literal
+from docwen_core.links import (
+    DeclaredResourceResolver,
+    InlineImageBudget,
+    escape_markdown_source_literal,
+    normalize_docx_jpeg,
+)
 from docwen_core.links.resource_occurrences import reference_label_source
 from docwen_core.markdown_analysis import (
     MarkdownAnalysis,
@@ -48,8 +53,11 @@ def _raster(ref: FileRef, staging: Path, check: Callable[[], None]) -> tuple[str
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(ref.path, formats=[fmt]) as image:
-                image.verify()
+            with Path(ref.path).open("rb") as stream:
+                header = stream.read(10)
+                stream.seek(0)
+                with Image.open(stream, formats=[fmt]) as image:
+                    image.verify()
             with Image.open(ref.path, formats=[fmt]) as image:
                 pixels = 0
                 for frame in ImageSequence.Iterator(image):
@@ -58,6 +66,12 @@ def _raster(ref: FileRef, staging: Path, check: Callable[[], None]) -> tuple[str
                     if Image.MAX_IMAGE_PIXELS is not None and pixels > Image.MAX_IMAGE_PIXELS:
                         raise MarkdownAnalysisError("linked_image_size_invalid")
                     frame.load()
+                if fmt == "JPEG":
+                    normalized = normalize_docx_jpeg(image, header)
+                    if normalized is not None:
+                        with tempfile.NamedTemporaryFile(suffix=".jpg", dir=staging, delete=False) as out:
+                            out.write(normalized)
+                            return out.name, False
                 if fmt == "WEBP":
                     image.seek(0)
                     with tempfile.NamedTemporaryFile(suffix=".png", dir=staging, delete=False) as out:

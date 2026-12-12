@@ -179,7 +179,7 @@ def _convert(tmp_path, template, segments, bindings, *, config=None, media="imag
         refs.append(
             FileRef(
                 path=str(tmp_path / name),
-                format="png",
+                format="jpeg" if media == "image/jpeg" else "png",
                 category="image",
                 logical_path=name,
                 input_role="linked_resource",
@@ -216,6 +216,50 @@ def test_repeated_markers_consume_their_own_bindings(tmp_path, syntax):
         assert {archive.read(n) for n in archive.namelist() if n.startswith("word/media/")} == {
             (tmp_path / k).read_bytes() for k in ("red.png", "blue.png")
         }
+
+
+@pytest.mark.parametrize("variant", ["adobe-cmyk", "no-app0", "jfif", "exif"])
+def test_bound_jpeg_reused_in_body_and_hyperlink(tmp_path, variant, monkeypatch):
+    from unittest.mock import Mock
+    from zipfile import ZipFile
+
+    from PIL import Image
+
+    from docwen_plugin_markdown.to_docx import bound
+
+    path = tmp_path / "resource.jpg"
+    if variant == "adobe-cmyk":
+        Image.new("CMYK", (10, 8), (0, 255, 255, 0)).save(path, format="JPEG")
+        assert path.read_bytes()[6:11] == b"Adobe"
+    else:
+        exif = Image.Exif()
+        exif[0x010E] = "preserve metadata"
+        Image.new("RGB", (10, 8), "red").save(path, format="JPEG", exif=exif if variant == "exif" else b"")
+        original = path.read_bytes()
+        assert original[6:10] == b"JFIF"
+        if variant != "jfif":
+            # Remove the APP0 segment, leaving either an Exif or a bare JPEG stream.
+            path.write_bytes(original[:2] + original[4 + int.from_bytes(original[4:6], "big") :])
+    authored = path.read_bytes()
+    raster = Mock(wraps=bound._raster)
+    monkeypatch.setattr(bound, "_raster", raster)
+    source = "![body](a.jpg) [![linked](a.jpg)](https://example.org)"
+    result = _convert(tmp_path, _template(), [source], [{"input_id": path.name}] * 2, media="image/jpeg")
+    assert result.success, result.error
+    raster.assert_called_once()
+    assert path.read_bytes() == authored
+    with ZipFile(result.artifacts[0].staging_path) as archive:
+        xml = archive.read("word/document.xml")
+        assert xml.count(b"<w:drawing>") == 2
+        assert b"<w:drawing>" in xml.split(b"<w:hyperlink ", 1)[1].split(b"</w:hyperlink>", 1)[0]
+        [embedded] = [archive.read(name) for name in archive.namelist() if name.startswith("word/media/")]
+    if variant in {"jfif", "exif"}:
+        assert embedded == authored
+    else:
+        assert embedded[6:10] == b"JFIF"
+        with Image.open(BytesIO(embedded)) as image:
+            assert image.mode == "RGB" and image.size == (10, 8)
+            assert image.getpixel((0, 0)) == (254, 0, 0)
 
 
 def test_header_and_body_navigation_use_different_targets(tmp_path):
