@@ -763,8 +763,17 @@ def _validate_target_chain(target: Path, *, boundary: Path) -> None:
         except FileNotFoundError:
             pass
         else:
-            if _production_record(work_marker):
+            try:
+                lease = _snapshot_lease(work_marker, root=parent)
+            except (OSError, ValueError, RecursionError) as error:
+                raise HousekeepingError(f"invalid_ancestor_lease:{work_marker}:{error}") from error
+            if _production_identity(lease):
                 raise HousekeepingError(f"production_work_subtree:{target}:{work_marker}")
+            pid = lease["pid"]
+            if type(pid) is not int or pid <= 0:
+                raise HousekeepingError(f"invalid_ancestor_lease_pid:{work_marker}")
+            if _lease_process_alive(lease):
+                raise HousekeepingError(f"lease_process_alive:{parent}:{pid}")
         if parent == boundary:
             break
 
@@ -821,6 +830,9 @@ def _entry_for_target(
     print(f"[housekeeping] scan: {absolute_target}", file=sys.stderr)
     identity = _snapshot_tree(absolute_target)
     _check_plan_leases(absolute_target, identity["leases"], source=source)
+    # An ancestor can acquire a lease during a long content scan without
+    # changing a single byte or timestamp in the selected subtree.
+    _validate_target_chain(absolute_target, boundary=boundary)
     return {
         "path": str(absolute_target),
         "source": source,
@@ -1248,6 +1260,7 @@ def _revalidate_entry(entry: dict[str, Any], *, workspace: Path) -> dict[str, An
     if current_identity != entry.get("identity"):
         raise HousekeepingError(f"target_identity_changed:{path}")
     _check_plan_leases(path, current_identity["leases"], source=source)
+    _validate_target_chain(path, boundary=boundary)
     return current_identity
 
 
