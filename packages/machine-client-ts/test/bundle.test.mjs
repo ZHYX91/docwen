@@ -63,6 +63,28 @@ function scenario(physical = false) {
   return { completed, context, calls, controller, bundle };
 }
 
+for (const kind of ["document", "fragment"]) {
+  test(`document-node Markdown ${kind} requires an exact parent and stem match`, () => {
+    for (const path of ["wrong.md", "foo/bar.md", "root/foo/Foo.md", "foo/foo.txt", ".md"]) {
+      const { completed, context, bundle } = scenario();
+      bundle.artifacts.find(item => item.kind === kind).logical_path = path;
+      assert.throws(() => validateCompleted(completed, context),
+        { code: "invalid_bundle", validation: "invalid_semantic" }, path);
+    }
+  });
+}
+
+test("Markdown node suffix is case-insensitive and ordinary layouts allow flat files", () => {
+  const { completed, context, bundle } = scenario();
+  bundle.artifacts[0].logical_path = "photo/photo.MD";
+  bundle.artifacts[1].logical_path = "photo/part.one/part.one.Md";
+  validateCompleted(completed, context);
+  bundle.layout_schema = "docwen.artifact_layout.v1";
+  bundle.artifacts[0].logical_path = "wrong.md";
+  bundle.artifacts[1].logical_path = "foo/bar.md";
+  validateCompleted(completed, context);
+});
+
 test("late completions still require valid metadata, without stage access or cancellation checks", async () => {
   const { context, controller, completed, calls } = scenario(true);
   const { stage, signal, ...validation } = context;

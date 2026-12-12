@@ -31,6 +31,13 @@ function artifacts(bundle: Bundle, limits: BundleLimits): Map<string, Artifact> 
     if (!relative(locator) || !relative(logical_path) || !relative(suggested_name) || suggested_name.includes("/")) {
       throw invalid("Invalid artifact path or suggested name.");
     }
+    if (bundle.layout_schema === "docwen.document_node.v1" && item.media_type === "text/markdown") {
+      const parts = logical_path.split("/");
+      const file = parts.pop()!;
+      if (file.slice(-3).toLowerCase() !== ".md" || parts.at(-1) !== file.slice(0, -3)) {
+        throw invalid("Markdown document nodes must use X/X.md logical paths.");
+      }
+    }
     if (byId.has(artifact_id) || locators.has(locator) || paths.has(logical_path)) {
       throw invalid("Duplicate artifact ID, locator or logical path.");
     }
