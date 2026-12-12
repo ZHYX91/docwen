@@ -382,7 +382,8 @@ class TestAboutDialog:
             dialog = AboutDialog()
             qtbot.addWidget(dialog)
             assert dialog.windowTitle() == title
-            assert dialog.findChild(QLabel, "aboutTitle").text() == brand
+            label = dialog.findChild(QLabel, "aboutTitle")
+            assert label is not None and label.text() == brand
         finally:
             set_locale(previous)
 
