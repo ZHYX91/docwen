@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from docwen_application.controller import ApplicationController
+from docwen_application.postprocessing import postprocess_proofread_options
 from docwen_core.detection import inspect_structured_clipboard_snapshot
 from docwen_core.models import FILE_INSPECTION_METADATA_KEY
 from docwen_core.models.clipboard_document import (
@@ -22,6 +25,7 @@ from docwen_core.models.file_ref import (
     SOURCE_PRESENTATION_NAME_METADATA_KEY,
     FileRef,
 )
+from docwen_core.models.request import POSTPROCESS_PROOFREAD_OPTION
 from docwen_gui.clipboard_inputs import ClipboardInputStore
 from docwen_gui.execution_requests import ExecutionRequestBuilder
 from docwen_gui.path_identity import path_key
@@ -221,3 +225,76 @@ def test_structured_template_request_still_requires_template(tmp_path, target) -
     )
     with pytest.raises(ValueError):
         builder.single(file_path=source, target_format=target, action_name="", options={})
+
+
+@pytest.mark.parametrize(
+    "formats",
+    [
+        ("clipboard_document",),
+        ("clipboard_document", "clipboard_document"),
+        ("clipboard_document", "md"),
+        ("md", "clipboard_document"),
+        ("md",),
+        ("md", "md"),
+    ],
+)
+def test_docx_options_follow_all_sources_before_filtering_or_dispatch(tmp_path, formats):
+    refs = [FileRef(path=str(tmp_path / str(i)), format=fmt, category="markdown") for i, fmt in enumerate(formats)]
+    builder = ExecutionRequestBuilder(
+        cast("MainWindowViewModel", SimpleNamespace(files=refs, controller=None)),
+        cast("BatchListViewModel", SimpleNamespace(get_file_entry=lambda _path: None)),
+        file_contexts=lambda: {path_key(ref.path): (ref.format, ref.category) for ref in refs},
+        selected_template=lambda: ("docx", "standard"),
+    )
+
+    def build(options, route_options=("template_name",)):
+        if len(refs) == 1:
+            return builder.single(
+                file_path=refs[0].path,
+                target_format="docx",
+                action_name="",
+                options=options,
+                route_options=route_options,
+            )
+        return builder.batch(
+            file_paths=[ref.path for ref in refs],
+            target_format="docx",
+            action_name="",
+            options=options,
+            route_options=route_options,
+        )
+
+    switches = {"enable_typos_rule": True}
+    postprocess = {POSTPROCESS_PROOFREAD_OPTION: switches}
+    if "clipboard_document" not in formats:
+        request, _ = build({"typos_rule": True, "remove_numbering": True}, ("template_name", "remove_numbering"))
+        assert request.options == {"template_name": "standard", "remove_numbering": True, **postprocess}
+        assert postprocess_proofread_options(request) == switches
+        return
+
+    for options in (
+        switches,
+        postprocess,
+        {"typos_rule": True},
+        {"add_numbering": True},
+        {"remove_numbering": True},
+        {"numbering_scheme": "scheme"},
+        {"heading_numbering_render_mode": "text"},
+    ):
+        for allowed in (None, ("template_name",)):
+            with pytest.raises(ValueError):
+                build(options, allowed)
+
+    request, context = build({})
+    assert request.options == {"template_name": "standard"}
+    stale = replace(request, options=postprocess)
+    with pytest.raises(ValueError, match="Markdown source"):
+        postprocess_proofread_options(stale)
+    if len(refs) > 1:
+        groups = context["_document_group_requests"]
+        assert all(child.options == request.options for child in groups)
+        controller = ApplicationController()
+        with pytest.raises(ValueError, match="Structured clipboard"):
+            controller.execute_document_group_batch(stale, groups)
+        with pytest.raises(ValueError, match="parent source, route or options"):
+            controller.execute_document_group_batch(request, (groups[0], replace(groups[1], options=postprocess)))

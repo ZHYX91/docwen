@@ -78,23 +78,20 @@ def admitted_service(tmp_path: Path):
     ("content", "code"),
     [(b"", "file_empty"), (bytes(range(64)), "file_content_unrecognized")],
 )
-def test_content_admission_rejection_releases_the_accepted_task(admitted_service, tmp_path, content, code):
+def test_content_admission_rejection_precedes_task_reservation(admitted_service, tmp_path, content, code):
     runtime, controller, service, _ = admitted_service
     source = tmp_path / "rejected.md"
     source.write_bytes(content)
     staging = tmp_path / "output"
     request = _request(source, staging, capability_id=MARKDOWN_VALIDATE_CAPABILITY_ID)
-    task_id = service.accept(service.plan(request).plan_id)
-
     with pytest.raises(ConversionServiceError) as failed:
-        service.execute_accepted(task_id)
+        service.plan(request)
 
     assert failed.value.category == "invalid_request"
     assert failed.value.code == code
     assert failed.value.retryable is False
     assert runtime.executed == []
     assert not list(staging.iterdir())
-    assert service.cancel(task_id) == "already_terminal"
     assert controller._cancellation_scopes == {}
 
 

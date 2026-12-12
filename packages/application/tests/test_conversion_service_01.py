@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.support.machine_sources import source_suffix, write_source
+
 from ._conversion_service_support import (
     _EXPECTED_RESOLVED_DOCUMENT_MACHINE_LIMITATIONS,
     IMAGES_MERGE_TO_TIFF_CAPABILITY_ID,
@@ -552,7 +554,7 @@ def test_new_single_input_capabilities_publish_declared_bundle_semantics(
     expected_role: str,
 ) -> None:
     source = tmp_path / f"source{suffix}"
-    source.write_bytes(b"fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_Controller(), _Committer())
@@ -580,9 +582,9 @@ def test_aggregate_capabilities_preserve_input_order_and_publish_one_bundle(
     expected_kind: str,
     expected_role: str,
 ) -> None:
-    inputs = [tmp_path / f"input-{index}.bin" for index in range(2)]
-    for index, input_path in enumerate(inputs):
-        input_path.write_bytes(f"input {index}".encode())
+    inputs = [tmp_path / f"input-{index}{source_suffix(media_type)}" for index, media_type in enumerate(media_types)]
+    for input_path in inputs:
+        write_source(input_path)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_Controller(), _Committer())
@@ -603,7 +605,7 @@ def test_aggregate_capabilities_preserve_input_order_and_publish_one_bundle(
 
 def test_aggregate_capability_rejects_too_few_inputs(tmp_path: Path) -> None:
     source = tmp_path / "source.pdf"
-    source.write_bytes(b"pdf")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_Controller(), _Committer())

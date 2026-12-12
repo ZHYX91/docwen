@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from tests.support.machine_sources import write_source
 
 from docwen_application.conversion_capabilities import CAPABILITY_BY_ID
 from docwen_application.conversion_contracts import ConversionServiceError
@@ -33,7 +34,7 @@ def test_base64_plan_round_trips_with_actual_placement(tmp_path: Path, source: s
     if enabled is not None:
         options[ocr] = enabled
     source_path = tmp_path / f"source.{source}"
-    source_path.write_bytes(b"plan handle")
+    write_source(source_path)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_ExportController(), _Committer())

@@ -118,6 +118,8 @@ def admission_error_type(inspection: FileInspection) -> str:
     """Map a Core admission reason to the stable public error identifier."""
 
     return {
+        "FILE_INPUT_CHANGED": "input_changed_after_plan",
+        "FILE_INPUT_FORMAT_MISMATCH": "input_format_mismatch",
         "FILE_EMPTY": "file_empty",
         "FILE_CONTAINER_INVALID": "file_container_invalid",
         "FILE_CONTAINER_UNSUPPORTED": "file_container_unsupported",
@@ -566,6 +568,33 @@ def _inspect_bound_markdown(file_path: str, metadata: dict[str, Any]) -> FileIns
     )
 
 
+def require_source_identity(inspection: FileInspection, *, category: str, media_type: str) -> str:
+    """Keep a contracted source on its admitted route, including concrete aggregate members."""
+    if not admission_is_satisfied(inspection, {}):
+        raise FileAdmissionError(inspection)
+    detected = inspection.detected_format
+    if inspection.workflow_category == category:
+        # The registry maps equivalent spellings (jpg/jpeg, tif/tiff, htm/html)
+        # to one media type. An image merge still binds each member separately.
+        if get_media_type(detected) == media_type:
+            return detected
+        if media_type == "text/markdown" and detected == "txt":
+            # Plain paragraphs are valid Markdown without markup.
+            return "markdown"
+        if media_type == get_media_type("wps") and inspection.declared_format == "wps" and detected == "doc":
+            # Binary WPS Writer files share the Word OLE signature and the
+            # same .doc protective copy and DOCX bridge. Keep the WPS step.
+            return "wps"
+    raise FileAdmissionError(
+        replace(
+            inspection,
+            decision=AdmissionDecision.BLOCK,
+            reason_code="FILE_INPUT_FORMAT_MISMATCH",
+            reason_message="Detected source format does not match the selected input media type.",
+        )
+    )
+
+
 def enforce_file_admission(request: Any) -> Any:
     """Enforce current content-derived facts before runtime execution.
 
@@ -623,10 +652,21 @@ def enforce_file_admission(request: Any) -> Any:
             metadata.pop(FILE_ADMISSION_ACCEPTANCE_METADATA_KEY, None)
             changed = True
 
-        if not admission_is_satisfied(inspection, metadata):
-            raise FileAdmissionError(inspection)
         normalized_category = inspection.workflow_category
         normalized_format = inspection.detected_format
+        if "machine_input_sha256" in metadata:
+            normalized_format = require_source_identity(inspection, category=ref.category, media_type=ref.media_type)
+            if inspection.content_sha256 != metadata["machine_input_sha256"]:
+                raise FileAdmissionError(
+                    replace(
+                        inspection,
+                        decision=AdmissionDecision.BLOCK,
+                        reason_code="FILE_INPUT_CHANGED",
+                        reason_message="Source changed since planning.",
+                    )
+                )
+        elif not admission_is_satisfied(inspection, metadata):
+            raise FileAdmissionError(inspection)
         normalized_media_type = get_media_type(normalized_format)
         if (
             ref.category == normalized_category
@@ -659,4 +699,5 @@ __all__ = [
     "inspect_structured_clipboard_snapshot",
     "inspect_utf8_markdown_snapshot",
     "reinspect_frozen_file",
+    "require_source_identity",
 ]

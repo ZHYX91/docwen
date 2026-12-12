@@ -49,7 +49,7 @@ from docwen_application.ports.markdown_analysis import MarkdownAnalysisPort
 from docwen_application.ports.runtime import ArtifactBundleCommitPort, ConfigPort
 from docwen_application.runtime_capability_catalog import RuntimeCapabilityCatalog
 from docwen_core.cancellation import CancellationToken
-from docwen_core.detection import FileAdmissionError, FileAdmissionPathError
+from docwen_core.detection import FileAdmissionError, FileAdmissionPathError, inspect_file, require_source_identity
 from docwen_core.errors import CancellationRequested
 from docwen_core.markdown_analysis import MarkdownAnalysis
 from docwen_core.models import (
@@ -647,7 +647,13 @@ class ConversionService:
             if resolved:
                 resources[handle.role] = self._read_resolved_resource(handle)
             elif analysis is None or handle.role != "source":
-                self._validate_input(handle)
+                self._validate_input(
+                    self._input_path(handle),
+                    handle.size_bytes,
+                    handle.sha256,
+                    source_category=binding.input_category if handle.role == "source" else None,
+                    media_type=handle.media_type,
+                )
         if resolved:
             self._validate_resolved_numbering_inputs(resources["neutral_document"], resources["numbering_export_plan"])
         self._validate_empty_staging_root(request.output.staging_root)
@@ -816,13 +822,14 @@ class ConversionService:
                     "input_is_link",
                     "input must not be a link or junction",
                 )
-            size_bytes, sha256 = self._file_integrity(path, expected_size)
-            if size_bytes != expected_size or sha256 != expected_sha:
-                raise ConversionServiceError(
-                    "conflict",
-                    "input_changed_after_plan",
-                    "input content changed after planning",
-                )
+            self._validate_input(
+                path,
+                expected_size,
+                expected_sha,
+                source_category=input_ref.category if input_ref.input_role == "source" else None,
+                media_type=input_ref.media_type,
+                executing=True,
+            )
         self._validate_empty_staging_root(staging_root)
 
     def _input_path(self, handle: LocalInputHandle) -> Path:
@@ -839,14 +846,49 @@ class ConversionService:
             )
         return io_path
 
-    def _validate_input(self, handle: LocalInputHandle) -> None:
-        size_bytes, sha256 = self._file_integrity(self._input_path(handle), handle.size_bytes)
-        if size_bytes != handle.size_bytes or sha256 != handle.sha256:
+    def _validate_input(
+        self,
+        path: Path,
+        expected_size: int,
+        expected_sha: str,
+        *,
+        source_category: str | None,
+        media_type: str,
+        executing: bool = False,
+    ) -> None:
+        if not path.is_file():
+            raise ConversionServiceError(
+                "invalid_request", "input_not_regular_file", "input must be an existing regular file"
+            )
+        inspection = None
+        try:
+            # Reject unexpected sizes before inspecting a potentially large file.
+            size_bytes = path.stat().st_size
+            sha256 = ""
+            if size_bytes == expected_size:
+                if source_category is None:
+                    size_bytes, sha256 = self._file_integrity(path, expected_size)
+                else:
+                    # Verify the digest of this inspection, without a second read.
+                    inspection = inspect_file(str(path))
+                    size_bytes, sha256 = inspection.size_bytes, inspection.content_sha256
+        except OSError as exc:
+            raise ConversionServiceError("security", "input_unreadable", "input cannot be read") from exc
+        if size_bytes != expected_size or sha256 != expected_sha:
+            if executing:
+                raise ConversionServiceError(
+                    "conflict", "input_changed_after_plan", "input content changed after planning"
+                )
             raise ConversionServiceError(
                 "invalid_request",
                 "input_integrity_mismatch",
                 "declared input size or sha256 does not match the local file",
             )
+        if inspection is not None and source_category is not None:
+            try:
+                require_source_identity(inspection, category=source_category, media_type=media_type)
+            except FileAdmissionError as exc:
+                raise ConversionServiceError("invalid_request", exc.error_type, str(exc)) from exc
 
     @staticmethod
     def _validate_input_logical_path(logical_path: str) -> None:
@@ -937,27 +979,14 @@ class ConversionService:
 
     @staticmethod
     def _file_integrity(path: Path, expected_size: int) -> tuple[int, str]:
-        if not path.is_file():
-            raise ConversionServiceError(
-                "invalid_request",
-                "input_not_regular_file",
-                "input must be an existing regular file",
-            )
         digest = hashlib.sha256()
         size_bytes = 0
-        try:
-            with path.open("rb") as stream:
-                while size_bytes <= expected_size and (
-                    chunk := stream.read(min(_HASH_CHUNK_BYTES, expected_size + 1 - size_bytes))
-                ):
-                    size_bytes += len(chunk)
-                    digest.update(chunk)
-        except OSError as exc:
-            raise ConversionServiceError(
-                "security",
-                "input_unreadable",
-                "input cannot be read",
-            ) from exc
+        with path.open("rb") as stream:
+            while size_bytes <= expected_size and (
+                chunk := stream.read(min(_HASH_CHUNK_BYTES, expected_size + 1 - size_bytes))
+            ):
+                size_bytes += len(chunk)
+                digest.update(chunk)
         return size_bytes, digest.hexdigest()
 
 

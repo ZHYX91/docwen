@@ -9,9 +9,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.support.machine_sources import write_source
 
 from docwen_application.conversion_contracts import ConversionServiceError
 from docwen_application.conversion_service import ConversionService
+from docwen_core.detection import enforce_file_admission
 from docwen_core.formats import get_media_type
 from docwen_core.models import ArtifactManifest, ArtifactOwnership
 from docwen_plugin_document.manifest import build_manifest as document_manifest
@@ -21,6 +23,21 @@ from docwen_runtime import capabilities
 from ._conversion_service_support import _Committer, _Controller, _request
 
 pytestmark = pytest.mark.integration
+
+
+def _write_document(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if path.suffix in {".doc", ".wps"}:
+        # Simulate only the legacy OLE directory, leaving sniffing and admission intact.
+        from unittest.mock import Mock
+
+        import olefile
+
+        path.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504))
+        ole = Mock()
+        ole.listdir.return_value = [["WordDocument"]]
+        monkeypatch.setattr(olefile, "OleFileIO", lambda _path: ole)
+    else:
+        write_source(path)
 
 
 class _OptimizerController(_Controller):
@@ -77,7 +94,7 @@ def test_preconverted_documents_share_docx_ocr_constraints(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: str
 ) -> None:
     source_path = tmp_path / f"source.{source}"
-    source_path.write_bytes(b"admission handle fixture")
+    _write_document(source_path, monkeypatch)
     staging = tmp_path / "staging"
     staging.mkdir()
     controller = _OptimizerController(_projection(monkeypatch))
@@ -127,7 +144,7 @@ def test_plan_preserves_admitted_source_and_uses_declared_optimizer_options(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: str
 ) -> None:
     source_path = tmp_path / f"source.{source}"
-    source_path.write_bytes(b"admission handle fixture")
+    _write_document(source_path, monkeypatch)
     staging = tmp_path / "staging"
     staging.mkdir()
     controller = _OptimizerController(_projection(monkeypatch))
@@ -145,6 +162,7 @@ def test_plan_preserves_admitted_source_and_uses_declared_optimizer_options(
     prepared = controller.prepared[-1]
     assert prepared.action_name == "gongwen"
     assert prepared.input_refs[0].format == source
+    assert enforce_file_admission(prepared).input_refs[0].format == source
     assert prepared.input_refs[0].path == str(source_path)
     assert prepared.options["to_md_enable_ocr"] is False
     assert prepared.options["to_md_keep_images"] is True
@@ -159,7 +177,7 @@ def test_document_chain_table_recognition_requires_effective_ocr(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: str, route: str
 ) -> None:
     path = tmp_path / f"source.{source}"
-    path.write_bytes(b"admission handle fixture")
+    _write_document(path, monkeypatch)
     staging = tmp_path / "staging"
     staging.mkdir()
     controller = _OptimizerController(_projection(monkeypatch))
@@ -197,7 +215,7 @@ def test_optimizer_rejects_options_from_the_plain_route_and_invalid_enums(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     source = tmp_path / "source.docx"
-    source.write_bytes(b"admission handle fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_OptimizerController(_projection(monkeypatch)), _Committer())
@@ -222,7 +240,7 @@ def test_office_disappearing_before_acceptance_prevents_execution(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     source = tmp_path / "source.odt"
-    source.write_bytes(b"admission handle fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     controller = _OptimizerController(_projection(monkeypatch))
@@ -262,7 +280,7 @@ def test_optimizer_attachment_is_a_document_relation(monkeypatch: pytest.MonkeyP
             )
 
     source = tmp_path / "source.docx"
-    source.write_bytes(b"admission handle fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(Attachments(_projection(monkeypatch)), _Committer())
@@ -273,3 +291,20 @@ def test_optimizer_attachment_is_a_document_relation(monkeypatch: pytest.MonkeyP
     assert outcome.state == "completed" and outcome.bundle is not None
     assert outcome.bundle.relations[0].type == "attachment_of"
     assert {artifact.kind for artifact in outcome.bundle.artifacts} == {"document"}
+
+
+@pytest.mark.parametrize("route", ["convert", "optimize.gongwen"])
+def test_docx_hub_cannot_substitute_for_the_declared_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    source = tmp_path / "source.docx"
+    write_source(source)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    controller = _OptimizerController(_projection(monkeypatch))
+    service = ConversionService(controller, _Committer())
+    request = _request(source, staging, capability_id=f"{route}.odt.to_markdown", media_type=get_media_type("odt"))
+    with pytest.raises(ConversionServiceError) as error:
+        service.plan(replace(request, inputs=(replace(request.inputs[0], kind="document"),)))
+    assert error.value.code == "input_format_mismatch"
+    assert not controller.prepared and not list(staging.iterdir())

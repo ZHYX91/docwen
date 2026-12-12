@@ -420,7 +420,7 @@ class ConversionPanelViewModel(QObject):
 
     def set_pdf_info(self, total_pages: int, file_name: str) -> None:
         """Set selected-PDF metadata used by layout split controls."""
-        if not isinstance(total_pages, int) or isinstance(total_pages, bool) or total_pages < 0:
+        if type(total_pages) is not int or total_pages < 0:
             raise ValueError("PDF page count must be a non-negative integer.")
         # Metadata may describe a source larger than the split budget. Keep
         # that fact for other routes; split validation independently refuses it.

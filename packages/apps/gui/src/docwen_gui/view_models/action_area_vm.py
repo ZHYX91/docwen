@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import QObject, Signal
 
 from docwen_application.optimization_selection import OptimizationSource
+from docwen_application.postprocessing import PROOFREAD_DOCUMENT_TARGETS
 from docwen_cli.options.to_markdown import build_to_markdown_options
 from docwen_core.formats.categories import CATEGORY_DOCUMENT, CATEGORY_SPREADSHEET, get_category
 from docwen_core.options import PROOFREAD_OPTIONS_SCHEMA
@@ -484,7 +485,7 @@ class ActionAreaViewModel(QObject):
         """Only enabled numbering requires the selected scheme to still exist."""
         if self._file_type == MODE_DOCUMENT and self._show_numbering and self._doc_add_numbering:
             scheme = self._doc_numbering_scheme
-        elif self._file_type == MODE_MD_TO_DOCUMENT and self._target_format != "md" and self._md_add_numbering:
+        elif self._file_type == MODE_MD_TO_DOCUMENT and self.show_numbering and self._md_add_numbering:
             scheme = self._md_numbering_scheme
         else:
             return True
@@ -553,7 +554,7 @@ class ActionAreaViewModel(QObject):
     @property
     def show_proofread(self) -> bool:
         """Whether DOCX post-conversion proofreading is available."""
-        return self._show_proofread and self._target_format in {"docx", "doc", "odt", "rtf", "wps"}
+        return self._show_proofread and self._target_format in PROOFREAD_DOCUMENT_TARGETS
 
     # ── Button label helpers ────────────────────────────────────────────
 
@@ -691,8 +692,9 @@ class ActionAreaViewModel(QObject):
         )
         self._file_type = MODE_MD_TO_DOCUMENT
         self._file_path = file_path
-        self._show_proofread = True
-        self._show_numbering = True
+        ordinary_markdown = not any(s.detected_format == "clipboard_document" for s in source_inputs or ())
+        self._show_proofread = ordinary_markdown
+        self._show_numbering = ordinary_markdown
         self._show_optimize = False
         self._extract_image = True
         self._extract_ocr = False
@@ -1026,12 +1028,13 @@ class ActionAreaViewModel(QObject):
 
         # MD→Document options
         if self._file_type == MODE_MD_TO_DOCUMENT:
-            if self._target_format in {"docx", "doc", "odt", "rtf", "wps"}:
+            if self.show_proofread:
                 options.update(self._proofread_options)
-            options["remove_numbering"] = self._md_remove_numbering
-            options["add_numbering"] = self._md_add_numbering
-            options["numbering_scheme"] = self._md_numbering_scheme
-            options["heading_numbering_render_mode"] = self.md_heading_numbering_render_mode
+            if self.show_numbering:
+                options["remove_numbering"] = self._md_remove_numbering
+                options["add_numbering"] = self._md_add_numbering
+                options["numbering_scheme"] = self._md_numbering_scheme
+                options["heading_numbering_render_mode"] = self.md_heading_numbering_render_mode
 
         # MD→Spreadsheet: only pass options for xlsx
         if self._file_type == MODE_MD_TO_SPREADSHEET and self._target_format != "xlsx":

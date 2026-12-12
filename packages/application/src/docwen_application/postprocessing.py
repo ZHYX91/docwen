@@ -6,14 +6,29 @@ route-scoped option validation. Plugins never import or know about this module.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from typing import Any
 
+from docwen_core.models.clipboard_document import CLIPBOARD_DOCUMENT_FORMAT
 from docwen_core.models.request import POSTPROCESS_PROOFREAD_OPTION
 from docwen_core.options import PROOFREAD_OPTIONS_SCHEMA
 
 _PROOFREAD_OPTION_KEYS = frozenset(PROOFREAD_OPTIONS_SCHEMA.get("properties", {}))
 _MARKDOWN_SOURCE_FORMATS = frozenset({"md", "markdown", "txt"})
 PROOFREAD_DOCUMENT_TARGETS = frozenset({"docx", "doc", "odt", "rtf", "wps"})
+_MARKDOWN_ONLY_OPTIONS = _PROOFREAD_OPTION_KEYS | {
+    POSTPROCESS_PROOFREAD_OPTION,
+    "remove_numbering",
+    "add_numbering",
+    "numbering_scheme",
+    "heading_numbering_render_mode",
+}
+
+
+def validate_document_source_options(source_formats: Iterable[str], options: Mapping[str, Any]) -> None:
+    """Reject Markdown-only intent before filtering options or starting any child."""
+    if CLIPBOARD_DOCUMENT_FORMAT in source_formats and _MARKDOWN_ONLY_OPTIONS.intersection(options):
+        raise ValueError("Structured clipboard inputs do not support proofreading or heading numbering")
 
 
 def prepare_postprocess_options(
@@ -71,11 +86,12 @@ def postprocess_proofread_options(request: Any) -> dict[str, bool] | None:
         or str(getattr(request, "target_format", "")).lower() not in PROOFREAD_DOCUMENT_TARGETS
     ):
         raise ValueError("Post-conversion proofreading is supported only for ordinary document conversion")
-    source = next(
-        (ref for ref in getattr(request, "input_refs", ()) if getattr(ref, "input_role", "") == "source"),
-        None,
-    )
-    if source is None or str(getattr(source, "format", "")).lower() not in _MARKDOWN_SOURCE_FORMATS:
+    sources = [
+        str(getattr(ref, "format", "")).lower()
+        for ref in getattr(request, "input_refs", ())
+        if getattr(ref, "input_role", "") in {"source", "neutral_document"}
+    ]
+    if not sources or any(fmt not in _MARKDOWN_SOURCE_FORMATS for fmt in sources):
         raise ValueError("Post-conversion proofreading requires an admitted Markdown source")
     if not isinstance(raw, dict):
         raise ValueError("Post-conversion proofreading options must be an object")
@@ -92,4 +108,9 @@ def postprocess_proofread_options(request: Any) -> dict[str, bool] | None:
     return normalized
 
 
-__all__ = ["PROOFREAD_DOCUMENT_TARGETS", "postprocess_proofread_options", "prepare_postprocess_options"]
+__all__ = [
+    "PROOFREAD_DOCUMENT_TARGETS",
+    "postprocess_proofread_options",
+    "prepare_postprocess_options",
+    "validate_document_source_options",
+]

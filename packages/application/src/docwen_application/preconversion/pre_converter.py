@@ -382,6 +382,7 @@ def pre_convert(
     staging_dir: str,
     cancel: CancellationTokenView | None = None,
     backend_priority: Sequence[str] | None = None,
+    expected_source_sha256: str | None = None,
 ) -> PreConversionResult | PreConversionFailure:
     """Pre-convert a document-family non-hub file to the hub format.
 
@@ -406,6 +407,7 @@ def pre_convert(
         staging_dir: Directory where the pre-converted file will be written.
         cancel: Optional read-only cancellation token.
         backend_priority: Parsed software backend ids in user-selected order.
+        expected_source_sha256: Admitted digest to verify before invoking Office.
 
     Returns:
         A ``PreConversionResult`` on success, otherwise a structured
@@ -434,6 +436,8 @@ def pre_convert(
     created_at = datetime.now().astimezone().isoformat()
     try:
         source_sha256 = _prepare_protective_snapshot(source_path, protected_input, cancel)
+        if expected_source_sha256 is not None and source_sha256 != expected_source_sha256:
+            raise _SnapshotSourceChanged("The protected copy does not match the admitted input.")
     except _SnapshotCancelled:
         return PreConversionFailure(message="cancelled", cancelled=True, error_type="cancelled")
     except _SnapshotSourceChanged as exc:

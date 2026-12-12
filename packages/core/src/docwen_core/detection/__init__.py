@@ -24,6 +24,7 @@ from docwen_core.detection._validation import (
     inspect_structured_clipboard_snapshot,
     inspect_utf8_markdown_snapshot,
     reinspect_frozen_file,
+    require_source_identity,
 )
 from docwen_core.detection.ooxml_signature import (
     OOXML_SIGNATURE_DERIVED_OUTPUT_UNSIGNED,
@@ -56,6 +57,7 @@ __all__ = [
     "inspect_structured_clipboard_snapshot",
     "inspect_utf8_markdown_snapshot",
     "reinspect_frozen_file",
+    "require_source_identity",
     "signature_derived_output_diagnostic",
     "signature_info_for_ref",
     "signature_validation_diagnostic",

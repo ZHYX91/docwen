@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.support.machine_sources import write_source
+
 from ._conversion_service_support import (
     CSV_MEDIA_TYPE,
     DOCX_MEDIA_TYPE,
@@ -101,7 +103,7 @@ def test_docx_bundle_rejects_producer_artifacts_that_violate_fidelity_options(
             )
 
     source = tmp_path / "source.docx"
-    source.write_bytes(b"docx fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_DriftingDocxController(), _Committer())
@@ -188,7 +190,7 @@ def test_png_ocr_markdown_maps_original_resource_and_ocr_provenance(tmp_path: Pa
             )
 
     source = tmp_path / "source.png"
-    source.write_bytes(b"png input")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_ImageController(), _Committer())
@@ -296,7 +298,7 @@ def test_ordered_peer_outputs_become_resource_entries(
             return ConversionResult(task_id=request.request_id, success=True, artifacts=artifacts)
 
     source = tmp_path / ("source.xlsx" if capability_id == XLSX_TO_CSV_CAPABILITY_ID else "source.pdf")
-    source.write_bytes(b"fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_OrderedController(), _Committer())
@@ -366,7 +368,7 @@ def test_markdown_tables_and_tiff_frames_keep_route_defined_order(
             return ConversionResult(task_id=request.request_id, success=True, artifacts=artifacts)
 
     source = tmp_path / ("source.md" if input_media_type == MARKDOWN_MEDIA_TYPE else "source.tiff")
-    source.write_bytes(b"fixture")
+    write_source(source)
     staging = tmp_path / "staging"
     staging.mkdir()
     service = ConversionService(_PeerController(), _Committer())

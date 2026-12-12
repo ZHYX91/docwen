@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from docwen_core.formats.routes import route_source_candidates
 from docwen_core.models.manifest import RouteSpec
 
 if TYPE_CHECKING:
@@ -61,11 +62,8 @@ class RouteResolver:
         """
         source_format = str(input_ref.format or "")
         source_category = str(input_ref.category or "")
-        candidates = tuple(
-            candidate for candidate in (source_format, source_category) if candidate and candidate != "unknown"
-        )
         entry = None
-        for candidate in dict.fromkeys(candidates):
+        for candidate in route_source_candidates(source_format, source_category):
             entry = self._registry.route_registry.find(candidate, target_format, action_name)
             if entry is not None:
                 break

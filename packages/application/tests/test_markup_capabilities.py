@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.support.machine_sources import write_source
 
 from docwen_application.conversion_contracts import ConversionServiceError
 from docwen_application.conversion_service import ConversionService
@@ -60,7 +61,7 @@ def test_markup_machine_capability_tracks_required_and_optional_dependencies(
         "ocr_placement",
     }
     source_path = tmp_path / ("source." + source)
-    source_path.write_text("synthetic handle", encoding="utf-8")
+    write_source(source_path)
     staging = tmp_path / "staging"
     staging.mkdir()
     request = _request(

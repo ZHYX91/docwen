@@ -950,15 +950,13 @@ class ActionArea(QWidget):
         if self._vm.show_numbering:
             self._build_md_numbering_rows()
 
-        # Divider
-        sep = QFrame()
-        sep.setObjectName("actionSectionDividerLine")
-        sep.setProperty("actionDividerVariant", "subtle")
-        sep.setFrameShape(QFrame.Shape.HLine)
-        self._content_layout.addWidget(sep)
-
-        # Proofread grid
-        self._build_proofread_grid()
+        if self._vm.show_numbering or self._vm.show_proofread:
+            sep = QFrame()
+            sep.setObjectName("actionSectionDividerLine")
+            sep.setProperty("actionDividerVariant", "subtle")
+            sep.setFrameShape(QFrame.Shape.HLine)
+            self._content_layout.addWidget(sep)
+            self._build_proofread_grid()
         self._add_target_route_notice()
         self._content_layout.addWidget(gen_row)
 

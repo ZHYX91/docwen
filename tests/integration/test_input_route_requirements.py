@@ -30,6 +30,7 @@ from docwen_runtime.engine.task_manager import TaskManager
 from docwen_runtime.output.finalizer import OutputFinalizer
 from docwen_runtime.plugin_registry.registry import PluginRegistry
 from docwen_runtime.workspace.manager import WorkspaceManager
+from tests.support.machine_sources import write_source
 
 pytestmark = [pytest.mark.integration, pytest.mark.pr_gate]
 
@@ -121,15 +122,15 @@ def test_machine_plan_reports_runtime_ocr_limitations_and_rejects_dependency_dri
     )
     assert capability.availability == ("available" if available else "limited")
     source = tmp_path / f"input.{fmt}"
-    source.write_bytes(b"source")
+    write_source(source)
     staging = tmp_path / "stage"
     staging.mkdir()
     handle = LocalInputHandle(
         "doc",
         str(source),
         capability.input_shape.slots[0].media_types[0],
-        6,
-        sha256(b"source").hexdigest(),
+        source.stat().st_size,
+        sha256(source.read_bytes()).hexdigest(),
         "resource",
         "source",
         source.name,

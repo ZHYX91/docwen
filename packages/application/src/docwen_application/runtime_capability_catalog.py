@@ -9,6 +9,7 @@ from types import MappingProxyType
 from typing import Any, Literal, NoReturn, cast
 
 from docwen_application.controller import CapabilityUnavailableError
+from docwen_core.formats.routes import route_source_candidates
 
 RouteOperation = Literal["conversion", "action"]
 RouteState = Literal["available", "available_with_limits", "unavailable"]
@@ -98,8 +99,8 @@ class RuntimeCapabilityCatalog:
 
         return tuple(
             source_id
-            for source_id in dict.fromkeys((detected_format, workflow_category))
-            if source_id and self.source(source_id) is not None
+            for source_id in route_source_candidates(detected_format, workflow_category)
+            if self.source(source_id) is not None
         )
 
     def effective_routes(self, detected_format: str, workflow_category: str) -> tuple[RuntimeRoute, ...]:
@@ -129,7 +130,7 @@ class RuntimeCapabilityCatalog:
         """Match exactly as Runtime does: concrete source, then category."""
 
         operation: RouteOperation = "action" if action_name else "conversion"
-        for source_id in dict.fromkeys((detected_format, workflow_category)):
+        for source_id in self.source_ids_for(detected_format, workflow_category):
             source = self.source(source_id)
             if source is None:
                 continue
@@ -179,7 +180,7 @@ class RuntimeCapabilityCatalog:
         target in the selected source group is ambiguous and fails closed.
         """
 
-        for source_id in dict.fromkeys((detected_format, workflow_category)):
+        for source_id in self.source_ids_for(detected_format, workflow_category):
             source = self.source(source_id)
             if source is None:
                 continue
