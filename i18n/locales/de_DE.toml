@@ -152,6 +152,8 @@ invoice_cn = "Chinesische Rechnung"
 
 # CLI消息
 [cli.messages]
+scan_failed = "Verzeichnissuche unvollständig. Dieser Pfad ist nicht lesbar."
+not_file = "Keine Datei"
 single_dry_run = "--dry-run erfordert eine Eingabedatei."
 need_input = "Vor dem Zusammenführen müssen alle Eingaben die Prüfung bestehen."
 merge_route = "Kein gemeinsames Verfahren zum Zusammenführen der Eingaben."

@@ -36,7 +36,7 @@ from docwen_cli.file_admission_i18n import (
 from docwen_cli.i18n import cli_t
 from docwen_cli.utils import (
     create_progress_callback,
-    expand_paths,
+    freeze_inputs,
     validate_files,
 )
 from docwen_core.detection import admission_error_type, inspect_file
@@ -113,9 +113,9 @@ def execute_convert(
         raw_files = [str(args.file)]
     frozen = getattr(args, "_docwen_expanded_inputs", None)
     if frozen is None:
-        frozen = tuple(expand_paths(raw_files))
-        args._docwen_expanded_inputs = frozen
+        frozen = freeze_inputs(args, raw_files)
     files = list(frozen)
+    unreadable = getattr(args, "_docwen_unreadable_inputs", frozenset())
 
     if not files:
         return _print_invalid_input(
@@ -129,6 +129,7 @@ def execute_convert(
         files,
         use_detected_format=bool(getattr(args, "use_detected_format", False)),
         inspection_cache=inspections,
+        unreadable=unreadable,
     )
 
     aggregate = execution_request.public_command(args).startswith("merge ")
@@ -139,6 +140,7 @@ def execute_convert(
             "Aggregate operations require every requested input to be admitted."
             if getattr(args, "json", False)
             else cli_t("cli.messages.need_input"),
+            input_file=", ".join(path for path, _ in invalid_files if path in unreadable),
             details={"invalid_inputs": [{"path": file_path, "reason": reason} for file_path, reason in invalid_files]},
         )
 
@@ -173,7 +175,9 @@ def execute_convert(
         rejected = dict(invalid_files)
         for index, path in enumerate(files):
             if path in rejected:
-                preflight[path] = _invalid_file_result(index, rejected[path], inspections.get(path))
+                preflight[path] = _invalid_file_result(
+                    index, rejected[path], inspections.get(path), unreadable=path in unreadable
+                )
             elif preflight and explicit_batch and not continue_on_error:
                 preflight[path] = stopped_result(f"batch-{index}", reason="previous_failure")
         valid_files = [path for path in valid_files if path not in preflight]
@@ -181,6 +185,11 @@ def execute_convert(
             return _present_batch(args, files, [preflight[path] for path in files], inspections)
 
     if not valid_files:
+        if unreadable:
+            path = next(path for path in files if path in unreadable)
+            return _print_invalid_input(
+                action, args, cli_t("cli.messages.scan_failed"), input_file=path, details={"path": path}
+            )
         inspection = inspections.get(os.path.abspath(files[0])) if len(files) == 1 else None
         if inspection is not None:
             return _print_invalid_input(
@@ -698,13 +707,17 @@ def _batch_exit_code(results: list[Any]) -> int:
     return int(exit_code_from_error_code(first_error_type))
 
 
-def _invalid_file_result(index: int, reason: str, inspection: FileInspection | None) -> ConversionResult:
+def _invalid_file_result(
+    index: int, reason: str, inspection: FileInspection | None, *, unreadable: bool = False
+) -> ConversionResult:
     code = _admission_error_code(inspection) if inspection else "invalid_input"
     diagnostic = (
         inspection.reason_code
         if inspection
         else ("unsupported_extension" if "扩展名" in reason or "extension" in reason else "invalid_input")
     )
+    if unreadable:
+        diagnostic = "DIRECTORY_SCAN_FAILED"
     return ConversionResult(
         task_id=f"batch-invalid-{index}",
         success=False,

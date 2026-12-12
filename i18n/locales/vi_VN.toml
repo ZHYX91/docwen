@@ -229,6 +229,8 @@ invoice_cn = "Hóa đơn Trung Quốc"
 
 # CLI消息
 [cli.messages]
+scan_failed = "Quét thư mục chưa hoàn tất. Không thể đọc đường dẫn này."
+not_file = "Không phải tệp"
 single_dry_run = "--dry-run cần đúng một tệp đầu vào."
 need_input = "Mọi tệp đầu vào phải qua kiểm tra trước khi gộp."
 merge_route = "Các đầu vào không có cách gộp chung."

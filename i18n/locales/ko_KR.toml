@@ -152,6 +152,8 @@ invoice_cn = "중국 송장"
 
 # CLI消息
 [cli.messages]
+scan_failed = "폴더 검색이 완료되지 않았습니다. 이 경로를 읽을 수 없습니다."
+not_file = "파일이 아닙니다"
 single_dry_run = "--dry-run에는 입력 파일 한 개가 필요합니다."
 need_input = "병합 전 모든 입력이 검사를 통과해야 합니다."
 merge_route = "입력 파일에 공통으로 적용할 병합 방법이 없습니다."

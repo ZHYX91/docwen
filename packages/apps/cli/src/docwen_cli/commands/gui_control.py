@@ -10,7 +10,7 @@ from typing import Any
 from docwen_cli.exit_codes import ExitCode, exit_code_from_error_code
 from docwen_cli.gui_control_port import GUI_SETTINGS_SECTIONS, GuiControlError, GuiControlPort
 from docwen_cli.i18n import cli_t
-from docwen_cli.parser import bounded_integer, get_common_parser
+from docwen_cli.parser import BoundedInteger, get_common_parser
 from docwen_cli.presenters.json_presenter import JsonPresenter
 
 
@@ -80,22 +80,22 @@ def register_gui_control_parser(subparsers: Any) -> argparse.ArgumentParser:
 
     open_parser = commands.add_parser("open", parents=[get_common_parser()])
     open_parser.add_argument("file", nargs="?")
-    open_parser.add_argument("--timeout", type=bounded_integer(1, 1800, label="timeout"), default=30, metavar="SECONDS")
+    open_parser.add_argument("--timeout", type=BoundedInteger(1, 1800, label="timeout"), default=30, metavar="SECONDS")
 
     activate = commands.add_parser("activate", parents=[get_common_parser()])
-    activate.add_argument("--timeout", type=bounded_integer(1, 1800, label="timeout"), default=10, metavar="SECONDS")
+    activate.add_argument("--timeout", type=BoundedInteger(1, 1800, label="timeout"), default=10, metavar="SECONDS")
 
     open_settings = commands.add_parser("open-settings", parents=[get_common_parser()])
     open_settings.add_argument("--section", choices=GUI_SETTINGS_SECTIONS, required=True)
     open_settings.add_argument(
         "--timeout",
-        type=bounded_integer(1, 1800, label="timeout"),
+        type=BoundedInteger(1, 1800, label="timeout"),
         default=30,
         metavar="SECONDS",
     )
 
     status = commands.add_parser("status", parents=[get_common_parser()])
-    status.add_argument("--timeout", type=bounded_integer(1, 1800, label="timeout"), default=5, metavar="SECONDS")
+    status.add_argument("--timeout", type=BoundedInteger(1, 1800, label="timeout"), default=5, metavar="SECONDS")
     return parser
 
 

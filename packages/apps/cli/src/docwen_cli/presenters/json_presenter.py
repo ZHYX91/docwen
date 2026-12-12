@@ -383,8 +383,12 @@ class JsonPresenter:
         """Format a single item inside the batch ``results`` array."""
         success = getattr(result, "success", False)
         file_path = input_file or getattr(result, "input_file", "")
+        # Failed scans carry an absolute path captured by the walker. Resolving it
+        # again can fail on denied access or follow a replacement after the scan.
+        if file_path and getattr(getattr(result, "error", None), "diagnostic_code", "") != "DIRECTORY_SCAN_FAILED":
+            file_path = str(Path(file_path).expanduser().resolve(strict=False))
         item: dict[str, Any] = {
-            "input": str(Path(file_path).expanduser().resolve(strict=False)) if file_path else "",
+            "input": str(file_path) if file_path else "",
             "success": success,
             "output": self._normalized_output_path(result) if success else "",
             "error": None,

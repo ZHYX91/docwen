@@ -229,6 +229,8 @@ invoice_cn = "Chinese Invoice"
 
 # CLI消息
 [cli.messages]
+scan_failed = "Directory scan incomplete. Cannot read this path."
+not_file = "Not a file"
 single_dry_run = "--dry-run requires one input file."
 need_input = "All inputs must pass validation before merging."
 merge_route = "The inputs have no common merge route."

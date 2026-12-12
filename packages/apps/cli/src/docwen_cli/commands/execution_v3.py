@@ -11,11 +11,12 @@ from typing import Any
 
 from docwen_cli.capabilities import normalize_target_format, resolve_optimization_action
 from docwen_cli.commands.convert import execute_convert
+from docwen_cli.commands.execution_errors import print_invalid_input
 from docwen_cli.commands.execution_routes import route_for_public_command
 from docwen_cli.exit_codes import ExitCode
 from docwen_cli.i18n import cli_t
 from docwen_cli.presenters.json_presenter import JsonPresenter
-from docwen_cli.utils import expand_paths
+from docwen_cli.utils import expand_paths, freeze_inputs
 from docwen_core.models.document_node import canonical_source_tag, sanitize_node_label
 from docwen_runtime.path_io import filesystem_path
 
@@ -161,7 +162,18 @@ def preflight_execution(args: argparse.Namespace) -> int | None:
                 )
             return int(ExitCode.INVALID_INPUT)
     # Freeze expansion once, before destination checks and runtime creation.
-    args._docwen_expanded_inputs = tuple(expand_paths(list(args.files)))
+    inputs = freeze_inputs(args, list(args.files))
+    unreadable = args._docwen_unreadable_inputs
+    if unreadable and (args.command_path.startswith("merge ") or args.dry_run or args.output_path):
+        reason = cli_t("cli.messages.scan_failed")
+        invalid = [{"path": path, "reason": reason} for path in inputs if path in unreadable]
+        return print_invalid_input(
+            args.action,
+            args,
+            reason,
+            input_file=", ".join(item["path"] for item in invalid),
+            details={"invalid_inputs": invalid},
+        )
     preflight = _preflight_destination(args, localized=not getattr(args, "json", False))
     if preflight is not None:
         code, message, details = preflight
@@ -354,7 +366,10 @@ def _preflight_batch_collisions(
     extension = target_format
     destinations: dict[str, tuple[Path, list[str]]] = {}
     input_keys = set()
+    unreadable = getattr(args, "_docwen_unreadable_inputs", ())
     for raw_input in expanded_inputs:
+        if raw_input in unreadable:
+            continue
         source = Path(raw_input).expanduser().resolve(strict=False)
         input_keys.add(os.path.normcase(str(source)))
         if validate:

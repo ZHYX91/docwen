@@ -229,6 +229,8 @@ invoice_cn = "中文发票"
 
 # CLI消息
 [cli.messages]
+scan_failed = "目录扫描不完整，无法读取此路径。"
+not_file = "不是文件"
 single_dry_run = "--dry-run 当前仅支持单文件请求。"
 need_input = "合并前必须通过所有输入文件的检查。"
 merge_route = "输入文件无法使用同一合并方式。"

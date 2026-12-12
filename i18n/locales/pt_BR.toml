@@ -228,6 +228,8 @@ invoice_cn = "Fatura chinesa"
 
 # CLI消息
 [cli.messages]
+scan_failed = "Verificação da pasta incompleta. Não foi possível ler este caminho."
+not_file = "Não é um arquivo"
 single_dry_run = "--dry-run exige um único arquivo de entrada."
 need_input = "Todas as entradas devem passar pela validação antes da mesclagem."
 merge_route = "Não há uma forma comum de mesclar as entradas."

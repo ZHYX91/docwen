@@ -229,6 +229,8 @@ invoice_cn = "Factura china"
 
 # CLI消息
 [cli.messages]
+scan_failed = "Exploración incompleta. No se puede leer esta ruta."
+not_file = "No es un archivo"
 single_dry_run = "--dry-run requiere un único archivo de entrada."
 need_input = "Todas las entradas deben pasar la validación antes de combinarse."
 merge_route = "Las entradas no tienen una ruta de combinación común."

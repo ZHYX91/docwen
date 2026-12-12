@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 from collections.abc import Callable
@@ -36,7 +37,16 @@ def _clean_powershell_drag(path: str) -> str:
     return stripped
 
 
-def expand_paths(raw_paths: list[str]) -> list[str]:
+def freeze_inputs(args: argparse.Namespace, raw_paths: list[str]) -> tuple[str, ...]:
+    """Keep directory scan failures alongside the frozen input list through admission."""
+    unreadable: set[str] = set()
+    inputs = tuple(expand_paths(raw_paths, unreadable=unreadable))
+    args._docwen_expanded_inputs = inputs
+    args._docwen_unreadable_inputs = frozenset(path for path in inputs if os.path.normcase(path) in unreadable)
+    return inputs
+
+
+def expand_paths(raw_paths: list[str], *, unreadable: set[str] | None = None) -> list[str]:
     """Expand a list of raw CLI file arguments into absolute paths.
 
     Handles:
@@ -56,7 +66,15 @@ def expand_paths(raw_paths: list[str]) -> list[str]:
         if p.is_dir():
             scan = scan_input_directory(p)
             result.extend(str(entry.resolve()) for entry in scan.files)
-            if not scan.files:
+            # Retain failures even when other files were found. Never retry a failed
+            # scan as a file later, even if the path changes before execution.
+            failed = [os.path.abspath(entry) for entry in scan.unreadable_paths]
+            if scan.truncated:
+                failed.append(os.path.abspath(p))
+            result.extend(failed)
+            if unreadable is not None:
+                unreadable.update(os.path.normcase(entry) for entry in failed)
+            if not scan.files and not failed:
                 result.append(str(p.resolve()))
         elif p.exists():
             result.append(str(p.resolve()))
@@ -84,7 +102,7 @@ def expand_paths(raw_paths: list[str]) -> list[str]:
     seen: set[str] = set()
     ordered: list[str] = []
     for expanded in result:
-        normalized = os.path.normcase(os.path.normpath(str(Path(expanded).expanduser().resolve())))
+        normalized = os.path.normcase(os.path.normpath(expanded))
         if normalized in seen:
             continue
         seen.add(normalized)
@@ -101,6 +119,7 @@ def validate_files(
     *,
     use_detected_format: bool = False,
     inspection_cache: dict[str, FileInspection] | None = None,
+    unreadable: frozenset[str] = frozenset(),
 ) -> tuple[list[str], list[tuple[str, str]], list[tuple[str, str]]]:
     """Validate a list of file paths.
 
@@ -122,18 +141,21 @@ def validate_files(
     warnings: list[tuple[str, str]] = []
 
     for f in files:
+        if f in unreadable:
+            invalid.append((f, cli_t("cli.messages.scan_failed")))
+            continue
         abs_path = os.path.abspath(f)
         if not os.path.exists(abs_path):
-            invalid.append((f, "文件不存在"))
+            invalid.append((f, cli_t("cli.messages.missing_file")))
             continue
         if not os.path.isfile(abs_path):
-            invalid.append((f, "不是文件"))
+            invalid.append((f, cli_t("cli.messages.not_file")))
             continue
 
         try:
             inspection = inspect_file(abs_path)
         except (OSError, ValueError) as exc:
-            invalid.append((f, f"无法检查文件: {exc}"))
+            invalid.append((f, f"{cli_t('cli.messages.read_error')}: {exc}"))
             continue
         if inspection_cache is not None:
             inspection_cache[abs_path] = inspection

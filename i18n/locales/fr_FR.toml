@@ -225,6 +225,8 @@ invoice_cn = "Facture chinoise"
 
 # CLI消息
 [cli.messages]
+scan_failed = "Analyse du dossier incomplète. Impossible de lire ce chemin."
+not_file = "Ce n’est pas un fichier"
 single_dry_run = "--dry-run exige un seul fichier d’entrée."
 need_input = "Toutes les entrées doivent être validées avant la fusion."
 merge_route = "Aucune méthode de fusion commune aux entrées."

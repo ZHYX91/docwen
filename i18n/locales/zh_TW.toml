@@ -152,6 +152,8 @@ invoice_cn = "中文發票"
 
 # CLI消息
 [cli.messages]
+scan_failed = "目錄掃描不完整，無法讀取此路徑。"
+not_file = "不是檔案"
 single_dry_run = "--dry-run 目前僅支援單一檔案要求。"
 need_input = "合併前所有輸入檔案都必須通過檢查。"
 merge_route = "輸入檔案無法使用同一合併方式。"

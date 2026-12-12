@@ -17,7 +17,7 @@ from docwen_cli.commands.execution_options import (
     TABLE_MERGE_STRATEGY_CHOICES,
 )
 from docwen_cli.i18n import cli_t
-from docwen_cli.parser import bounded_integer, get_common_parser
+from docwen_cli.parser import BoundedInteger, get_common_parser
 from docwen_core.options import TABLE_MERGE_MODES
 
 
@@ -28,7 +28,7 @@ def _leaf(subparsers: Any, name: str, help_text: str) -> argparse.ArgumentParser
 def _add_timeout(parser: argparse.ArgumentParser, default: int) -> None:
     parser.add_argument(
         "--timeout",
-        type=bounded_integer(1, 1800, label="timeout"),
+        type=BoundedInteger(1, 1800, label="timeout"),
         default=default,
         metavar="SECONDS",
         help=cli_t("cli.help.timeout", seconds=default),
@@ -185,7 +185,7 @@ def register_execution_parsers(subparsers: Any) -> None:
 
 
 def _add_batch_controls(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--jobs", type=bounded_integer(1, 32, label="jobs"), default=1, help=cli_t("cli.help.jobs"))
+    parser.add_argument("--jobs", type=BoundedInteger(1, 32, label="jobs"), default=1, help=cli_t("cli.help.jobs"))
     parser.add_argument("--continue-on-error", action="store_true", help=cli_t("cli.help.continue_on_error"))
     parser.add_argument("--overwrite", action="store_true", help=cli_t("cli.help.overwrite"))
     parser.add_argument("--dry-run", action="store_true", help=cli_t("cli.help.dry_run"))

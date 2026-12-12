@@ -624,6 +624,14 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh_CN": "取消未确认: {count}",
         "en_US": "Cancellation unconfirmed: {count}",
     },
+    "cli.messages.scan_failed": {
+        "zh_CN": "目录扫描不完整，无法读取此路径。",
+        "en_US": "Directory scan incomplete. Cannot read this path.",
+    },
+    "cli.messages.not_file": {
+        "zh_CN": "不是文件",
+        "en_US": "Not a file",
+    },
     "common.error": {
         "zh_CN": "错误",
         "en_US": "Error",

@@ -7,6 +7,7 @@ Every command inherits these via ``parents=[get_common_parser()]``.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from typing import Any
 
 from docwen_cli.i18n import cli_t, get_cli_locale
@@ -74,19 +75,22 @@ def get_available_locale_codes() -> list[str]:
     return list(_AVAILABLE_LOCALES)
 
 
-def bounded_integer(minimum: int, maximum: int, *, label: str):
-    """Return an argparse converter enforcing an inclusive integer range."""
+@dataclass(frozen=True, slots=True)
+class BoundedInteger:
+    """The parser and schema exporter share the same inclusive bounds."""
 
-    def convert(raw: str) -> int:
+    minimum: int
+    maximum: int
+    label: str
+
+    def __call__(self, raw: str) -> int:
         try:
             value = int(raw)
         except ValueError as exc:
-            raise argparse.ArgumentTypeError(f"{label} must be an integer") from exc
-        if not minimum <= value <= maximum:
-            raise argparse.ArgumentTypeError(f"{label} must be between {minimum} and {maximum}")
+            raise argparse.ArgumentTypeError(f"{self.label} must be an integer") from exc
+        if not self.minimum <= value <= self.maximum:
+            raise argparse.ArgumentTypeError(f"{self.label} must be between {self.minimum} and {self.maximum}")
         return value
-
-    return convert
 
 
 def get_common_parser() -> argparse.ArgumentParser:
