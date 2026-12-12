@@ -18,7 +18,7 @@ _REQUEST_OPTIONS_INDEX_RE = re.compile(r'"([^"]+)"\s+in\s+request_options|reques
 _REQ_OPTS_INDEX_RE = re.compile(r'"([^"]+)"\s+in\s+req_opts|req_opts\["([^"]+)"\]')
 _ENGINE_GET_LITERAL_RE = re.compile(r'engine\.get\("([^"]+)"')
 _DYNAMIC_OPTION_HELPER_RE = re.compile(
-    r'(?:_option_or_config|_option_value|_option_nonblank|_option_strings)\(\s*options,\s*"([^"]+)"',
+    r'(?:_?option_or_config|_option_value|_option_nonblank|_option_strings)\(\s*options,\s*"([^"]+)"',
     re.DOTALL,
 )
 

@@ -130,7 +130,10 @@ def test_empty_source_and_frozen_template(scenario):
     assert enforce_file_admission(req) is req
     assert scenario.analysis.extensions.typed_endnotes
     req.config_snapshot["conversion"]["markdown_extensions"]["input"]["extended_headings"] = True
-    metadata = scenario.prepare().input_refs[0].metadata
+    prepared = scenario.prepare()
+    metadata = prepared.input_refs[0].metadata
+    assert metadata["markdown_bindings"] == scenario.request.options["resource_bindings"]
+    assert "resource_bindings" not in prepared.options
     assert metadata["markdown_template_bytes"] == scenario.template.read_bytes()
     assert metadata["markdown_source"] == scenario.source
     assert metadata["markdown_analysis"] == scenario.analysis

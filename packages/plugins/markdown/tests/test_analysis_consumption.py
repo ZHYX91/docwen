@@ -163,10 +163,12 @@ def _convert(tmp_path, template, segments, bindings, *, config=None, media="imag
             "items": items,
         },
     }
+    binding_data = options.pop("resource_bindings")
     ctx, workspace = make_context(str(input_path), options=options, config_values=config)
     ref = ctx.request.input_refs[0]
     ref.logical_path = "note.md"
     ref.metadata.update(
+        markdown_bindings=binding_data,
         markdown_template_bytes=template,
         markdown_analysis=analysis,
         markdown_source=source,

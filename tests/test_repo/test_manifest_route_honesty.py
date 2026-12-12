@@ -67,7 +67,7 @@ def _option_read_keys(source: str) -> set[str]:
         elif (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
-            and node.func.id == "_option_or_config"
+            and node.func.id in {"_option_or_config", "option_or_config"}
             and len(node.args) >= 2
             and isinstance(node.args[0], ast.Name)
             and node.args[0].id == "options"
@@ -82,7 +82,8 @@ def test_option_read_inventory_tracks_access_and_policy_helper_without_matching_
     assert _option_read_keys(
         'options.get("defaulted", False)\noptions["required"]\n# options.get("comment")\nother["unrelated"]\n'
         '_option_or_config(options, "policy", config, "config.policy", "text")\n'
-    ) == {"defaulted", "required", "policy"}
+        'option_or_config(options, "shared", config, "config.shared", "text")\n'
+    ) == {"defaulted", "required", "policy", "shared"}
 
 
 # Plugins that carry honesty metadata. Each entry is the package providing
@@ -608,16 +609,9 @@ def test_remaining_plugin_source_option_reads_match_route_schemas() -> None:
         / "numbering"
         / "converter.py"
     ).read_text(encoding="utf-8")
-    markdown_docx_source = (
-        PROJECT_ROOT
-        / "packages"
-        / "plugins"
-        / "markdown"
-        / "src"
-        / "docwen_plugin_markdown"
-        / "to_docx"
-        / "converter.py"
-    ).read_text(encoding="utf-8")
+    docx_dir = PROJECT_ROOT / "packages/plugins/markdown/src/docwen_plugin_markdown/to_docx"
+    markdown_docx_source = (docx_dir / "converter.py").read_text(encoding="utf-8")
+    consumption = (docx_dir / "consumption.py").read_text(encoding="utf-8")
     markdown_spreadsheet_source = (
         PROJECT_ROOT
         / "packages"
@@ -637,7 +631,8 @@ def test_remaining_plugin_source_option_reads_match_route_schemas() -> None:
 
     docx_properties = MD_TO_DOCX_OPTIONS_SCHEMA["properties"]
     assert docx_properties["locale"]["enum"] == list(SHIPPED_STYLE_LOCALES)
-    docx_option_reads = _option_read_keys(markdown_docx_source)
+    assert "heading_policy(options, context.config)" in markdown_docx_source
+    docx_option_reads = _option_read_keys(markdown_docx_source) | _option_read_keys(consumption)
     for key in (
         "formatting_mode",
         "remove_numbering",

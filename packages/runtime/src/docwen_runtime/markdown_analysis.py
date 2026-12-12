@@ -211,8 +211,14 @@ def prepare_bound_request(
         metadata={
             **meta,
             "markdown_analysis": analysis,
+            "markdown_bindings": request.options["resource_bindings"],
             "markdown_source": source,
             "markdown_template_bytes": template,
         },
     )
-    return replace(request, input_refs=[admitted if item is ref else item for item in request.input_refs])
+    # Resource bindings are a Machine contract, not a public plugin option.
+    return replace(
+        request,
+        input_refs=[admitted if item is ref else item for item in request.input_refs],
+        options={key: value for key, value in request.options.items() if key != "resource_bindings"},
+    )

@@ -151,7 +151,7 @@ def _write(path: Path, *parts: str, captions: bool = False):
         markdown_analysis_sha256=analysis.sha256,
         markdown_template_bytes=template,
     )
-    context.request.options["resource_bindings"] = {
+    ref.metadata["markdown_bindings"] = {
         "schema": BINDING_SCHEMA,
         "source": source.source.to_dict(),
         "analysis_sha256": analysis.sha256,

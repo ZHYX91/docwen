@@ -1028,7 +1028,7 @@ class MdToDocxConverter:
                 bound = BoundMarkdown(
                     source_input,
                     declared_inputs,
-                    options.get("resource_bindings"),
+                    source_input.metadata["markdown_bindings"],
                     Path(workspace.staging_dir),
                     cancellable.check,
                 )

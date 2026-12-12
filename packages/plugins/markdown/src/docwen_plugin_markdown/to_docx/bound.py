@@ -14,8 +14,7 @@ from urllib.parse import unquote
 
 from PIL import Image, ImageSequence
 
-from docwen_core.links import DeclaredResourceResolver, InlineImageBudget
-from docwen_core.links._markdown_inline import escape_markdown_source_literal
+from docwen_core.links import DeclaredResourceResolver, InlineImageBudget, escape_markdown_source_literal
 from docwen_core.links.resource_occurrences import reference_label_source
 from docwen_core.markdown_analysis import (
     MarkdownAnalysis,
