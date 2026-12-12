@@ -23,8 +23,8 @@ pytestmark = pytest.mark.contract
         ("process_markdown_links", "materialize_image_placeholders"),
         ("normalize_note_syntax", "parse_markdown_text"),
         ("apply_runtime_semantics_v3", "annotate_ast_with_merges"),
-        ("extract_notes_from_ast", "analyze_document_semantics"),
-        ("analyze_document_semantics", "complete_managed_styles"),
+        ("extract_notes_from_ast", "annotate_table_semantics"),
+        ("annotate_table_semantics", "complete_managed_styles"),
     ],
 )
 def test_md_to_docx_cancel_between_preprocessing_operations(monkeypatch, completed, following):
