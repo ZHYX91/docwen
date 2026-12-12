@@ -615,3 +615,54 @@ def test_visible_wiki_heading_drives_text_and_image_navigation_in_each_segment(m
     if fallback != "extract_text":
         visible = "[![lost](absent.png)](#gotarget)" if fallback == "keep" else "#gotarget"
         assert visible in [p.text for p in document.paragraphs]
+
+
+@pytest.mark.parametrize("binding", ["literal", "image"])
+def test_wiki_embed_heading_keys_do_not_depend_on_host_type(machine, tmp_path, binding):
+    assert machine.config.set_value("link.non_embed_links.markdown_hyperlink_fallback", "keep")
+    parts = [
+        f"# ![[{name}|Alias]]\n\n[text](#{key})\n\n[![Y](check.png)](#{key})\n\n[![N](hidden.png)](#{wrong})"
+        for name, key, wrong in [
+            ("#Section", "sectionalias", "Alias"),
+            ("Note", "notealias", "Alias"),
+            ("img.png", "Alias", "imgpngalias"),
+        ]
+    ]
+    source, options, requests = _analyze(machine, tmp_path, *parts)
+    assert [(item["segment_id"], item["target"]) for item in requests] == [
+        ("s1", "check.png"),
+        ("s2", "Note"),
+        ("s2", "check.png"),
+        ("s3", "img.png"),
+        ("s3", "check.png"),
+    ]
+    image = _picture(tmp_path, "image.png", "blue")
+    options["resource_bindings"]["items"] = [
+        {
+            "id": item["id"],
+            **(
+                {"status": "literal"}
+                if item["kind"] == "wiki_embed" and binding == "literal"
+                else {"input_id": image["input_id"]}
+            ),
+        }
+        for item in requests
+    ]
+    staging = tmp_path / "bound"
+    path = machine.execute(staging, machine.plan(staging, [source, image], options), DOCX_MEDIA)
+    document = Document(str(path))
+    local = document.element.xpath(".//w:hyperlink[@w:anchor]")
+    anchors = [link.get(qn("w:anchor")) for link in local]
+    assert len(anchors) == 6 and anchors[::2] == anchors[1::2] and len(set(anchors)) == 3
+    assert [bool(list(link.iter(qn("a:blip")))) for link in local] == [False, True] * 3
+    assert len(list(document.element.iter(qn("a:blip")))) == 4 + int(binding == "image")
+    assert sum(p.text.startswith("[![N](hidden.png)]") for p in document.paragraphs) == 3
+    assert any(p.text == "![[Note|Alias]]" for p in document.paragraphs) == (binding == "literal")
+
+
+def test_circular_heading_fallback_explains_how_to_break_the_cycle(machine, tmp_path):
+    assert machine.config.set_value("link.non_embed_links.markdown_hyperlink_fallback", "keep")
+    source, options = _source(machine, tmp_path, "# X\n\n# [![X](a.png)](#X)")
+    error = machine.plan(tmp_path / "cycle", [source], options, reject=True)
+    assert error["code"] == "markdown_heading_dependency_ambiguous", error
+    assert "explicit heading ID" in error["message"]

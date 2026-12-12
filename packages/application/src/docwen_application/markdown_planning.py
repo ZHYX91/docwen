@@ -57,6 +57,13 @@ def _analysis_error(exc: MarkdownAnalysisError, source: MarkdownSource | None) -
             "Correct the source boundary or duplicate anchor, or export the notes separately.",
             details=details,
         )
+    if exc.code == "markdown_heading_dependency_ambiguous":
+        return ConversionServiceError(
+            "invalid_request",
+            exc.code,
+            "Image link fallback changes its own heading target. Link to a unique explicit heading ID "
+            "(for example, {#topic} with #topic), or move the linked image out of the heading.",
+        )
     category = "invalid_request"
     if exc.code in {"analysis_digest_mismatch", "binding_source_mismatch", "source_identity_invalid"}:
         category = "conflict"

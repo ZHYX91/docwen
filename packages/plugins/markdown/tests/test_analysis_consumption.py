@@ -364,3 +364,26 @@ def test_ambiguous_rendered_heading_never_requests_its_hidden_image():
     text = "# [[A|Same]]\n\n# [[B|Same]]\n\n[![x](hidden.png)](#Same)"
     result = _analyze(_template(), text, config={"link": {"non_embed_links": {"markdown_hyperlink_fallback": "keep"}}})
     assert [item.target for item in result.requests] == ["A", "B"]
+
+
+@pytest.mark.parametrize("target", ["#Section", "Note"])
+def test_duplicate_authored_embed_heading_is_ambiguous(target):
+    heading = f"# ![[{target}|Alias]]\n\n"
+    text = heading * 2 + f"[![x](hidden.png)](#{target.strip('#').lower()}alias)"
+    result = _analyze(_template(), text, config={"link": {"non_embed_links": {"markdown_hyperlink_fallback": "keep"}}})
+    assert not any(item.target == "hidden.png" for item in result.requests)
+
+
+def test_unresolved_image_link_in_heading_controls_following_image_labels():
+    text = "# [![X](a.png)](#missing)\n\n[![Y](hidden.png)](#X) [![Z](visible.png)](#xapngmissing)"
+    result = _analyze(_template(), text, config={"link": {"non_embed_links": {"markdown_hyperlink_fallback": "keep"}}})
+    assert [item.target for item in result.requests] == ["visible.png"]
+
+
+def test_circular_heading_fallback_declines_resource_lookup():
+    text = "# X\n\n# [![X](a.png)](#X)"
+    with pytest.raises(MarkdownAnalysisError, match="markdown_heading_dependency_ambiguous"):
+        _analyze(_template(), text, config={"link": {"non_embed_links": {"markdown_hyperlink_fallback": "keep"}}})
+    fixed = "# X {#topic}\n\n# [![X](a.png)](#topic)"
+    result = _analyze(_template(), fixed, config={"link": {"non_embed_links": {"markdown_hyperlink_fallback": "keep"}}})
+    assert [item.target for item in result.requests] == ["a.png"]

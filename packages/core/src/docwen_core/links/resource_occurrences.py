@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import unquote
@@ -19,10 +20,10 @@ from docwen_core.links._markdown_inline import (
 )
 from docwen_core.links._markdown_references import MarkdownReferenceDefinition, _reference_image_target
 from docwen_core.links._non_embed import markdown_label_mode
-from docwen_core.links._patterns import IMAGE_EXTENSIONS, RESOURCELESS_IMAGE_CARRIER
-from docwen_core.links._source_document import _context_lines
+from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER
+from docwen_core.links._source_document import _context_lines, markdown_heading_ranges
 from docwen_core.links._source_ownership import _collect_source_owners
-from docwen_core.links._wiki import match_wiki_embed, match_wiki_link
+from docwen_core.links._wiki import match_wiki_embed, match_wiki_link, wiki_embed_is_image
 from docwen_core.markdown_analysis import (
     MAX_REQUESTS,
     MAX_TARGET_LENGTH,
@@ -173,8 +174,7 @@ def _wiki(
     _require_local(target)
     kind: RequestKind = "wiki_navigation"
     if embed:
-        path = target.partition("#")[0].partition("?")[0]
-        kind = "image" if path.lower().endswith(tuple(IMAGE_EXTENSIONS)) else "wiki_embed"
+        kind = "image" if wiki_embed_is_image(target) else "wiki_embed"
     target_start = offset + match.start(1) + len(raw) - len(raw.lstrip())
     return ResourceOccurrence(
         segment_id,
@@ -184,6 +184,12 @@ def _wiki(
         DiagnosticRange(target_start, target_start + len(target)),
         target,
     )
+
+
+def wiki_embed_uses_authored_heading(token: str) -> bool:
+    """Bind an ambiguous Wiki image to the same heading key as its literal counterpart."""
+    match = match_wiki_embed(token, 0)
+    return match is not None and match.end() == len(token) and not wiki_embed_is_image(match.group(1))
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,24 +222,25 @@ def _label_edit(
     start: int,
     link: MarkdownInlineLink,
     config: LinkRuntimeConfig,
-    has_heading: Callable[[str], bool],
+    pending: list[tuple[str, BodyEdit]],
 ) -> BodyEdit | None:
     """Decide the outer link before requesting anything owned by its label."""
     if "![" not in link.label:
         return None
     mode, address = _label_action(link, config)
-    unresolved = (
-        mode == "hyperlink"
-        and address.startswith("#")
-        and config.markdown_hyperlink_fallback != "extract_text"
-        and not has_heading(unquote(address[1:]))
+    conditional = (
+        mode == "hyperlink" and address.startswith("#") and config.markdown_hyperlink_fallback != "extract_text"
     )
-    if unresolved:
+    if conditional:
         mode = config.markdown_hyperlink_fallback
     if mode not in ("remove", "extract_address", "keep"):
         return None
     visible = "" if mode == "remove" else address if mode == "extract_address" else text[start : link.end]
-    return BodyEdit(start, link.end, escape_markdown_source_literal(visible), "navigation" if unresolved else "")
+    edit = BodyEdit(start, link.end, escape_markdown_source_literal(visible), "navigation" if conditional else "")
+    if conditional:
+        pending.append((unquote(address[1:]), edit))
+        return None
+    return edit
 
 
 def body_edits(
@@ -242,7 +249,7 @@ def body_edits(
     extensions: MarkdownExtensions,
     link_config: LinkRuntimeConfig,
     unused_notes: list[tuple[int, int]],
-    has_heading: Callable[[str], bool],
+    heading_keys: Callable[[list[BodyEdit]], set[str]],
     cancellation_check: Callable[[], None] | None = None,
 ) -> list[BodyEdit]:
     """Freeze ranges omitted by the writer before any embedded path is resolved."""
@@ -262,6 +269,7 @@ def body_edits(
         max_inline_depth=_MAX_CONTAINER_DEPTH,
         cancellation_check=cancellation_check,
     )
+    pending: list[tuple[str, BodyEdit]] = []
     skip = note_index = 0
     for owner in owners:
         start = owner.start
@@ -277,7 +285,7 @@ def body_edits(
             if link.is_image:
                 skip = link.end
                 continue
-            edit = _label_edit(text, start, link, link_config, has_heading)
+            edit = _label_edit(text, start, link, link_config, pending)
         elif owner.kind == "comment" and text.startswith("%%", start):
             # Inline Obsidian comments are literal outside the block-comment dialect.
             token = text[start : owner.end]
@@ -292,7 +300,42 @@ def body_edits(
         if edit is not None:
             edits.append(edit)
             skip = edit.end
-    return sorted(edits, key=lambda edit: edit.start)
+    edits.sort(key=lambda edit: edit.start)
+    if not pending:
+        return edits
+    # Literal embeds, protected comments and other fixed actions can change
+    # heading text. Decide conditional labels only after these are known.
+    keys = heading_keys(edits)
+
+    def apply_fallbacks(visible: set[str]) -> list[BodyEdit]:
+        # A whole-label fallback supersedes every edit inside that label.
+        merged = [*edits, *(edit for key, edit in pending if key not in visible)]
+        result: list[BodyEdit] = []
+        for edit in sorted(merged, key=lambda edit: edit.start):
+            if not result or edit.start >= result[-1].end:
+                result.append(edit)
+        return result
+
+    if all(key in keys for key, _ in pending):
+        return edits
+    result = apply_fallbacks(keys)
+    # A missing link inside a heading can change that heading's slug. Resolve
+    # links in prose against the actual fallback, without recursively rewriting
+    # headings whose targets would themselves change as a consequence.
+    headings = markdown_heading_ranges(
+        text, extended_headings=extensions.extended_headings, structural_tables=extensions.structural_tables
+    )
+    dependencies = set()
+    for key, edit in pending:
+        pos = bisect_right(headings, edit.start, key=lambda heading: heading.text_start) - 1
+        if pos >= 0 and edit.start < headings[pos].text_end:
+            dependencies.add(key)
+    if dependencies - keys:
+        projected = heading_keys(result)
+        if dependencies & (projected ^ keys):
+            raise MarkdownAnalysisError("markdown_heading_dependency_ambiguous")
+        result = apply_fallbacks(projected)
+    return result
 
 
 def resource_occurrences(

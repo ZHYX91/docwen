@@ -15,6 +15,7 @@ from docx.oxml.ns import qn
 
 from docwen_core.export_semantics import LinkRuntimeConfig
 from docwen_core.links import encode_markdown_angle_destination, markdown_heading_ranges, markdown_source_owners
+from docwen_core.links.resource_occurrences import wiki_embed_uses_authored_heading
 from docwen_core.markdown_extensions import MarkdownExtensions
 from docwen_core.text.heading_numbering import WORD_JOINER
 from docwen_plugin_markdown.mistune_extensions import create_extended_markdown
@@ -37,6 +38,18 @@ class _NavigationLink:
     fallback_mode: str
     fallback_text: str
     authored: str
+
+
+def _heading_labels(children: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep label selection independent of host resolution, without changing Word alt text."""
+    projected = []
+    for child in children:
+        if child.get("type") == "image" and wiki_embed_uses_authored_heading(child.get("_docwen_authored_inline", "")):
+            child = {"type": "text", "raw": child["_docwen_authored_inline"]}
+        elif child.get("children"):
+            child = {**child, "children": _heading_labels(child["children"])}
+        projected.append(child)
+    return projected
 
 
 class DocxNavigationLinks:
@@ -178,7 +191,7 @@ class DocxNavigationLinks:
                     if identifier is not None:
                         explicit[segment, identifier].append(node)
                     if self.allow_implicit:
-                        title = extract_text_content(node.get("children", []), include_math=True)
+                        title = extract_text_content(_heading_labels(node.get("children", [])), include_math=True)
                         if prefix := node.get("_docwen_inserted_numbering_prefix"):
                             # Match the request-owned decoration without treating handwritten numbers as decoration.
                             visible_prefix = extract_text_content(parse_inline(prefix, {}), include_math=True)

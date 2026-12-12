@@ -244,11 +244,16 @@ def segment_edits(
         except NoteWritebackError as exc:
             raise MarkdownAnalysisError("source_semantics_invalid") from exc
 
-    @cache
-    def headings() -> set[str]:
+    def headings(fixed: list[BodyEdit]) -> set[str]:
         # The renderer strips generated numbering when matching a title, but
         # accepts both the original and cleaned spelling of a removed prefix.
-        source = text.removeprefix("\ufeff")
+        chunks = []
+        cursor = 0
+        for edit in sorted([*fixed, *indents], key=lambda edit: edit.start):
+            chunks.extend((text[cursor : edit.start], edit.replacement))
+            cursor = edit.end
+        chunks.append(text[cursor:])
+        source = "".join(chunks).removeprefix("\ufeff")
         provenance = NumberingProvenance(source)
         if cleanup_rules is not None:
             source = remove_md_numbering(
@@ -302,7 +307,7 @@ def segment_edits(
         extensions=extensions,
         link_config=links,
         unused_notes=[(a + front, b + front) for a, b in unused],
-        has_heading=lambda fragment: fragment in headings(),
+        heading_keys=headings,
         cancellation_check=check,
     )
     return sorted([*edits, *indents], key=lambda x: x.start)

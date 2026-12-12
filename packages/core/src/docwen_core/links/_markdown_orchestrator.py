@@ -33,7 +33,7 @@ from docwen_core.links._non_embed import (
     split_markdown_inline_segments,
 )
 from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER
-from docwen_core.links._wiki import match_wiki_embed, match_wiki_link
+from docwen_core.links._wiki import match_wiki_embed, match_wiki_link, wiki_embed_is_image
 from docwen_core.yaml_tools import yaml_front_matter_end
 
 logger = logging.getLogger(__name__)
@@ -384,7 +384,7 @@ def process_markdown_links(
     resolved_image_mode = link_config.embed_wiki_image_mode
     if heading_labels_only:
         # Heading eligibility must be known before any resource is admitted.
-        # Host targets affect relationships only, never the displayed label.
+        # An unclassified Wiki embed keeps its source spelling as its navigation key.
         def no_image_read(_token: str, _target: str) -> str:
             raise RuntimeError("Heading projection cannot open a resource")
 
@@ -533,6 +533,14 @@ def process_markdown_links(
             parts.append(segment[cursor:index])
             original = match.group(0)
             in_table = table_safe and _is_table_context(segment, index)
+            if (
+                heading_labels_only
+                and link_config.embed_wiki_image_mode == "embed"
+                and not wiki_embed_is_image(match.group(1))
+            ):
+                parts.append(escape_markdown_source_literal(original))
+                cursor = index = match.end()
+                continue
             replacement = resolve_embedded_links(
                 original,
                 resolved_source,

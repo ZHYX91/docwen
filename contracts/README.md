@@ -72,6 +72,17 @@ An outer Markdown hyperlink owns its label. If the configured action or an unava
 instead exposes the label as Markdown text, analysis includes the Wiki navigation it will render.
 Keeping the original link, dropping it, or extracting only its address requires no label resources.
 
+Heading links resolve within their source segment. For implicit heading names and slugs, local Wiki
+embeds and host-classified `wiki_embed` occurrences contribute their complete authored spelling.
+For example, `# ![[Note|Alias]]` matches `#notealias` whether bound to an image or preserved as text.
+An explicit image such as `# ![[img.png|Alias]]` contributes its alt text and matches `#Alias`.
+This keeps label resource requests independent of the later binding decision.
+
+When a linked image inside a heading falls back to literal text or its address, links in prose
+use the resulting heading. If that change alters the resolution of a heading's own image links,
+planning fails with `markdown_heading_dependency_ambiguous` before attachment lookup. Use a unique
+explicit heading ID such as `{#topic}` with `#topic`, or move the linked image out of the heading.
+
 1. Plan and execute `analyze.markdown_source.resources`. Capture the sole preferred document privately.
    Verify its bytes and the [request document](schemas/docwen.markdown_resource_requests.v1.schema.json)
    against the source, segment ownership and effective options before resolving any resources.

@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterator
 
 from docwen_core.links._markdown_inline import _is_backslash_escaped
-from docwen_core.links._patterns import WIKI_EMBED_PATTERN
+from docwen_core.links._patterns import IMAGE_EXTENSIONS, WIKI_EMBED_PATTERN
 
 _EMBED = re.compile(WIKI_EMBED_PATTERN)
 _LINK = re.compile(WIKI_EMBED_PATTERN[1:])
@@ -33,3 +33,9 @@ def iter_wiki_embeds(text: str) -> Iterator[re.Match[str]]:
     for match in _EMBED.finditer(text):
         if not _is_backslash_escaped(text, match.start()):
             yield match
+
+
+def wiki_embed_is_image(target: str) -> bool:
+    """Only explicit image paths are independent of the host's binding decision."""
+    path = target.strip().partition("#")[0].partition("?")[0]
+    return path.lower().endswith(tuple(IMAGE_EXTENSIONS))
