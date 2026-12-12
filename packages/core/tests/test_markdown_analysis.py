@@ -331,3 +331,51 @@ def test_request_limit_accepts_exact_count_and_hashes_in_source_order():
     )
     assert analysis.requests[-1].id == f"r{MAX_REQUESTS}"
     assert analysis.requests[-1].token_sha256 == analysis.requests[0].token_sha256
+
+
+@pytest.mark.parametrize("width", [False, -1, 1.0, 33554433])
+def test_reference_prefix_width_is_a_bounded_code_point_count(width):
+    text = "![x][a\n> b]\n\n[a b]: a.png"
+    image = ResourceOccurrence(
+        "s1",
+        "image",
+        "full",
+        Span(0, text.index("]\n") + 1),
+        Span(text.index("a.png"), len(text)),
+        "a.png",
+        Span(text.index("[a b]"), len(text)),
+        (width,),
+    )
+    with pytest.raises(MarkdownAnalysisError, match="reference_prefixes_invalid"):
+        _build(image, text=text)
+    with pytest.raises(MarkdownAnalysisError, match="unexpected_reference_prefixes"):
+        _build(replace(IMAGE, definition_prefixes=(width,)))
+
+
+def test_shared_definition_prefixes_are_charged_on_every_use(monkeypatch):
+    from docwen_core.markdown_analysis import _analysis
+
+    definition = "[a\n> b]: a.png"
+    text = "![a b] ![a b]\n\n" + definition
+    first = ResourceOccurrence(
+        "s1",
+        "image",
+        "shortcut",
+        Span(0, 6),
+        Span(len(text) - 5, len(text)),
+        "a.png",
+        Span(text.index(definition), len(text)),
+        (),
+        (2,),
+    )
+    second = replace(first, range=Span(7, 13))
+    result = _build(first, second, text=text)
+    assert [q["definition_prefixes"] for q in result.to_dict()["requests"]] == [[2], [2]]
+    with pytest.raises(MarkdownAnalysisError, match="definition_target_conflict"):
+        _build(first, replace(second, definition_prefixes=(0,)), text=text)
+    monkeypatch.setattr(_analysis, "MAX_ANALYSIS_BYTES", 9)
+    monkeypatch.setattr(
+        _analysis.MarkdownAnalysis, "to_bytes", lambda self: pytest.fail("must stop before full serialization")
+    )
+    with pytest.raises(MarkdownAnalysisError, match="analysis_size_exceeded"):
+        _build(first, second, text=text)

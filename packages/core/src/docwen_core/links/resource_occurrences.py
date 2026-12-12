@@ -250,6 +250,7 @@ def body_edits(
     link_config: LinkRuntimeConfig,
     unused_notes: list[tuple[int, int]],
     heading_keys: Callable[[list[BodyEdit]], set[str]],
+    note_indents: dict[int, int] | None = None,
     cancellation_check: Callable[[], None] | None = None,
 ) -> list[BodyEdit]:
     """Freeze ranges omitted by the writer before any embedded path is resolved."""
@@ -265,6 +266,7 @@ def body_edits(
         body_start=yaml_front_matter_end(text),
         structural_tables=extensions.structural_tables,
         extended_headings=extensions.extended_headings,
+        note_indents=note_indents,
         constructs=constructs,
         max_inline_depth=_MAX_CONTAINER_DEPTH,
         cancellation_check=cancellation_check,
@@ -346,6 +348,7 @@ def resource_occurrences(
     extensions: MarkdownExtensions,
     link_config: LinkRuntimeConfig,
     field: bool = False,
+    note_indents: dict[int, int] | None = None,
     inline_budget: InlineImageBudget | None = None,
     cancellation_check: Callable[[], None] | None = None,
 ) -> tuple[ResourceOccurrence, ...]:
@@ -369,6 +372,7 @@ def resource_occurrences(
             extended_headings=extensions.extended_headings,
             references=definitions,
             constructs=constructs,
+            note_indents=note_indents,
             max_inline_depth=_MAX_CONTAINER_DEPTH,
             cancellation_check=cancellation_check,
         )
@@ -414,6 +418,7 @@ def resource_occurrences(
                 continue
             syntax: RequestSyntax = "inline"
             definition_range = None
+            definition_prefixes = ()
             label = construct.reference_label
             if label is None:
                 destination = _image_target(text, start, construct, None, offset, inline_budget)
@@ -422,6 +427,7 @@ def resource_occurrences(
                 tail = start + 3 + len(construct.label)
                 syntax = "shortcut" if tail == image_end else "collapsed" if text.startswith("[]", tail) else "full"
                 definition_range = DiagnosticRange(offset + definition.start, offset + definition.end)
+                definition_prefixes = definition.label_prefixes
                 if label not in reference_targets:
                     reference_targets[label] = _image_target(text, start, construct, definition, offset, inline_budget)
                 destination = reference_targets[label]
@@ -436,6 +442,8 @@ def resource_occurrences(
                 target_range,
                 target,
                 definition_range,
+                construct.reference_prefixes,
+                definition_prefixes,
             )
         elif owner.kind == "wikilink":
             item = _wiki(

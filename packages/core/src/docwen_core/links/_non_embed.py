@@ -195,7 +195,13 @@ def _matching_reference_definition(
             break
         remaining -= len(part)
     end = line_offset + sum(map(len, lines[start : end_index + 1]))
-    return replace(definition, start=line_offset, end=end, target_start=target_start), end_index
+    # The destination and title may continue too. Only label rows carry
+    # evidence, using the very same prefix removal that produced the label.
+    label_lines = len(re.findall(r"\r\n?|\n", definition.label))
+    prefixes = tuple(len(lines[start + i]) - len(parts[i]) for i in range(1, label_lines + 1))
+    return replace(
+        definition, start=line_offset, end=end, target_start=target_start, label_prefixes=prefixes
+    ), end_index
 
 
 def _split_fenced_code_blocks(
@@ -204,6 +210,8 @@ def _split_fenced_code_blocks(
     extended_headings: bool = False,
     references: dict[str, MarkdownReferenceDefinition] | None = None,
     source_prefixes: dict[int, int] | None = None,
+    note_indents: dict[int, int] | None = None,
+    source_base: int = 0,
     front_matter_end: int,
 ) -> list[tuple[str, bool]]:
     """Split Markdown into ``(segment, is_fenced_code)`` pairs."""
@@ -240,7 +248,8 @@ def _split_fenced_code_blocks(
             or html_until_blank
             or line_index <= reference_end_index
         )
-        source_line = context.line(line, allow_new=not in_literal, allow_lazy=True, literal=in_literal)
+        indent = note_indents.get(source_base + line_offset, 0) if note_indents else 0
+        source_line = context.line(line, allow_new=not in_literal, allow_lazy=True, literal=in_literal, offset=indent)
         if in_literal and source_line.containers[: len(literal_containers)] != literal_containers:
             segments.append(("".join(buffer), True))
             buffer = []
@@ -248,7 +257,7 @@ def _split_fenced_code_blocks(
             math_end_index = None
             html_end_marker = None
             fence = ""
-            source_line = context.line(line, allow_lazy=True)
+            source_line = context.line(line, allow_lazy=True, offset=indent)
         block_line = source_line.content
         if source_prefixes is not None:
             source_prefixes[line_offset] = source_line.content_start
@@ -280,7 +289,7 @@ def _split_fenced_code_blocks(
                 math_end_index = None
             continue
         if not in_fence:
-            footnote_line = footnotes.consumes(block_line, source_line.containers)
+            footnote_line = bool(indent) or footnotes.consumes(block_line, source_line.containers)
             if footnote_line:
                 context.end_paragraph()
             if not footnote_line and not source_line.paragraph_continuation and source_line.block_kind == "paragraph":
@@ -438,16 +447,27 @@ def _inline_source_owners(
                 )
             if protect_link_label_atoms:
                 label_start = index + (2 if construct.is_image else 1)
-                for owner in _inline_source_owners(
-                    construct.label,
-                    protect_bare_urls=protect_bare_urls,
-                    protect_link_label_atoms=True,
-                    include_link_metadata=include_link_metadata,
-                    include_link_syntax=include_link_syntax,
-                    constructs=constructs,
-                    offset=offset + label_start,
-                    remaining_depth=remaining_depth - 1 if remaining_depth is not None else None,
-                ):
+                projection = _ACTIVE_REFERENCE_IMAGE_SOURCE.get()
+                token = None
+                if projection is not None and projection.source == segment:
+                    token = _ACTIVE_REFERENCE_IMAGE_SOURCE.set(
+                        projection.region(label_start, label_start + len(construct.label))
+                    )
+                try:
+                    label_owners = _inline_source_owners(
+                        construct.label,
+                        protect_bare_urls=protect_bare_urls,
+                        protect_link_label_atoms=True,
+                        include_link_metadata=include_link_metadata,
+                        include_link_syntax=include_link_syntax,
+                        constructs=constructs,
+                        offset=offset + label_start,
+                        remaining_depth=remaining_depth - 1 if remaining_depth is not None else None,
+                    )
+                finally:
+                    if token is not None:
+                        _ACTIVE_REFERENCE_IMAGE_SOURCE.reset(token)
+                for owner in label_owners:
                     owners.append(
                         MarkdownInlineSourceOwner(label_start + owner.start, label_start + owner.end, owner.kind)
                     )

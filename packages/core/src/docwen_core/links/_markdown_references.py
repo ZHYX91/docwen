@@ -30,6 +30,7 @@ from docwen_core.links._markdown_inline import (
 _LABEL = r"(?:\r\n|[^\r\\\[\]]|\r(?!\n)|\\[^\r\n]){0,500}"
 _DEFINITION = re.compile(r" {0,3}\[(?P<label>" + _LABEL + r")\]:")
 _TAIL = re.compile(r"\[(?P<label>" + _LABEL + r")\]")
+_NEWLINE = re.compile(r"\r\n?|\n")
 _LINE_END = re.compile(r"[ \t]*(?:\r\n|\r|\n|$)")
 _EOL = r"(?:\r\n|\r(?!\n)|(?<!\r)\n)"
 _BLANK_LINE = re.compile(_EOL + r"[ \t\v\f]*" + _EOL)
@@ -46,6 +47,7 @@ class MarkdownReferenceDefinition:
     end: int
     target_start: int
     start: int = 0
+    label_prefixes: tuple[int, ...] = ()
 
     @cached_property
     def image_target(self) -> str:
@@ -123,6 +125,19 @@ class ReferenceImageSource:
         parts.append(self.source[cursor:end])
         return "".join(parts)
 
+    def label_prefixes(self, start: int, end: int) -> tuple[int, ...]:
+        """One consumed width per physical label break, including lazy lines."""
+        index = bisect_right(self.prefix_starts, start)
+        widths: list[int] = []
+        for newline in _NEWLINE.finditer(self.source, start, end):
+            line = newline.end()
+            if index < len(self.prefixes) and self.prefixes[index][0] == line:
+                widths.append(self.prefixes[index][1] - line)
+                index += 1
+            else:
+                widths.append(0)
+        return tuple(widths)
+
     def region(self, start: int, end: int) -> ReferenceImageSource:
         first = bisect_left(self.prefix_starts, start)
         last = bisect_left(self.prefix_starts, end)
@@ -144,25 +159,28 @@ _ACTIVE_REFERENCE_IMAGE_SOURCE: ContextVar[ReferenceImageSource | None] = Contex
 
 
 def reference_image_source(
-    source: str, *, structural_tables: bool = False, extended_headings: bool = False
+    source: str,
+    *,
+    structural_tables: bool = False,
+    extended_headings: bool = False,
+    note_indents: dict[int, int] | None = None,
+    source_offset: int = 0,
 ) -> ReferenceImageSource:
     """Blank only actual prefixes; inline scopes prohibit crossing container exits."""
-    from docwen_core.links._block_context import MarkdownBlockContext, markdown_inline_regions, markdown_source_lines
+    from docwen_core.links._block_context import markdown_inline_layout
 
-    context = MarkdownBlockContext(extended_headings=extended_headings)
+    regions, prefixes = markdown_inline_layout(
+        source,
+        structural_tables=structural_tables,
+        extended_headings=extended_headings,
+        note_indents=note_indents,
+        source_offset=source_offset,
+    )
     parts: list[str] = []
-    prefixes: list[tuple[int, int]] = []
-    offset = 0
     cursor = 0
-    for line in markdown_source_lines(source):
-        row = context.line(line, allow_lazy=True)
-        if row.content_start:
-            end = offset + row.content_start
-            prefixes.append((offset, end))
-            parts.extend((source[cursor:offset], " " * row.content_start))
-            cursor = end
-        offset += len(line)
-    regions = markdown_inline_regions(source, structural_tables=structural_tables, extended_headings=extended_headings)
+    for start, end in prefixes:
+        parts.extend((source[cursor:start], " " * (end - start)))
+        cursor = end
     return ReferenceImageSource(
         source,
         "".join((*parts, source[cursor:])) if parts else source,
@@ -332,13 +350,16 @@ def parse_markdown_image(
     if _contains_active_protected_token(label) or _has_blank_line(label) or _label_starts_a_new_block(label):
         return None
     end = close + 1
+    reference_start, reference_end = start + 2, close
     reference = label
     if end < len(text) and text[end] == "[":
         tail_close = _link_label_close(neutral, end)
         if tail_close is not None and projection.contains(start, tail_close + 1):
             tail = _TAIL.fullmatch(projection.label(end, tail_close + 1))
             if tail is not None:
-                reference = tail.group("label") or label
+                if tail.group("label"):
+                    reference_start, reference_end = end + 1, tail_close
+                    reference = tail.group("label")
                 end = tail_close + 1
     if not projection.contains(start, end):
         return None
@@ -351,6 +372,7 @@ def parse_markdown_image(
         label=text[start + 2 : close],
         target=definition.image_target,
         reference_label=reference_label,
+        reference_prefixes=projection.label_prefixes(reference_start, reference_end),
         is_image=True,
         display_label=projection.label(start + 2, close),
     )

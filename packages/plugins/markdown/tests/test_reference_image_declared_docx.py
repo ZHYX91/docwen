@@ -131,7 +131,7 @@ def test_unresolved_linked_image_uses_the_configured_fallback_without_private_pa
 
 @pytest.mark.parametrize("keep_option", ["heading_formatting_mode", "table_header_formatting_mode"])
 @pytest.mark.parametrize("token", ['![Figure](authored.png "source title")', "![[authored.png]]"])
-def test_keep_formatting_serializes_the_authored_image_instead_of_its_staged_path(
+def test_keep_formatting_preserves_authored_styles_and_embeds_authenticated_images(
     keep_option: str, token: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     label = f"**Proof** `literal.png` {token}"
@@ -144,7 +144,10 @@ def test_keep_formatting_serializes_the_authored_image_instead_of_its_staged_pat
         check_original_ast=False,
         keep_option=keep_option,
     )
-    assert label in document._element.xml
+    visible = "".join(document._element.xpath("//w:t/text()"))
+    assert "**Proof** `literal.png`" in visible
+    assert token not in visible
+    assert document._element.xpath("//wp:docPr/@title") == ["active.png", "active.png"]
     assert "assets.png" not in document._element.xml
     assert "DOCWENIMAGE@" not in document._element.xml
 
@@ -320,7 +323,7 @@ def _assert_authenticated_images(
         relationship_id = drawing.graphic.graphicData.pic.blipFill.blip.embed
         assert relationship_id is not None
         actual.append(hashlib.sha256(document.part.related_parts[relationship_id].blob).hexdigest())
-    assert actual == (hashes if fallback == "extract_text" and keep_option is None else hashes[1:])
+    assert actual == (hashes if fallback == "extract_text" else hashes[1:])
     assert source_path.read_bytes() == source.encode("utf-8")
     return document
 

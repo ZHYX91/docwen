@@ -593,6 +593,8 @@ def _replay_analysis(payload: dict[str, Any], text: str) -> MarkdownAnalysis:
             range=DiagnosticRange(**item["range"]),
             target_range=DiagnosticRange(**item["target_range"]),
             target=item["target"],
+            reference_prefixes=tuple(item.get("reference_prefixes", ())),
+            definition_prefixes=tuple(item.get("definition_prefixes", ())),
             definition_range=DiagnosticRange(**item["definition_range"]) if "definition_range" in item else None,
         )
         for item in payload["requests"]

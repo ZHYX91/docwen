@@ -64,6 +64,14 @@ export function hasRpcEnvelope(bytes: Uint8Array): boolean {
   return decodeObject(bytes, () => null).jsonrpc === "2.0";
 }
 
+/** Analysis offsets and prefix lengths must be unsigned integers on the wire, before rounding. */
+export function parseUnsignedIntegerObject(bytes: Uint8Array): JsonObject {
+  return decodeObject(bytes, token => {
+    if (!/^[0-9]+$/u.test(token)) invalid();
+    return checkedNumber(Number(token));
+  });
+}
+
 function decodeObject(bytes: Uint8Array, readNumber: (token: string) => number | null): JsonObject {
   if (bytes.length > MAX_MESSAGE_BYTES) throw new FrameError("frame_too_large");
   let text: string;

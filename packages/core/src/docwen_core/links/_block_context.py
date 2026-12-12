@@ -221,8 +221,8 @@ class MarkdownBlockContext:
         allow_new: bool = True,
         allow_lazy: bool = False,
         literal: bool = False,
+        offset: int = 0,
     ) -> MarkdownBlockLine:
-        offset = 0
         active: list[_Container] = []
         blank_containers: set[int] = set()
         lazy = False
@@ -362,9 +362,14 @@ class MarkdownBlockContext:
         return _Container(kind, indent, self._next_identity, marker, requires_marker)
 
 
-def markdown_inline_regions(
-    source: str, *, structural_tables: bool = False, extended_headings: bool = False
-) -> list[tuple[int, int]]:
+def markdown_inline_layout(
+    source: str,
+    *,
+    structural_tables: bool = False,
+    extended_headings: bool = False,
+    note_indents: dict[int, int] | None = None,
+    source_offset: int = 0,
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
     """Inline parser scopes after opaque blocks have been masked in place.
 
     Blank lines, new container items, ATX headings, thematic breaks and table
@@ -376,8 +381,14 @@ def markdown_inline_regions(
     previous_containers: tuple[object, ...] = ()
     offset = 0
     rows: list[tuple[int, int, MarkdownBlockLine]] = []
+    prefixes: list[tuple[int, int]] = []
+    # A segment BOM occupies a source code point, never a Markdown column.
+    bom = int(source.startswith("\ufeff"))
     for line in markdown_source_lines(source):
-        row = context.line(line, allow_lazy=True)
+        indent = note_indents.get(source_offset + offset, 0) if note_indents else 0
+        row = context.line(line, allow_lazy=True, offset=indent or (bom if not offset else 0))
+        if row.content_start:
+            prefixes.append((offset, offset + row.content_start))
         end = offset + len(line)
         if row.containers != previous_containers:
             boundaries.add(offset)
@@ -401,7 +412,7 @@ def markdown_inline_regions(
             ):
                 boundaries.update((offset + row.content_start + cell_start, offset + row.content_start + cell_end))
     ordered = sorted(boundaries)
-    return list(pairwise(ordered))
+    return list(pairwise(ordered)), prefixes
 
 
 def markdown_table_cell_ranges(line: str, *, structural_tables: bool = False) -> list[tuple[int, int]]:

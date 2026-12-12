@@ -1070,7 +1070,7 @@ def embed_image(
             declared_inline = declared_resource_resolver.owns_inline_image(physical)
             path = Path(physical)
         if not path.is_file():
-            if declared_inline or fail_closed:
+            if declared_resource_resolver is not None or fail_closed:
                 raise ValueError("authenticated resolved-v4 image staging path is missing")
             paragraph.add_run(f"[Image: {path.name}]").italic = True
             return
@@ -1082,11 +1082,17 @@ def embed_image(
             height=height,
             usable_width_emu=_paragraph_usable_width_emu(paragraph),
         )
-        inline_shape = run.add_picture(str(path), width=width_emu, height=height_emu)
+        # A path argument also copies the staging basename to pic:cNvPr.
+        with path.open("rb") as stream:
+            inline_shape = run.add_picture(stream, width=width_emu, height=height_emu)
         doc_pr = inline_shape._inline.docPr
         if alt is not None:
             doc_pr.set("descr", alt)
-        source_name = PureWindowsPath(unquote(urlsplit(src).path)).name
+        source_name = (
+            PureWindowsPath(unquote(urlsplit(src).path)).name
+            if declared_resource_resolver is None
+            else declared_resource_resolver.logical_image_name(physical)
+        )
         if source_name and not declared_inline:
             # ``title`` is a standard DrawingML property.  Keeping only the
             # basename avoids leaking an absolute source path while allowing
@@ -1097,7 +1103,7 @@ def embed_image(
     except Exception:
         if declared_inline:
             raise ValueError("inline raster could not be embedded in the Word document") from None
-        if fail_closed:
+        if fail_closed or declared_resource_resolver is not None:
             raise
         paragraph.add_run(f"[Image: {Path(src).name}]").italic = True
 

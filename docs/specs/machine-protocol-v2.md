@@ -74,6 +74,18 @@ descriptors remain ordinary JSON-RPC `-32602 Invalid params` and are not mislabe
 Artifact Bundle v3 的图结构不变；因生产者协议标识也是闭合字段，产物包同步升级主版本，
 当前唯一生产者协议身份为 `docwen.machine.v2`，旧版不进入执行路径。
 
+### Reference images / 引用式图片
+
+For Machine 2.1 Markdown exports, verify the captured analysis file against the delivered byte count and SHA-256
+before reading any attachment. Use the [reference label projection](../../contracts/README.md) from Core.
+Each use of a shared definition includes its continuation widths in the 8 MiB analysis limit.
+If the report exceeds that limit, split the export or shorten the repeated multiline labels.
+
+Machine 2.1 导出 Markdown 时，宿主先按交付清单核对分析文件的字节数与 SHA-256，再读取附件。
+引用式图片的 `reference_prefixes` 和 `definition_prefixes` 分别记录标记标签和定义标签每次换行后由容器消耗的码点数。
+单行标签使用空数组。完整引用取第二个标签，折叠和快捷引用取第一个。按原文位置跳过指定的行首空格、制表符和引用符号，
+保留换行后再规范化比较。共享定义的每次引用均计入 8 MiB 分析上限。超限时可拆分导出或缩短重复的多行标签。
+
 ## Boundaries / 边界
 
 `convert.html.to_markdown` and `convert.enex.to_markdown` expose the existing markup routes with a

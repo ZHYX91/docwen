@@ -9,7 +9,7 @@ import warnings
 from bisect import bisect_right
 from collections.abc import Callable
 from hashlib import sha256
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
@@ -114,6 +114,7 @@ class BoundMarkdown:
         self.check = check
         self.staging = staging
         self.paths: dict[str, str] = {}
+        self.image_names: dict[str, str] = {}
         self.animated_inputs: set[str] = set()
         self.omitted: list[tuple[str, DiagnosticRange]] = []
         self.inline = DeclaredResourceResolver(
@@ -195,6 +196,7 @@ class BoundMarkdown:
             token = source[local.start : local.end]
             if text[span.start : span.end] != token:
                 raise MarkdownAnalysisError("bound_source_changed")
+            emit_until(span.start)
             handle = self.prefix + item.id[1:] + "Z"
             if binding.status == "literal":
                 self.omitted.append(("literal", item.range))
@@ -213,7 +215,21 @@ class BoundMarkdown:
                 # Preserve it without letting an authored path resolve a file.
                 key = handle + "/" + item.target if item.syntax == "wiki" else handle + ".png"
                 if item.definition_range:
-                    replacement = f"![{reference_label_source(token)}](<{key}>)"
+                    # Only the display label survives conversion to an inline image.
+                    # Apply its note indents and consume those of the discarded
+                    # lookup label. Other overlapping edits remain invalid.
+                    start = span.start + 2
+                    end = start + len(reference_label_source(token))
+                    label: list[str] = []
+                    while edit and edit.note_indent and span.start <= edit.start and edit.end <= span.end:
+                        if edit.start < end:
+                            if edit.start < start or edit.end > end:
+                                raise MarkdownAnalysisError("bound_source_changed")
+                            label.extend((text[start : edit.start], edit.replacement))
+                            start = edit.end
+                        edit = next(edits, None)
+                    label.append(text[start:end])
+                    replacement = f"![{''.join(label)}](<{key}>)"
                 else:
                     replacement = (
                         token[: item.target_range.start - item.range.start]
@@ -231,7 +247,6 @@ class BoundMarkdown:
                     definition.start if definition else None,
                     definition.end if definition else None,
                 )
-            emit_until(span.start)
             pieces.append(replacement)
             if projection:
                 if binding.href and local.start >= front_end:
@@ -276,6 +291,10 @@ class BoundMarkdown:
                 if reduced:
                     self.animated_inputs.add(input_id)
             path = self.paths[input_id]
+            ref = self.refs[input_id]
+            name = PurePosixPath(ref.logical_path)
+            if name.name:
+                self.image_names[path] = name.with_suffix(".png").name if ref.media_type == "image/webp" else name.name
         self.authorized[path.replace("\\", "/")] = path
         return path
 
@@ -284,6 +303,9 @@ class BoundMarkdown:
         if path not in self.authorized:
             raise MarkdownAnalysisError("unplanned_image")
         return self.authorized[path]
+
+    def logical_image_name(self, path: str) -> str:
+        return self.image_names.get(path, "")
 
     def owns_inline_image(self, path: str) -> bool:
         return self.inline.owns_inline_image(path)

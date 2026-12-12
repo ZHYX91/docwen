@@ -221,6 +221,7 @@ def segment_edits(
     *,
     segment_id: str,
     cleanup_rules: HeadingCleanupRules | None,
+    note_indents: dict[int, int] | None = None,
 ) -> list[BodyEdit]:
     """Classify source owners on exactly the same shielded segment in both phases."""
     from docwen_plugin_markdown.mistune_extensions import parse_markdown_text
@@ -294,16 +295,19 @@ def segment_edits(
         nodes, _ = extract_notes_from_ast(nodes)
         return {key for owner, key in navigation.unique_headings(nodes) if owner == segment_id}
 
-    # Keep offsets while exposing the contents of note continuations to the
-    # block scanner. A synthetic quote uses the same number of characters as
-    # the note indent. The writer uses two spaces, normalized by notes.py.
+    # Keep note indentation in the source. A synthetic quote would create a
+    # new container inside a label continued from the note's first line.
+    widths = {a + front: b - a for a, b in continuations}
+    if note_indents is not None:
+        note_indents.update(widths)
     indents = [
         BodyEdit(a + front, b + front, "  ", note_indent=True)
         for a, b in continuations
         if b - a >= 4 or "\t" in text[a + front : b + front]
     ]
     edits = body_edits(
-        _mask_omissions(text, indents),
+        text,
+        note_indents=widths,
         extensions=extensions,
         link_config=links,
         unused_notes=[(a + front, b + front) for a, b in unused],
@@ -320,9 +324,8 @@ def _mask_omissions(text: str, edits: list[BodyEdit]) -> str:
     cursor = 0
     for edit in edits:
         if edit.note_indent:
-            mask = ">" + " " * (edit.end - edit.start - 1)
-        else:
-            mask = re.sub(r"[^\r\n]", ".", text[edit.start : edit.end])
+            continue
+        mask = re.sub(r"[^\r\n]", ".", text[edit.start : edit.end])
         parts.extend((text[cursor : edit.start], mask))
         cursor = edit.end
     return "".join((*parts, text[cursor:]))
@@ -400,6 +403,7 @@ def analyze_markdown(
         plan = plans[index] if plans else None
         shielded = plan.shielded_source if plan else text
         remove_numbering = heading.remove or (heading.add and heading.mode == "word_native")
+        note_indents: dict[int, int] = {}
         visible = (
             _mask_omissions(
                 shielded,
@@ -409,6 +413,7 @@ def analyze_markdown(
                     links,
                     cancellation_check,
                     segment_id=segment.id,
+                    note_indents=note_indents,
                     cleanup_rules=heading_cleanup_rules if remove_numbering else None,
                 ),
             )
@@ -435,8 +440,18 @@ def analyze_markdown(
             selection, selected = _field_requests(projected, doc, config, fields, extensions, links, cancellation_check)
             policy["fields"] = selection
         if body:
+            if note_indents and visible != projected:
+                # Heading numbering shifts subsequent line starts but preserves
+                # physical line endings and the actual indentation of notes.
+                newline = re.compile(r"\r\n?|\n")
+                note_indents = {
+                    after.end(): note_indents[before.end()]
+                    for before, after in zip(newline.finditer(visible), newline.finditer(projected), strict=True)
+                    if before.end() in note_indents
+                }
             items = resource_occurrences(
                 projected,
+                note_indents=note_indents,
                 segment_id=segment.id,
                 inline_budget=inline_budget,
                 offset=offset,

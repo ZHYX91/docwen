@@ -76,7 +76,8 @@ function derive(doc, rule) {
     const wikiSyntax = wiki.then.properties.syntax;
     const references = reference.if.properties.syntax;
     const inline = { enum: syntax.enum.filter(s => s !== wikiSyntax.const && !references.enum.includes(s)) };
-    const forbidden = reference.else.not.required;
+    const forbidden = reference.else.not.anyOf.flatMap(choice => choice.required);
+    assert.deepEqual(forbidden, reference.then.required);
     return [
       object({ ...rule.properties, syntax: wikiSyntax }, rule.required, forbidden),
       object({ ...rule.properties, kind: image, syntax: inline }, rule.required, forbidden),

@@ -233,3 +233,68 @@ def test_wiki_alias_can_own_bracket_only_outside_an_outer_link_label():
     assert [text[item.range.start - 7 : item.range.end - 7] for item in items] == [token + "]", token, token]
     assert [text[item.target_range.start - 7 : item.target_range.end - 7] for item in items] == ["photo.png"] * 3
     assert parse(text, policy=LinkRuntimeConfig(non_embed_markdown_mode="keep")) == parse(text[: text.index(" [")])
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r", "\r\n"])
+@pytest.mark.parametrize("bom", ["", "\ufeff"])
+@pytest.mark.parametrize(
+    ("before", "spaces", "expected", "width"),
+    [
+        ("[z]: z.png\n", 6, "a.png", 8),
+        ("$$m$$\n", 6, "a.png", 8),
+        ("<pre>\n</pre>\n", 6, "a.png", 8),
+        ("paragraph\n", 6, "b.png", 0),
+        ("", 6, "a.png", 8),
+        ("", 7, "b.png", 3),
+    ],
+)
+def test_reference_prefixes_follow_the_actual_block_and_bom(bom, before, spaces, expected, width, eol):
+    text = (bom + before + "2. > ![x][a\n" + " " * spaces + "> b]\n\n[a b]: a.png\n[a > b]: b.png").replace("\n", eol)
+    [item] = parse(text, offset=31)
+    assert (item.target, item.reference_prefixes, item.definition_prefixes) == (expected, (width,), ())
+    assert item.range.start == 31 + text.index("![")
+    assert item.target_range.start == 31 + text.index(expected)
+
+
+@pytest.mark.parametrize(
+    ("token", "syntax", "prefixes"),
+    [
+        ("![alt\n> only][a\n> 😀\nb]", "full", (2, 0)),
+        ("![a\n> 😀\nb][]", "collapsed", (2, 0)),
+        ("![a\n> 😀\nb]", "shortcut", (2, 0)),
+    ],
+)
+@pytest.mark.parametrize("eol", ["\n", "\r", "\r\n"])
+def test_only_selected_label_lines_supply_shared_prefixes(token, syntax, prefixes, eol):
+    definition = '> [a\n> 😀\n>b]:\n>   active.png\n>   "title\n>   more"\n'
+    text = (f"> {token}\n\n![second][a 😀 b]\n\n" + definition).replace("\n", eol)
+    first, second = parse(text)
+    assert first.syntax == syntax
+    assert first.reference_prefixes == prefixes
+    assert second.reference_prefixes == ()
+    assert first.definition_prefixes == (2, 1)
+    assert first.definition_prefixes is second.definition_prefixes
+    assert first.definition_range == second.definition_range
+    assert first.target == second.target == "active.png"
+
+
+@pytest.mark.parametrize(
+    ("heading", "lead", "continuation"),
+    [
+        ("> # Title", "", "> "),
+        ("> > # Title", "> ", "> > "),
+    ],
+)
+def test_lazy_definition_inherits_missing_quote_levels(heading, lead, continuation):
+    definition = f"{lead}[a\n{continuation}b]: active.png"
+    source = f"{heading}\n{definition}\n\n| Pair |\n| --- |\n| ![a b] |"
+    [item] = parse(source)
+    assert item.definition_prefixes == (len(continuation),)
+    assert item.definition_range == DiagnosticRange(len(heading) + 1, len(heading) + 2 + len(definition))
+    assert item.reference_prefixes == ()
+
+
+def test_linked_reference_image_inherits_outer_container_projection():
+    source = "2. > [pre ![x][a\n      > b]](https://example.org)\n\n[a b]: a.png\n[a > b]: b.png"
+    [item] = parse(source)
+    assert item.target == "a.png" and item.reference_prefixes == (8,)

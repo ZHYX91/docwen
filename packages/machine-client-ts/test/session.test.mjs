@@ -571,15 +571,17 @@ async function exportMarkdown(session, mode) {
     source_segments: analysisFile.source_segments };
   // An independently verified file is insufficient without a successful analysis in this session.
   let bytes = analysisBytes;
+  let artifact = { sha256: sha256(bytes), size_bytes: bytes.byteLength };
   let effective = { ...shared, markdown_extensions: analysisFile.markdown_extensions };
   if (mode !== "no analysis") {
     const first = await session.plan({ capability: scan, inputs: [source], options: shared },
       markdownStage("/private/scan", analysisBytes));
     const scanned = await session.execute(first, "authorized");
-    bytes = scanned.captures.get(scanned.bundle.entries[0].artifact_id).handle.bytes;
+    artifact = scanned.bundle.artifacts.find(file => file.artifact_id === scanned.bundle.entries[0].artifact_id);
+    bytes = scanned.captures.get(artifact.artifact_id).handle.bytes;
     effective = first.effective_options;
   }
-  const analysis = await parseMarkdownAnalysis(bytes, snapshot, effective, { sha256 });
+  const analysis = await parseMarkdownAnalysis(bytes, snapshot, effective, { sha256, artifact });
   const bindings = buildMarkdownBindings(analysis, [{ id: "r1", input_id: "image" }], [image]);
   const options = { ...structuredClone(shared), proofread: { enable_typos_rule: true }, resource_bindings: bindings };
   const next = structuredClone(source);

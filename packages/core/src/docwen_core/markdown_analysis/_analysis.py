@@ -13,6 +13,7 @@ from ._common import (
     GRAMMAR,
     MAX_ANALYSIS_BYTES,
     MAX_REQUESTS,
+    MAX_SOURCE_BYTES,
     MAX_TARGET_LENGTH,
     REQUEST_SCHEMA,
     MarkdownAnalysisError,
@@ -61,6 +62,8 @@ class ResourceOccurrence:
     target_range: DiagnosticRange
     target: str
     definition_range: DiagnosticRange | None = None
+    reference_prefixes: tuple[int, ...] = ()
+    definition_prefixes: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -81,6 +84,8 @@ class ResourceRequest(ResourceOccurrence):
         }
         if self.definition_range is not None:
             value["definition_range"] = self.definition_range.to_dict()
+            value["reference_prefixes"] = list(self.reference_prefixes)
+            value["definition_prefixes"] = list(self.definition_prefixes)
         return value
 
 
@@ -145,6 +150,7 @@ def _check_occurrence(item: object, segments: dict[str, DiagnosticRange]) -> Non
         )
     else:
         require(item.definition_range is None and _inside(item.target_range, item.range), "target_range_invalid")
+        require(item.reference_prefixes == () and item.definition_prefixes == (), "unexpected_reference_prefixes")
 
 
 def build_analysis(
@@ -168,10 +174,20 @@ def build_analysis(
     items.sort(key=lambda item: (item.range.start, item.range.end, item.kind))
 
     # A definition may serve many requests, but cannot double as an active token.
-    resolved: dict[DiagnosticRange, tuple[DiagnosticRange, str]] = {}
+    resolved: dict[DiagnosticRange, tuple[DiagnosticRange, str, tuple[int, ...]]] = {}
+    # Count the repeated wire cost before copying shared definition arrays into dictionaries.
+    prefix_bytes = 0
     for item in items:
         if item.definition_range is not None:
-            destination = (item.target_range, item.target)
+            for widths in (item.reference_prefixes, item.definition_prefixes):
+                require(type(widths) is tuple, "reference_prefixes_invalid")
+                require(len(widths) * 2 <= MAX_ANALYSIS_BYTES - prefix_bytes, "analysis_size_exceeded")
+                require(
+                    all(type(n) is int and 0 <= n <= MAX_SOURCE_BYTES for n in widths), "reference_prefixes_invalid"
+                )
+                prefix_bytes += len(canonical_json_bytes(widths))
+                require(prefix_bytes <= MAX_ANALYSIS_BYTES, "analysis_size_exceeded")
+            destination = (item.target_range, item.target, item.definition_prefixes)
             require(
                 resolved.setdefault(item.definition_range, destination) == destination, "definition_target_conflict"
             )
@@ -183,7 +199,7 @@ def build_analysis(
 
     requests: list[ResourceRequest] = []
     cursor = definition_index = 0
-    target_bytes = 0
+    target_bytes = prefix_bytes
     for index, item in enumerate(items, start=1):
         start, end = item.range.start, item.range.end
         require(start >= cursor, "occurrence_overlap")
@@ -205,6 +221,8 @@ def build_analysis(
                 target_range=item.target_range,
                 target=item.target,
                 definition_range=item.definition_range,
+                reference_prefixes=item.reference_prefixes,
+                definition_prefixes=item.definition_prefixes,
                 id=f"r{index}",
                 token_sha256=digest(source.text[start:end].encode()),
             )

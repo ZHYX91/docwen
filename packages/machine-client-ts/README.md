@@ -56,7 +56,9 @@ captured bytes, verified snapshot and effective checks. Reject invalid reports. 
 
 For bound Markdown export, capture the private analysis file and call
 `parseMarkdownAnalysis` with its original bytes, verified source, effective analysis
-options and segment snapshots. Resolve only the listed occurrences. Use
+options and segment snapshots. Supply the analysis artifact from the verified bundle as
+`artifact` so the client checks the captured bytes before resolving any occurrence.
+Never derive this identity from a report provided by a user. Use
 `buildMarkdownBindings` with the ordered decisions and linked inputs. Keep the same
 source, segments, template and dialect through export. If either operation is absent
 or a snapshot changes, stop and ask the user to update or restart.

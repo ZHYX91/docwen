@@ -21,6 +21,7 @@ const image = {
   size_bytes: 3, sha256: "e".repeat(64),
 };
 const serialize = value => Buffer.from(JSON.stringify(value));
+const identity = bytes => ({ sha256: sha256(bytes), size_bytes: bytes.byteLength });
 const span = (start, end) => ({ start, end });
 
 async function example(texts = [authored]) {
@@ -34,7 +35,7 @@ async function example(texts = [authored]) {
     markdown_extensions: structuredClone(report.markdown_extensions),
   };
   const parse = (data = serialize(report), extra = {}) =>
-    parseMarkdownAnalysis(data, source, options, { sha256, parts, ...extra });
+    parseMarkdownAnalysis(data, source, options, { sha256, parts, artifact: identity(data), ...extra });
   return { report, options, parse };
 }
 
@@ -52,6 +53,9 @@ test("Python canonical bytes, scalar offsets and bindings match exactly; callers
   assert.throws(() => buildMarkdownBindings({ ...result }, expected.items, [image]), MarkdownError);
   const spaced = Buffer.concat([raw, Buffer.from("\n")]);
   assert.equal((await parse(spaced)).analysis_sha256, sha256(spaced));
+  await assert.rejects(parse(spaced, { artifact: identity(raw) }), MarkdownError);
+  await assert.rejects(parse(raw, { artifact: undefined }), MarkdownError);
+  await assert.rejects(parse(raw, { artifact: { ...identity(raw), size_bytes: raw.length + 1 } }), MarkdownError);
 });
 
 test("closed JSON, template, effective dialect, source, coordinates and hashes", async () => {
@@ -69,6 +73,7 @@ test("closed JSON, template, effective dialect, source, coordinates and hashes",
     x => x.requests[0].range.start++, x => x.requests[0].target_range.end++,
     x => x.requests[0].target = "other.png", x => x.requests[0].definition_range = span(0, 1),
     x => x.requests[0].token_sha256 = "1".repeat(64), x => x.requests[0].id = "r2",
+    x => x.requests[0].reference_prefixes = [], x => x.requests[0].definition_prefixes = [],
     x => x.requests[0].kind = "wiki_embed", x => x.requests[0].extra = true,
     x => x.requests.push({ ...x.requests[0], id: "r2" }),
   ]) {
@@ -84,7 +89,7 @@ test("separate occurrences share a definition, cannot borrow another note's defi
   report.requests = [0, 8].map((start, i) => ({
     id: "r" + (i + 1), segment_id: "s2", kind: "image", syntax: "full",
     token_sha256: sha256("![甲][p]"), range: span(start + 4, start + 11),
-    definition_range: span(21, 33), target: "img.png", target_range: span(26, 33),
+    reference_prefixes: [], definition_prefixes: [], definition_range: span(21, 33), target: "img.png", target_range: span(26, 33),
   }));
   const analysis = await parse();
   const items = report.requests.map(({ id }) => ({ id, input_id: "image" }));
@@ -120,6 +125,11 @@ test("escaped bang navigation, note-only literal and safe links", async () => {
       range: span(11, 20), target_range: span(14, 18), target: "Page" },
   ];
   const analysis = await parse();
+  for (const field of ["reference_prefixes", "definition_prefixes"]) {
+    report.requests[1][field] = [];
+    await assert.rejects(parse(), MarkdownError);
+    delete report.requests[1][field];
+  }
   const bind = href => buildMarkdownBindings(analysis, [{ id: "r1", href }, { id: "r2", status: "literal" }], []);
   for (const url of ["obsidian://open?file=dir%2Fnote%23part&vault=example", "https://example.com:80/path",
     "https://[::1]/", "http://[2001:db8::1]:443/test", "https://[::ffff:192.0.2.1]/",
@@ -181,7 +191,8 @@ test("a definition cannot cover another request even if every digest matches", a
   const { report, parse } = await example(["![A][p] ![B](img.png)\n\n[p]: img.png"]);
   report.requests = [
     { id: "r1", segment_id: "s1", kind: "image", syntax: "full", token_sha256: sha256("![A][p]"),
-      range: span(0, 7), definition_range: span(23, 35), target: "img.png", target_range: span(28, 35) },
+      range: span(0, 7), reference_prefixes: [], definition_prefixes: [],
+      definition_range: span(23, 35), target: "img.png", target_range: span(28, 35) },
     { id: "r2", segment_id: "s1", kind: "image", syntax: "inline", token_sha256: sha256("![B](img.png)"),
       range: span(8, 21), target: "img.png", target_range: span(13, 20) },
   ];
@@ -263,7 +274,9 @@ for (const [mark, definition, target, valid] of [
     report.requests = [{
       id: "r1", segment_id: "s1", kind: "image", syntax: definition ? "full" : "inline",
       token_sha256: sha256(mark), range: span(0, mark.length), target, target_range: span(offset, offset + target.length),
-      ...(definition && { definition_range: span(mark.length + 2, text.length) }),
+      ...(definition && {
+        reference_prefixes: [], definition_prefixes: [], definition_range: span(mark.length + 2, text.length),
+      }),
     }];
     if (valid) assert.equal((await parse()).requests[0].target, target);
     else await assert.rejects(parse(), MarkdownError);
@@ -313,7 +326,9 @@ for (const [literal, quoted] of [
         id: "r1", segment_id: "s1", kind: "image", syntax: reference ? "full" : "inline",
         token_sha256: sha256(mark), range: span(0, [...mark].length), target: quoted,
         target_range: span(offset, offset + [...literal].length),
-        ...(reference && { definition_range: span(mark.length + 2, [...text].length) }),
+        ...(reference && {
+          reference_prefixes: [], definition_prefixes: [], definition_range: span(mark.length + 2, [...text].length),
+        }),
       }];
       assert.equal((await parse()).requests[0].target, quoted);
       report.requests[0].target = "other.png";
@@ -365,7 +380,7 @@ for (const [syntax, mark] of [["full", "![x][Some  P]"], ["shortcut", "![Some P]
       report.requests = [{
         id: "r1", segment_id: "s1", kind: "image", syntax, token_sha256: sha256(mark),
         range: span(0, mark.length), target_range: span(offset, offset + target.length), target,
-        definition_range: span(text.lastIndexOf("[", offset), offset + target.length),
+        reference_prefixes: [], definition_prefixes: [], definition_range: span(text.lastIndexOf("[", offset), offset + target.length),
       }];
       if (target === "a.png") await parse();
       else await assert.rejects(parse(), MarkdownError);
@@ -373,35 +388,35 @@ for (const [syntax, mark] of [["full", "![x][Some  P]"], ["shortcut", "![Some P]
   });
 }
 
-for (const eol of ["\n", "\r\n"]) {
+for (const eol of ["\n", "\r\n", "\r"]) {
   test("reference labels inherit lazy quote containers " + JSON.stringify(eol), async () => {
     // Core reference_image_source strips physical container prefixes, not literal > characters.
-    for (const [intro, body, label, syntax, extended = false] of [
-      ["\ufeff> ", "a\n> b", "a b", "full"],
-      ["one\n\ufeff> ", "a\n    > b", "a > b", "full"],
-      ["one\n2. > ", "a\n    > b", "a > b", "full"],
-      ["one\n02) > ", "a\n    > b", "a > b", "full"],
-      ["one\n01. > ", "a\n    > b", "a b", "full"],
-      ["one\n1.\n2. > ", "a\n    > b", "a > b", "full"],
-      ["one\n \t\n2. > ", "a\n    > b", "a b", "full"],
-      ["one\n===\n2. > ", "a\n    > b", "a b", "full"],
-      ["one\n***\n2. > ", "a\n    > b", "a b", "full"],
-      ["one\n####### h\n2. > ", "a\n    > b", "a > b", "full"],
-      ["one\n####### h\n2. > ", "a\n    > b", "a b", "full", true],
-      ["- one\n2. > ", "a\n    > b", "a b", "full"],
-      ["> one\n> 2. > ", "a\n>     > b", "a > b", "full"],
-      ["a | b\n--- | ---\nx | y\n2. > ", "a\n    > b", "a b", "full"],
-      ["> a\n", "a\n> b", "a b", "full"],
-      ["> a\n", "a\n> b", "a b", "shortcut"],
-      ["> a\n", "a\n> b", "a b", "collapsed"],
-      ["> a\nx\ny\n", "a\nb\n> c", "a b c", "full"],
-      ["> > start\n> ", "a\n> > b", "a b", "full"],
-      ["- > a\n", "a\n  > b", "a b", "full"],
-      ["> - a\n", "a\n>   b", "a b", "full"],
-      ["> - > a\n", "a\n>   > b", "a b", "full"],
-      ["- item\n  - inner\n\n    > a\n", "a\n    > b", "a b", "full"],
-      ["> a\n", "a\n    > b", "a > b", "full"],
-      ["> a\n", "a\n>     > b", "a > b", "full"],
+    for (const [intro, body, label, syntax, widths, extended = false] of [
+      ["\ufeff> ", "a\n> b", "a b", "full", [2]],
+      ["one\n\ufeff> ", "a\n    > b", "a > b", "full", [0]],
+      ["one\n2. > ", "a\n    > b", "a > b", "full", [0]],
+      ["one\n02) > ", "a\n    > b", "a > b", "full", [0]],
+      ["one\n01. > ", "a\n    > b", "a b", "full", [6]],
+      ["one\n1.\n2. > ", "a\n    > b", "a > b", "full", [0]],
+      ["one\n \t\n2. > ", "a\n    > b", "a b", "full", [6]],
+      ["one\n===\n2. > ", "a\n    > b", "a b", "full", [6]],
+      ["one\n***\n2. > ", "a\n    > b", "a b", "full", [6]],
+      ["one\n####### h\n2. > ", "a\n    > b", "a > b", "full", [0]],
+      ["one\n####### h\n2. > ", "a\n    > b", "a b", "full", [6], true],
+      ["- one\n2. > ", "a\n    > b", "a b", "full", [6]],
+      ["> one\n> 2. > ", "a\n>     > b", "a > b", "full", [2]],
+      ["a | b\n--- | ---\nx | y\n2. > ", "a\n    > b", "a b", "full", [6]],
+      ["> a\n", "a\n> b", "a b", "full", [2]],
+      ["> a\n", "a\n> b", "a b", "shortcut", [2]],
+      ["> a\n", "a\n> b", "a b", "collapsed", [2]],
+      ["> a\nx\ny\n", "a\nb\n> c", "a b c", "full", [0, 2]],
+      ["> > start\n> ", "a\n> > b", "a b", "full", [4]],
+      ["- > a\n", "a\n  > b", "a b", "full", [4]],
+      ["> - a\n", "a\n>   b", "a b", "full", [4]],
+      ["> - > a\n", "a\n>   > b", "a b", "full", [6]],
+      ["- item\n  - inner\n\n    > a\n", "a\n    > b", "a b", "full", [6]],
+      ["> a\n", "a\n    > b", "a > b", "full", [0]],
+      ["> a\n", "a\n>     > b", "a > b", "full", [2]],
     ]) {
       const prefix = intro.replaceAll("\n", eol);
       const mark = ((syntax === "full" ? "![p][" : "![") + body + "]" + (syntax === "collapsed" ? "[]" : ""))
@@ -415,7 +430,9 @@ for (const eol of ["\n", "\r\n"]) {
         report.requests = [{
           id: "r1", segment_id: "s1", kind: "image", syntax, token_sha256: sha256(mark),
           range: span(prefix.length, prefix.length + mark.length), target_range: span(text.length - 5, text.length),
-          target: "a.png", definition_range: span(text.length - definition.length, text.length),
+          target: "a.png",
+         reference_prefixes: widths, definition_prefixes: [],
+          definition_range: span(text.length - definition.length, text.length),
         }];
         if (candidate === label) assert.equal((await parse()).requests[0].target, "a.png");
         else await assert.rejects(parse(), MarkdownError);
@@ -429,9 +446,11 @@ test("quote context restarts per segment without changing scalar offsets", async
   const { report, parse } = await example(["😀", "> a\n" + first + "\n\n[a b]: a.png", second + "\n\n[a > b]: b.png"]);
   report.requests = [
     { id: "r1", segment_id: "s2", kind: "image", syntax: "full", token_sha256: sha256(first),
-      range: span(7, 18), target_range: span(27, 32), target: "a.png", definition_range: span(20, 32) },
+      range: span(7, 18), target_range: span(27, 32), target: "a.png",
+      reference_prefixes: [2], definition_prefixes: [], definition_range: span(20, 32) },
     { id: "r2", segment_id: "s3", kind: "image", syntax: "full", token_sha256: sha256(second),
-      range: span(34, 49), target_range: span(60, 65), target: "b.png", definition_range: span(51, 65) },
+      range: span(34, 49), target_range: span(60, 65), target: "b.png",
+      reference_prefixes: [0], definition_prefixes: [], definition_range: span(51, 65) },
   ];
   assert.deepEqual((await parse()).requests.map(item => item.target), ["a.png", "b.png"]);
 });
@@ -441,7 +460,8 @@ test("a BOM in a later segment contributes to offsets but not quote syntax", asy
   const { report, parse } = await example(["😀first", "\ufeff> " + mark + "\n\n[a b]: a.png"]);
   report.requests = [{
     id: "r1", segment_id: "s2", kind: "image", syntax: "full", token_sha256: sha256(mark),
-    range: span(11, 22), target_range: span(31, 36), target: "a.png", definition_range: span(24, 36),
+    range: span(11, 22), target_range: span(31, 36), target: "a.png",
+    reference_prefixes: [2], definition_prefixes: [], definition_range: span(24, 36),
   }];
   assert.equal((await parse()).requests[0].target, "a.png");
 });
@@ -455,9 +475,11 @@ test("a shared definition compares escaped brackets and quoted continuation line
   report.requests = [0, mark.length + 1].map((start, index) => ({
     id: "r" + (index + 1), segment_id: "s1", kind: "image", syntax: "full", token_sha256: sha256(mark),
     range: span(start, start + mark.length), target_range: span(offset, offset + 7), target: "pic.png",
-    definition_range: span(text.indexOf(definition), text.length),
+    reference_prefixes: [], definition_prefixes: [2], definition_range: span(text.indexOf(definition), text.length),
   }));
   assert.equal((await parse()).requests.length, 2);
+  report.requests[1].definition_prefixes = [1]; // same folded label, inconsistent shared evidence
+  await assert.rejects(parse(), MarkdownError);
 });
 
 for (const container of ["- ", "1. ", "> - ", "- > ", "  12) + > ", "not a list ", "1234567890. "]) {
@@ -468,7 +490,7 @@ for (const container of ["- ", "1. ", "> - ", "- > ", "  12) + > ", "not a list 
     report.requests = [{
       id: "r1", segment_id: "s1", kind: "image", syntax: "full", token_sha256: sha256(mark),
       range: span(0, mark.length), target_range: span(text.indexOf("img.png"), text.length), target: "img.png",
-      definition_range: span(mark.length + 2, text.length),
+      reference_prefixes: [], definition_prefixes: [], definition_range: span(mark.length + 2, text.length),
     }];
     if (["not a list ", "1234567890. "].includes(container)) await assert.rejects(parse(), MarkdownError);
     else assert.equal((await parse()).requests[0].target, "img.png");
@@ -483,8 +505,114 @@ for (const [opening, next, label] of [["", "> p", "a > p"], ["> ", "> >x", "a >x
     report.requests = [{
       id: "r1", segment_id: "s1", kind: "image", syntax: "full", token_sha256: sha256(mark),
       range: span(0, mark.length), target_range: span(text.indexOf("img.png"), text.length), target: "img.png",
-      definition_range: span(mark.length + 2, text.length),
+      reference_prefixes: [], definition_prefixes: [opening.length], definition_range: span(mark.length + 2, text.length),
     }];
     assert.equal((await parse()).requests[0].target, "img.png");
   });
 }
+
+// Ranges mirror the Python analysis. The definition includes its terminating line break.
+async function projection(before, mark, after, definition, target, reference_prefixes, definition_prefixes) {
+  const text = before + mark + after;
+  const { report, parse } = await example([text]);
+  const rangeOf = literal => {
+    const offset = text.indexOf(literal);
+    assert.notEqual(offset, -1);
+    const start = [...text.slice(0, offset)].length;
+    return span(start, start + [...literal].length);
+  };
+  const request = {
+    id: "r1", segment_id: "s1", kind: "image", syntax: "full", token_sha256: sha256(mark),
+    range: rangeOf(mark), target_range: rangeOf(target), target, definition_range: rangeOf(definition),
+    reference_prefixes, definition_prefixes,
+  };
+  report.requests = [request];
+  return { report, request, parse };
+}
+
+test("Core resolves competing definitions after protected blocks and ordinary paragraphs", async () => {
+  for (const lead of ["[a b]: a.png", "$$x$$", "<pre>\n</pre>", "one"]) {
+    const before = lead + "\n2. > ";
+    const after = "\n\n" + (lead.startsWith("[") ? "" : "[a b]: a.png\n") + "[a > b]: b.png";
+    const literal = lead === "one";
+    const { request, parse } = await projection(before, "![x][a\n    > b]", after,
+      literal ? "[a > b]: b.png" : "[a b]: a.png\n", literal ? "b.png" : "a.png", [literal ? 0 : 6], []);
+    assert.equal((await parse()).requests[0].target, request.target);
+    request.reference_prefixes = [literal ? 6 : 0];
+    await assert.rejects(parse(), MarkdownError);
+  }
+});
+
+test("definition continuation depth includes inherited quotes and remains constant", async () => {
+  for (const [header, opening, quotes] of [["> # title", "", "> "], ["> > # title", "> ", "> > "],
+    ["> > # title", "", "> > "]]) {
+    const definition = opening + "[a\n" + quotes + "b\n" + quotes + "c]: a.png\n";
+    const { parse } = await projection(header + "\n" + definition + "\n", "![x][a b c]", "",
+      definition, "a.png", [], [quotes.length, quotes.length]);
+    await parse();
+  }
+  for (const [definition, widths] of [["> > [a\n> b\n> c]: a.png", [2, 2]],
+    ["> [a\n> b\n> > c]: a.png", [2, 4]], ["[a\n> b\nc]: a.png", [2, 0]]]) {
+    const { parse } = await projection("", "![x][a b c]", "\n\n" + definition, definition, "a.png", [], widths);
+    await assert.rejects(parse(), MarkdownError);
+  }
+});
+
+test("each physical break requires a bounded unsigned prefix on both sides", async () => {
+  const definition = "> [a\r\n> b]: a.png";
+  const { report, request, parse } = await projection("> ", "![x][a\r\n> b]", "\n\n" + definition,
+    definition, "a.png", [2], [2]);
+  const original = serialize(report);
+  assert.ok(Object.isFrozen((await parse()).requests[0].reference_prefixes));
+  for (const field of ["reference_prefixes", "definition_prefixes"]) {
+    for (const invalid of [undefined, null, {}, [], [0], [2, 0], [0, 2], [true], ["2"], [-1], [3], [33554433]]) {
+      request[field] = invalid;
+      await assert.rejects(parse(), MarkdownError);
+    }
+    request[field] = [2];
+    const replace = value => Buffer.from(original.toString().replace(
+      '"' + field + '":[2]', '"' + field + '":[' + value + ']'));
+    for (const invalid of ["2.0", "2e0", "20E-1", "2.0000000000000001"]) {
+      await assert.rejects(parse(replace(invalid)), MarkdownError);
+    }
+    // Skipping only '>' leaves a space. Both labels still match and the byte count is unchanged.
+    const equivalent = replace("1");
+    assert.equal(equivalent.length, original.length);
+    await parse(equivalent);
+    await assert.rejects(parse(equivalent, { artifact: identity(original) }), MarkdownError);
+  }
+});
+
+test("projection cannot consume body text, non-ASCII space, or a second line break", async () => {
+  for (const skipped of ["z", "\u00a0", "\n", "\r\n", "\t>z"]) {
+    for (const inMark of [false, true]) {
+      const label = "a\n" + skipped + "b";
+      const mark = "![x][" + (inMark ? label : "a b") + "]";
+      const definition = "[" + (inMark ? "a b" : label) + "]: a.png";
+      const { parse } = await projection("", mark, "\n\n" + definition, definition, "a.png",
+        inMark ? [skipped.length] : [], inMark ? [] : [skipped.length]);
+      await assert.rejects(parse(), MarkdownError);
+    }
+  }
+});
+
+test("full evidence belongs only to the second label and the folded key cannot be empty", async () => {
+  const definition = "[a b]: a.png";
+  const { request, parse } = await projection("> ", "![x\n> y][a\n>\tb]", "\n\n" + definition,
+    definition, "a.png", [2], []);
+  await parse();
+  request.reference_prefixes = [2, 2];
+  await assert.rejects(parse(), MarkdownError);
+  const blank = await projection("", "![x][\u0085]", "\n\n[ ]: a.png", "[ ]: a.png", "a.png", [], []);
+  await assert.rejects(blank.parse(), MarkdownError);
+});
+
+test("zero-width lazy evidence must use an unsigned integer token", async () => {
+  const definition = "[a > b]: a.png";
+  const { parse, report } = await projection("", "![x][a\n> b]", "\n\n" + definition, definition, "a.png", [0], []);
+  await parse();
+  for (const value of ["-0", "0.0", "0e0"]) {
+    const bytes = Buffer.from(JSON.stringify(report).replace('"reference_prefixes":[0]', '"reference_prefixes":[' + value + ']'));
+    await assert.rejects(parse(bytes), MarkdownError);
+  }
+});

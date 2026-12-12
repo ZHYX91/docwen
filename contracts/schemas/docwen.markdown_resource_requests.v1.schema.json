@@ -194,6 +194,22 @@
         },
         "definition_range": {
           "$ref": "#/$defs/range"
+        },
+        "reference_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 33554432
+          }
+        },
+        "definition_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 33554432
+          }
         }
       },
       "allOf": [
@@ -230,13 +246,29 @@
           },
           "then": {
             "required": [
-              "definition_range"
+              "definition_range",
+              "reference_prefixes",
+              "definition_prefixes"
             ]
           },
           "else": {
             "not": {
-              "required": [
-                "definition_range"
+              "anyOf": [
+                {
+                  "required": [
+                    "definition_range"
+                  ]
+                },
+                {
+                  "required": [
+                    "reference_prefixes"
+                  ]
+                },
+                {
+                  "required": [
+                    "definition_prefixes"
+                  ]
+                }
               ]
             }
           }

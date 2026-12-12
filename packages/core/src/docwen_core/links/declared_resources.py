@@ -186,6 +186,11 @@ class DeclaredResourceResolver:
         self._inline_paths[identity] = path
         return path
 
+    def logical_image_name(self, path: str) -> str:
+        """Return a declared basename, never the name of a private staged copy."""
+        names = {PurePosixPath(key).name for key, physical in self.resources.items() if physical == path}
+        return names.pop() if len(names) == 1 else ""
+
     def owns_inline_image(self, path: str) -> bool:
         """Identify an inline raster already validated for this request."""
         return path in self._inline_paths.values()

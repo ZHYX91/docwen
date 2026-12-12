@@ -1,11 +1,11 @@
 import { MarkdownError } from "./data-errors.js";
 import { isBytes } from "./bytes.js";
 import { MARKDOWN_ANALYSIS_LIMIT_BYTES } from "./bundle-metadata.js";
-import { encodeJsonObject, parseJsonObject } from "./json.js";
+import { encodeJsonObject, parseUnsignedIntegerObject } from "./json.js";
 import { isMarkdownNavigation } from "./markdown-navigation.js";
 import { sourceSegments, toUtf16Ranges } from "./text.js";
 import type { SourceSegment, TextOptions, VerifiedText } from "./text.js";
-import type { Diagnostic, InputHandle, JsonObject, Span } from "./types.js";
+import type { Artifact, Diagnostic, InputHandle, JsonObject, Span } from "./types.js";
 import { input } from "./wire-catalog.js";
 import { equal, object } from "./wire-values.js";
 
@@ -36,9 +36,12 @@ export type MarkdownResourceRequest = {
   readonly target: string;
   readonly target_range: Span;
 } & (
-  | { readonly syntax: "wiki"; readonly kind: "image" | "wiki_embed" | "wiki_navigation"; readonly definition_range?: never }
-  | { readonly syntax: "inline"; readonly kind: "image"; readonly definition_range?: never }
-  | { readonly syntax: "full" | "collapsed" | "shortcut"; readonly kind: "image"; readonly definition_range: Span }
+  | { readonly syntax: "wiki"; readonly kind: "image" | "wiki_embed" | "wiki_navigation"; readonly definition_range?: never;
+      readonly reference_prefixes?: never; readonly definition_prefixes?: never }
+  | { readonly syntax: "inline"; readonly kind: "image"; readonly definition_range?: never;
+      readonly reference_prefixes?: never; readonly definition_prefixes?: never }
+  | { readonly syntax: "full" | "collapsed" | "shortcut"; readonly kind: "image"; readonly definition_range: Span;
+      readonly reference_prefixes: readonly number[]; readonly definition_prefixes: readonly number[] }
 );
 
 export type MarkdownAnalysis = {
@@ -57,6 +60,8 @@ export type MarkdownAnalysis = {
 };
 
 export type MarkdownAnalysisOptions = Pick<TextOptions, "sha256" | "signal"> & {
+  /** Identity from the verified analysis bundle, never derived from the captured bytes. */
+  readonly artifact: Pick<Artifact, "sha256" | "size_bytes">;
   readonly parts?: readonly VerifiedText[];
 };
 
@@ -90,13 +95,19 @@ function inside(value: unknown, owner: Span): Span {
   return { start, end };
 }
 
-function validateRequests(requests: readonly unknown[], parts: readonly SourceSegment[]): Span[] {
+function requirePrefixes(value: unknown): asserts value is readonly number[] {
+  requireThat(Array.isArray(value) && value.every(n =>
+    Number.isSafeInteger(n) && n >= 0 && n <= MARKDOWN_SOURCE_LIMIT_BYTES));
+}
+
+function validateRequests(requests: readonly unknown[], parts: readonly SourceSegment[]) {
   const segments = new Map(parts.map(part => [part.id, part.range]));
   const spans: Span[] = [];
-  const definitions = new Map<number, { end: number; target: string; range: Span }>();
+  const definitions = new Map<number, { end: number; target: string; range: Span; prefixes: readonly number[] }>();
   let cursor = 0;
   for (const [index, value] of requests.entries()) {
-    const item = object(value, "id segment_id kind syntax range token_sha256 target_range target", "definition_range");
+    const item = object(value, "id segment_id kind syntax range token_sha256 target_range target",
+      "definition_range reference_prefixes definition_prefixes");
     requireThat(item.id === "r" + (index + 1) && digest(item.token_sha256) && typeof item.segment_id === "string");
     const segment = segments.get(item.segment_id);
     requireThat(segment);
@@ -115,18 +126,22 @@ function validateRequests(requests: readonly unknown[], parts: readonly SourceSe
     const local = decoded.trim();
     requireThat(local && !/^(?:[\\/]|[a-z][a-z0-9+.-]*:)/iu.test(local) && !/[\u0000-\u001f\u007f]/u.test(decoded));
     if (syntax === "inline" || syntax === "wiki") {
-      requireThat(!Object.hasOwn(item, "definition_range"));
+      requireThat(!Object.hasOwn(item, "definition_range") && !Object.hasOwn(item, "reference_prefixes") &&
+        !Object.hasOwn(item, "definition_prefixes"));
       spans.push(mark, inside(item.target_range, mark));
     } else {
       requireThat(syntax === "full" || syntax === "collapsed" || syntax === "shortcut");
+      requirePrefixes(item.reference_prefixes);
+      requirePrefixes(item.definition_prefixes);
       const definition = inside(item.definition_range, segment);
       requireThat(definition.end <= mark.start || definition.start >= mark.end);
       const range = inside(item.target_range, definition);
       const previous = definitions.get(definition.start);
       if (previous) {
-        requireThat(previous.end === definition.end && previous.target === target && equal(previous.range, range));
+        requireThat(previous.end === definition.end && previous.target === target && equal(previous.range, range) &&
+          equal(previous.prefixes, item.definition_prefixes));
       } else {
-        definitions.set(definition.start, { end: definition.end, target, range });
+        definitions.set(definition.start, { end: definition.end, target, range, prefixes: item.definition_prefixes });
       }
       spans.push(mark, range);
     }
@@ -137,13 +152,13 @@ function validateRequests(requests: readonly unknown[], parts: readonly SourceSe
   occupied.sort((a, b) => a.start - b.start);
   for (let i = 1; i < occupied.length; i++) requireThat(occupied[i - 1]!.end <= occupied[i]!.start);
   for (const [start, { end, range }] of definitions) spans.push({ start, end }, range);
-  return spans;
+  return { spans, definitions };
 }
 
 function readAnalysis(
   bytes: Uint8Array, source: VerifiedText, parts: readonly SourceSegment[], effective: JsonObject,
 ): { report: Omit<MarkdownAnalysis, "analysis_sha256">; ranges: readonly Span[]; labels: Map<number, string> } {
-  const data = object(parseJsonObject(bytes),
+  const data = object(parseUnsignedIntegerObject(bytes),
     "schema grammar source consumption markdown_extensions source_segments requests");
   requireThat(data.schema === schema && data.grammar === grammar);
   requireThat(equal(data.source, {
@@ -158,12 +173,15 @@ function readAnalysis(
     equal(data.markdown_extensions, effective.markdown_extensions), "markdown_policy_mismatch");
   requireThat(Array.isArray(data.requests));
   requireThat(data.requests.length <= 16384, "markdown_analysis_limit");
-  const ranges = toUtf16Ranges(source, validateRequests(data.requests, parts));
+  const { spans, definitions } = validateRequests(data.requests, parts);
+  const ranges = toUtf16Ranges(source, spans);
   const labels = new Map<number, string>();
   // Each definition is checked once, even for many uses of the same image.
-  for (let i = data.requests.length * 2; i < ranges.length; i += 2) {
+  let i = data.requests.length * 2;
+  for (const definition of definitions.values()) {
     const destination = ranges[i + 1]!;
-    labels.set(destination.start, checkDestination(source.text, destination, ranges[i]!));
+    labels.set(destination.start, checkDestination(source.text, destination, ranges[i]!, definition.prefixes));
+    i += 2;
   }
   return { report: data as Omit<MarkdownAnalysis, "analysis_sha256">, ranges, labels };
 }
@@ -215,146 +233,41 @@ function labelEnd(token: string, start: number): number {
 }
 
 const containers = /^[ \t>]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t][ \t>]*)*/u;
-const quote = /^ {0,3}>[ \t]?/u;
-const list = /^ {0,3}(?:[-+*]|([0-9]{1,9})[.)])([ \t]+|$)/u;
-const fence = /^ {0,3}(?:~{3,}|`{3,}(?!`)[^`]*$)/u;
-const blank = /^[ \t\v\f]*$/u;
-const thematic = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/u;
-const setext = /^ {0,3}(?:=+|-+)[ \t]*$/u;
-const htmlStart = /^ {0,3}<(?:!--|\?|!\[CDATA\[|![A-Z]|(?:pre|script|style|textarea)\b)/iu;
-const tableDivider = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/u;
-type Container = ({ indent: number } | { explicit: boolean }) & { afterBlank?: boolean };
-type LineContext = { owners: Container[]; paragraph: boolean; cells?: number; table?: boolean };
 
-function pipeCells(line: string): number {
-  if (!line.includes("|")) return 0;
-  let start = 0, end = line.length;
-  while (line[start] === " " || line[start] === "\t") start++;
-  while (line[end - 1] === " " || line[end - 1] === "\t") end--;
-  if (line[start] === "|") start++;
-  let count = 1;
-  for (let i = start; i < end - 1; i++) if (line[i] === "|" && !escaped(line, i)) count++;
-  return count;
+function quoteCount(prefix: string, end = prefix.length): number {
+  let depth = 0;
+  for (let i = 0; i < end; i++) if (prefix[i] === ">") depth++;
+  return depth;
 }
 
-function columns(text: string, limit = Infinity): { width: number; end: number } {
-  let width = 0, end = 0;
-  while (end < text.length && width < limit) {
-    const char = text[end]!;
-    if (limit !== Infinity && char !== " " && char !== "\t") break;
-    width += char === "\t" ? 4 - width % 4 : 1;
-    end++;
-  }
-  return { width, end };
-}
-
-function continuation(text: string, owner: Container): number {
-  if ("explicit" in owner) return quote.exec(text)?.[0].length ?? 0;
-  const { width, end } = columns(text, owner.indent);
-  return width >= owner.indent ? end : 0;
-}
-
-// Track only the container prefixes needed by multiline references. A lazy
-// line keeps its previous owners without opening additional ones.
-function lineContext(line: string, previous: LineContext, heading: RegExp): LineContext {
-  const active: Container[] = [];
-  let lazy = false, lazyQuote = false;
-  for (const owner of previous.owners) {
-    const consumed = continuation(line, owner);
-    if (!consumed) {
-      if (blank.test(line)) {
-        if ("explicit" in owner) break;
-        active.push({ ...owner, afterBlank: true });
-        continue;
-      }
-      if (owner.afterBlank || fence.test(line) || list.test(line) || thematic.test(line) || htmlStart.test(line) ||
-          ("explicit" in owner ? owner.explicit : quote.test(line) || heading.test(line))) break;
-      lazy = true;
-      if ("explicit" in owner) lazyQuote = true;
+function referenceKey(label: string, widths: readonly number[], minimumDepth?: number): string {
+  let index = 0;
+  let depth: number | undefined;
+  const logical = label.replace(/(\r\n?|\n)([ \t>]*)/gu, (_, newline: string, indent: string) => {
+    const width = widths[index++];
+    // Only ASCII container characters can be consumed, so code points and UTF-16 units agree.
+    requireThat(width !== undefined && width <= indent.length);
+    if (minimumDepth !== undefined) {
+      // A definition may inherit quotes on its opening line. Its continuation depth is fixed.
+      const consumed = quoteCount(indent, width);
+      depth ??= consumed;
+      requireThat(consumed >= minimumDepth && consumed === depth);
     }
-    line = line.slice(consumed);
-    active.push({ ...owner, afterBlank: blank.test(line) });
-  }
-  let sameOwners = active.length === previous.owners.length;
-  let continuing = previous.paragraph && sameOwners;
-  while (!lazy && active.length < 20) {
-    const marker = quote.exec(line);
-    if (marker) {
-      line = line.slice(marker[0].length);
-      active.push({ explicit: blank.test(line) || fence.test(line) || columns(line, 4).width >= 4 });
-      sameOwners = continuing = false;
-      continue;
-    }
-    if (thematic.test(line) || (continuing && setext.test(line))) break;
-    const item = list.exec(line);
-    if (!item) break;
-    // A sibling item may start at any number. Interrupting the same paragraph
-    // requires a nonempty item and, for ordered lists, the number one.
-    if (continuing && ((item[1] && Number(item[1]) !== 1) || blank.test(line.slice(item[0].length)))) break;
-    sameOwners = continuing = false;
-    const padding = item[2]!;
-    const prefix = columns(padding).width > 4 ? item[0].slice(0, item[0].length - padding.length + 1) : item[0];
-    active.push({ indent: columns(prefix).width + Number(!padding) });
-    line = line.slice(prefix.length);
-  }
-  const cells = pipeCells(line);
-  const table = sameOwners && cells > 0 && previous.cells === cells && (previous.table || tableDivider.test(line));
-  const paragraph = !table && !blank.test(line) && !heading.test(line) && !thematic.test(line) && !fence.test(line) &&
-    !htmlStart.test(line) && !(continuing && !lazyQuote && setext.test(line)) && (continuing || columns(line, 4).width < 4);
-  return { owners: active, paragraph, cells, table };
+    return newline + indent.slice(width);
+  });
+  requireThat(index === widths.length);
+  const key = logical.replace(coreSpaces, " ").replace(/^ | $/gu, "").toLowerCase().toUpperCase();
+  requireThat(key.length > 0);
+  return key;
 }
 
-function referenceKey(label: string, prefix = ""): string {
-  // Definitions include their actual opening markers, even beneath indented lists.
-  const depth = prefix.split(">").length - 1;
-  const logical = depth ? label.replace(/(\r\n?|\n)([ \t>]*)/gu, (_, newline: string, indent: string) => {
-    let end = 0;
-    for (let n = 0; n < depth; n++) {
-      const next = indent.indexOf(">", end);
-      if (next < 0) break;
-      end = next + 1;
-    }
-    return newline + indent.slice(end);
-  }) : label;
-  return logical.replace(coreSpaces, " ").replace(/^ | $/gu, "").toLowerCase().toUpperCase();
-}
-
-function referenceReader(text: string, parts: readonly VerifiedText[], extendedHeadings: boolean) {
-  // Marks are validated in source order. Scan each physical line at most once,
-  // resetting at verified segment boundaries in UTF-16 coordinates.
-  let index = 0, start = 0, cursor = 0;
-  const lengths = parts.map(part => part.text.length);
-  let context: LineContext = { owners: [], paragraph: false };
-  const heading = extendedHeadings ? /^ {0,3}#{1,9}(?:[ \t]|$)/u : /^ {0,3}#{1,6}(?:[ \t]|$)/u;
-  const newline = /\r\n?|\n/gu;
-  return (position: number, label: string) => {
-    if (!/[\r\n]/u.test(label) || !label.includes(">")) return referenceKey(label);
-    while (position >= start + lengths[index]!) {
-      start += lengths[index++]! + 2;
-      cursor = start;
-      context = { owners: [], paragraph: false };
-    }
-    while (cursor <= position) {
-      newline.lastIndex = cursor;
-      const end = newline.exec(text);
-      // Ignore only the segment's initial BOM for syntax. Its source offset stays intact.
-      const content = cursor === start && text[cursor] === "\ufeff" ? cursor + 1 : cursor;
-      context = lineContext(text.slice(content, end?.index), context, heading);
-      cursor = end ? newline.lastIndex : text.length;
-    }
-    const logical = label.replace(/(\r\n?|\n)([ \t>]*)/gu, (_, eol: string, indent: string) => {
-      for (const owner of context.owners) indent = indent.slice(continuation(indent, owner));
-      return eol + indent;
-    });
-    return referenceKey(logical);
-  };
-}
-
-function checkDestination(text: string, destination: Span, outer: Span, close?: number): string {
+function checkDestination(
+  text: string, destination: Span, outer: Span, context: number | readonly number[],
+): string {
   const angle = text[destination.start - 1] === "<";
   const start = destination.start - Number(angle);
   const end = destination.end + Number(angle);
-  const inline = close !== undefined;
+  const inline = typeof context === "number";
   // Reference definitions also accept form feed between the destination and title.
   const space = inline ? /[ \t\r\n]/u : /[ \t\r\n\f]/u;
   const limit = outer.end - Number(inline);
@@ -362,14 +275,14 @@ function checkDestination(text: string, destination: Span, outer: Span, close?: 
   const prefix = text.slice(outer.start, start);
   let label = "";
   if (inline) {
+    const close = context;
     requireThat(prefix[close + 1] === "(" && /^[ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.test(prefix.slice(close + 2)));
   } else {
     // Definition ranges include the physical first line's quote and list markers.
     const opening = containers.exec(prefix)![0];
     const match = /^\[((?:[^\[\]\\]|\\.)*)\]:[ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.exec(prefix.slice(opening.length));
     requireThat(match);
-    label = referenceKey(match[1]!, opening);
-    requireThat(label.length > 0);
+    label = referenceKey(match[1]!, context, quoteCount(opening));
   }
   const raw = text.slice(destination.start, destination.end);
   if (angle) requireThat(text[destination.end] === ">" && !/[<>\r\n]/u.test(raw));
@@ -386,7 +299,7 @@ function checkDestination(text: string, destination: Span, outer: Span, close?: 
 // Check the claimed slices. Markdown destination escaping and entities belong to Core.
 function validateToken(
   text: string, item: MarkdownResourceRequest, mark: Span, destination: Span,
-  labels: ReadonlyMap<number, string>, checked: Set<number>, readReference: ReturnType<typeof referenceReader>,
+  labels: ReadonlyMap<number, string>, checked: Set<number>,
 ): string {
   const token = text.slice(mark.start, mark.end);
   requireThat(!escaped(text, mark.start));
@@ -422,7 +335,7 @@ function validateToken(
         requireThat(suffix.startsWith("[") && suffix.length > 2 && labelEnd(suffix, 0) === suffix.length - 1);
       }
       const label = item.syntax === "full" ? suffix.slice(1, -1) : token.slice(2, close);
-      requireThat(readReference(mark.start, label) === labels.get(destination.start));
+      requireThat(referenceKey(label, item.reference_prefixes) === labels.get(destination.start));
     }
     // Uses of the same definition already have identical ranges and targets.
     if (item.definition_range) {
@@ -448,8 +361,10 @@ export async function parseMarkdownAnalysis(
   signal?.throwIfAborted();
   requireThat(isBytes(bytes));
   requireThat(bytes.byteLength <= MARKDOWN_ANALYSIS_LIMIT_BYTES, "markdown_analysis_limit");
-  const snapshots = options.parts ?? [source];
-  const parts = sourceSegments(source, snapshots);
+  const { artifact } = options;
+  const expected = artifact?.sha256;
+  requireThat(digest(expected) && artifact.size_bytes === bytes.byteLength);
+  const parts = sourceSegments(source, options.parts ?? [source]);
   requireThat(source.size_bytes <= MARKDOWN_SOURCE_LIMIT_BYTES, "markdown_analysis_limit");
   const snapshot = new Uint8Array(bytes);
   let parsed: ReturnType<typeof readAnalysis>;
@@ -459,18 +374,17 @@ export async function parseMarkdownAnalysis(
     if (error instanceof MarkdownError) throw error;
     throw new MarkdownError("invalid_markdown_analysis");
   }
+  const analysis_sha256 = await sha256(snapshot);
+  signal?.throwIfAborted();
+  requireThat(analysis_sha256 === expected);
   const { report, ranges, labels } = parsed;
   const checked = new Set<number>();
-  const readReference = referenceReader(source.text, snapshots, report.markdown_extensions.input.extended_headings);
   for (const [i, request] of report.requests.entries()) {
-    const token = validateToken(source.text, request, ranges[2 * i]!, ranges[2 * i + 1]!, labels, checked, readReference);
+    const token = validateToken(source.text, request, ranges[2 * i]!, ranges[2 * i + 1]!, labels, checked);
     const hash = await sha256(encoder.encode(token));
     signal?.throwIfAborted();
     requireThat(hash === request.token_sha256, "markdown_source_mismatch");
   }
-  const analysis_sha256 = await sha256(snapshot);
-  signal?.throwIfAborted();
-  requireThat(digest(analysis_sha256));
   const analysis = Object.freeze({ ...report, analysis_sha256 });
   verified.add(analysis);
   return analysis;

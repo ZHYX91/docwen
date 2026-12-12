@@ -25,3 +25,12 @@ declare const inline: Extract<MarkdownResourceRequest, { syntax: "inline" }>;
 const withDefinition = { ...inline, definition_range: range };
 // @ts-expect-error only reference images have definition spans
 export const misplaced: MarkdownResourceRequest = withDefinition;
+
+const withProjection = { ...inline, reference_prefixes: [] };
+// @ts-expect-error even an empty prefix list is forbidden on inline images
+export const projectedInline: MarkdownResourceRequest = withProjection;
+declare const reference: Omit<Extract<MarkdownResourceRequest, { syntax: "shortcut" | "full" | "collapsed" }>,
+  "reference_prefixes" | "definition_prefixes">;
+// @ts-expect-error a reference requires both projections
+export const incomplete: MarkdownResourceRequest = { ...reference, reference_prefixes: [] };
+export const complete: MarkdownResourceRequest = { ...reference, reference_prefixes: [], definition_prefixes: [] };

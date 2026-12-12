@@ -87,6 +87,13 @@ explicit heading ID such as `{#topic}` with `#topic`, or move the linked image o
    Verify its bytes and the [request document](schemas/docwen.markdown_resource_requests.v1.schema.json)
    against the source, segment ownership and effective options before resolving any resources.
    The analysis limit is 8 MiB, with up to 16,384 occurrences and targets of up to 4,096 code points.
+   For full, collapsed and shortcut images, `reference_prefixes` and `definition_prefixes` record
+   the number of container characters removed after each physical line break inside the respective
+   labels. Count Unicode code points, treating CRLF as one break. Single-line labels use empty arrays.
+   The full form uses the second label. The other forms use the first. Skip only leading spaces, tabs
+   and quote markers, preserving line breaks. Compare normalized labels using the original source.
+   Only Core determines the block context. Never infer it by scanning earlier unprojected lines.
+   Inline and Wiki requests omit both arrays.
 2. Walk the occurrences in order. For each supply exactly one declared image input ID, approved navigation
    target, or literal status for a confirmed non-image note embed. Repeated uses may share an input.
    Preserve every occurrence ID and provide an empty list when there are no requests.

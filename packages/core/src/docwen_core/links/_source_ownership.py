@@ -65,6 +65,7 @@ def _collect_source_owners(
     extended_headings: bool = False,
     references: dict[str, MarkdownReferenceDefinition] | None = None,
     constructs: dict[int, MarkdownInlineLink] | None = None,
+    note_indents: dict[int, int] | None = None,
     max_inline_depth: int | None = None,
     cancellation_check: Callable[[], None] | None = None,
 ) -> list[MarkdownInlineSourceOwner]:
@@ -91,6 +92,8 @@ def _collect_source_owners(
                 remaining,
                 extended_headings=extended_headings,
                 source_prefixes=source_prefixes,
+                note_indents=note_indents,
+                source_base=base,
                 # The first block scan owns all definitions, including forward references.
                 # A resumed comment scan can change its suffix's block context only.
                 references=definitions if start == 0 else None,
@@ -107,13 +110,21 @@ def _collect_source_owners(
                         segment_line_start = line_offset - offset
                         masked[segment_line_start : segment_line_start + prefix] = line[:prefix]
                         line_offset += len(line)
-                    parts.append("".join(masked))
+                    # Preserve the initial BOM as zero-width block metadata.
+                    # A replacement space would change list continuation indentation.
+                    parts.append(segment if offset == 0 and segment == "\ufeff" else "".join(masked))
                 else:
                     parts.append(segment)
                 offset = end
             projection = "".join(parts)
         image_source = (
-            reference_image_source(projection, structural_tables=structural_tables, extended_headings=extended_headings)
+            reference_image_source(
+                projection,
+                structural_tables=structural_tables,
+                extended_headings=extended_headings,
+                note_indents=note_indents,
+                source_offset=base,
+            )
             if full_document or _ACTIVE_REFERENCE_DEFINITIONS.get()
             else None
         )
