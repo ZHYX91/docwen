@@ -163,6 +163,10 @@ def test_large_public_batch_resizes_without_recursive_layout(qapp, qtbot, tmp_pa
         assert [Path(path) for path in added] == sources and rejected == []
         for path in added:
             assert view_model.set_file_status(path, "failed", error_count=3)
+        # Card construction is intentionally spread across timer callbacks.
+        # Finish that fixture setup before measuring each resize's convergence;
+        # a busy Windows worker can still be constructing cards after 10 s.
+        qtbot.waitUntil(lambda: not widget._pending_entry_widget_attachments, timeout=30000)
         qtbot.waitUntil(fits, timeout=10000)
         # With a synchronous layout per changed item, resizing the next card
         # re-enters its siblings until this real batch exceeds Python's stack.
