@@ -1,3 +1,6 @@
+<!-- Only the repository owner and invited collaborators may submit pull requests.
+Keep existing author credits. Use https://github.com/ZHYX91/docwen/security/advisories/new for sensitive reports. -->
+
 ## Summary
 
 Describe the user-visible change and its scope.

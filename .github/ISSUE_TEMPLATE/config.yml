@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Security policy
-    url: https://github.com/ZHYX91/docwen/security/policy
+  - name: Report a sensitive issue privately
+    url: https://github.com/ZHYX91/docwen/security/advisories/new
     about: Do not disclose vulnerabilities or private document data in a public issue.
   - name: DocWen Assistant issues
     url: https://github.com/ZHYX91/obsidian-docwen-assistant/issues

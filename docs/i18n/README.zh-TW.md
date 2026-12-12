@@ -674,8 +674,8 @@ DocWen 在本機處理檔案，不提供檔案上傳、遙測、線上下載或�
 
 ### 聯繫方式
 
-- **GitHub**: https://github.com/ZHYX91/docwen
-- **聯繫作者**: zhengyx91@hotmail.com
+- [使用諮詢、問題回報與建議](https://github.com/ZHYX91/docwen/issues/new/choose)
+- [私密回報漏洞或敏感問題](https://github.com/ZHYX91/docwen/security/advisories/new)
 
 ---
 

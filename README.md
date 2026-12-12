@@ -695,8 +695,8 @@ This project is licensed under the **GNU Affero General Public License v3.0 or l
 
 ### Contact
 
--   **GitHub**: https://github.com/ZHYX91/docwen
--   **Contact Author**: zhengyx91@hotmail.com
+- [Questions, bug reports and suggestions](https://github.com/ZHYX91/docwen/issues/new/choose)
+- [Report a sensitive issue privately](https://github.com/ZHYX91/docwen/security/advisories/new)
 
 ---
 

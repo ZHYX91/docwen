@@ -3,8 +3,12 @@
 Start with the [development guide](docs/development.md) for environment setup and
 checks, and the [documentation index](docs/README.md) for product contracts.
 
-Thank you for helping improve DocWen. Start with a focused issue before a large change so the intended
-behavior, platform boundary, and test evidence can be agreed first.
+Use [GitHub Issues](https://github.com/ZHYX91/docwen/issues/new/choose) for public questions, bug reports
+and suggestions. For sensitive concerns or suspected vulnerabilities use only the
+[private reporting form](https://github.com/ZHYX91/docwen/security/advisories/new).
+
+Only the repository owner and invited collaborators may submit pull requests. Keep existing author
+credits and license notices intact. Agree on scope and expected behavior before a large change.
 
 Use a topic branch, keep commits scoped, and run the checks relevant to the changed package. A green unit
 suite does not replace packaged, GUI, Office, or integration acceptance when those paths are affected.

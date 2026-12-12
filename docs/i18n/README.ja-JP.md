@@ -678,8 +678,8 @@ DocWenはお使いのコンピューターでファイルを処理します。�
 
 ### 連絡先
 
--   **GitHub**: https://github.com/ZHYX91/docwen
--   **連絡先**: zhengyx91@hotmail.com
+- [質問・不具合の報告・提案](https://github.com/ZHYX91/docwen/issues/new/choose)
+- [機密性の高い問題を非公開で報告](https://github.com/ZHYX91/docwen/security/advisories/new)
 
 ---
 
