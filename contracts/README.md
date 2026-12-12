@@ -127,7 +127,9 @@ DOCX-to-Markdown publishes this exact closed property set:
 
 | Property | Type and exact constraints | Default |
 |---|---|---|
+| `markdown_extensions` | closed object with optional `input` and `output` objects, each allowing only boolean `structural_tables`, `captions_references`, `extended_headings` and `typed_endnotes` | Inherits configured dialect |
 | `recognize_text` | boolean | `false` |
+| `recognize_tables` | boolean | Inherits `ocr.recognize_tables` when OCR is enabled |
 | `preserve_resources` | boolean | `true` |
 | `ocr_language` | string enum `auto`, `chinese`, `chinese_cht`, `english`, `japanese`, `korean`, `latin`, `cyrillic` | `auto` |
 | `image_mode` | string enum `file`, `base64`, `embed`, `omit` | `file` |
@@ -136,6 +138,7 @@ DOCX-to-Markdown publishes this exact closed property set:
 | `table_merge_strategy` | string enum `fill`, `empty`, `marker` | `fill` |
 | `remove_numbering` | boolean | Inherits `document.to_md_remove_numbering` |
 | `add_numbering` | boolean | Inherits `document.to_md_add_numbering` |
+| `export_numbering_markers` | boolean | Inherits `document.export_numbering_markers` |
 | `numbering_scheme` | string with `x-docwen-resource-kind=numbering-schemes` | Inherits `document.to_md_default_scheme` |
 
 This table belongs only to the isolated legacy DOCX-to-Markdown route. It is not a structured-numbering authority,
@@ -159,6 +162,7 @@ schema contains exactly the first three. All four route schemas have `type=objec
 | Property | Type and exact constraints | Default | PDF/OFD/XPS | TIFF |
 |---|---|---|---|---|
 | `recognize_text` | boolean | `false` | yes | yes |
+| `recognize_tables` | boolean | Inherits `ocr.recognize_tables` when OCR is enabled | yes | yes |
 | `preserve_resources` | boolean | `true` | yes | yes |
 | `ocr_language` | string enum `auto`, `chinese`, `chinese_cht`, `english`, `japanese`, `korean`, `latin`, `cyrillic` | `auto` | yes | yes |
 | `image_mode` | string enum containing only `file` | `file` | yes | no |
