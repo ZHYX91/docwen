@@ -10,18 +10,21 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import sys
 import threading
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 from docwen_core.models.file_ref import (
     MANAGED_INPUT_SHA256_METADATA_KEY,
     MANAGED_INPUT_SIZE_BYTES_METADATA_KEY,
     FileRef,
 )
+from docwen_core.models.resolved_numbering import MAX_RESOLVED_NUMBERING_RESOURCE_BYTES
 from docwen_core.tempfiles import make_temp_dir
 from docwen_runtime.path_io import filesystem_path
 
@@ -88,6 +91,39 @@ class TypedInputIntegrityError(ValueError):
 
     def __init__(self) -> None:
         super().__init__("typed input copy failed integrity verification")
+
+
+def _declared_integrity(item: FileRef) -> tuple[str | None, int | None]:
+    sha_key, size_key = MANAGED_INPUT_SHA256_METADATA_KEY, MANAGED_INPUT_SIZE_BYTES_METADATA_KEY
+    if sha_key not in item.metadata and size_key not in item.metadata:
+        sha_key, size_key = "machine_input_sha256", "machine_input_size_bytes"
+    if sha_key not in item.metadata and size_key not in item.metadata:
+        return None, None
+    digest, size = item.metadata.get(sha_key), item.metadata.get(size_key)
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest) or type(size) is not int or size < 0:
+        raise TypedInputIntegrityError()
+    if (
+        item.input_role in {"neutral_document", "numbering_export_plan"}
+        and size > MAX_RESOLVED_NUMBERING_RESOURCE_BYTES
+    ):
+        raise TypedInputIntegrityError()
+    return digest, size
+
+
+def _input_chunks(stream: BinaryIO, remaining: int | None) -> Iterator[bytes]:
+    """Never forward excess bytes, even when an admitted file grows during the copy."""
+    chunk_size = 1024 * 1024
+    while remaining is None or remaining > 0:
+        chunk = stream.read(chunk_size if remaining is None else min(chunk_size, remaining))
+        if not chunk:
+            if remaining is not None:
+                raise TypedInputIntegrityError()
+            return
+        if remaining is not None:
+            remaining -= len(chunk)
+        yield chunk
+    if stream.read(1):
+        raise TypedInputIntegrityError()
 
 
 class WorkspaceRootUnavailable(OSError):
@@ -230,36 +266,34 @@ class WorkspaceManager:
                 raise ValueError("typed input must be an existing regular file")
             suffix = source.suffix if len(source.suffix) <= 32 else ""
             destination = input_root / f"input-{index:04d}{suffix}"
-            with source.open("rb") as source_stream, destination.open("xb") as destination_stream:
-                while chunk := source_stream.read(1024 * 1024):
-                    if cancellation is not None:
-                        cancellation.check()
-                    destination_stream.write(chunk)
-                destination_stream.flush()
-                os.fsync(destination_stream.fileno())
+            expected_sha, expected_size = _declared_integrity(item)
+            with source.open("rb") as source_stream:
+                if expected_size is not None and os.fstat(source_stream.fileno()).st_size != expected_size:
+                    raise TypedInputIntegrityError()
+                with destination.open("xb") as destination_stream:
+                    for chunk in _input_chunks(source_stream, expected_size):
+                        if cancellation is not None:
+                            cancellation.check()
+                        destination_stream.write(chunk)
+                    destination_stream.flush()
+                    os.fsync(destination_stream.fileno())
                 source_stat = os.fstat(source_stream.fileno())
+                if expected_size is not None and source_stat.st_size != expected_size:
+                    raise TypedInputIntegrityError()
             # Keep input dates without copying source permissions or flags. The
             # workspace owns this disposable copy, including on Windows where
             # a read-only file prevents normal directory cleanup.
             os.utime(destination, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
             if cancellation is not None:
                 cancellation.check()
-            sha_key, size_key = MANAGED_INPUT_SHA256_METADATA_KEY, MANAGED_INPUT_SIZE_BYTES_METADATA_KEY
-            if sha_key not in item.metadata and size_key not in item.metadata:
-                sha_key, size_key = "machine_input_sha256", "machine_input_size_bytes"
-            if sha_key in item.metadata or size_key in item.metadata:
-                expected_sha, expected_size = item.metadata.get(sha_key), item.metadata.get(size_key)
-                if not isinstance(expected_sha, str) or type(expected_size) is not int or expected_size < 0:
-                    raise TypedInputIntegrityError()
+            if expected_sha is not None:
                 digest = hashlib.sha256()
-                size_bytes = 0
                 with destination.open("rb") as stream:
-                    while chunk := stream.read(1024 * 1024):
+                    for chunk in _input_chunks(stream, expected_size):
                         if cancellation is not None:
                             cancellation.check()
-                        size_bytes += len(chunk)
                         digest.update(chunk)
-                if size_bytes != expected_size or digest.hexdigest() != expected_sha:
+                if digest.hexdigest() != expected_sha:
                     raise TypedInputIntegrityError()
             copied = replace(item, path=str(destination))
             materialized.append(copied)
