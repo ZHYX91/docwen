@@ -79,7 +79,8 @@ test("only declared options pass and the plan cannot silently change an explicit
   ]) assert.throws(() => validateResult("task/plan", { ...planned.result, ...patch }, plan.params, "2.0", pdf));
   const malicious = structuredClone(catalog);
   malicious.capabilities[0].options_schema.properties.ocr_language.pattern = "(a+)+";
-  assert.throws(() => validateResult("capability/list", malicious, {}, "2.0"));
+  validateResult("capability/list", malicious, {}, "2.0");
+  assert.throws(() => validateRequest(plan, "2.0", malicious.capabilities[0]));
 });
 
 test("template identity and order, health consistency and inspect content binding", () => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { capture, diagnostics } from "../dist/bundle.js";
+import { capture, captureValidated, diagnostics, validateCompleted } from "../dist/bundle.js";
 import { validateGraph } from "../dist/bundle-graph.js";
 
 const contract = path => JSON.parse(readFileSync(new URL("../../../contracts/" + path, import.meta.url), "utf8"));
@@ -62,6 +62,22 @@ function scenario(physical = false) {
   };
   return { completed, context, calls, controller, bundle };
 }
+
+test("late completions still require valid metadata, without stage access or cancellation checks", async () => {
+  const { context, controller, completed, calls } = scenario(true);
+  const { stage, signal, ...validation } = context;
+  controller.abort();
+  const result = validateCompleted(completed, validation);
+  assert.equal(result.bundle, completed.bundle);
+  assert.deepEqual(result.metrics, completed.metrics);
+  assert.deepEqual(result.diagnostics, completed.diagnostics);
+  assert.ok(!("captures" in result));
+  await assert.rejects(captureValidated(result, stage, signal), { name: "AbortError" });
+  completed.bundle.entries[0].ordinal = 23;
+  assert.throws(() => validateCompleted(completed, validation), { code: "invalid_bundle" });
+  await assert.rejects(capture(completed, context), { name: "AbortError" });
+  assert.deepEqual(calls, []);
+});
 
 test("capture authenticates every private copy including empty OCR pages", async () => {
   const { completed, context, calls, bundle } = scenario(true);
@@ -166,26 +182,79 @@ test("source diagnostics use authenticated Unicode scalar ranges and atomic orde
   }
 });
 
-test("peer PDFs retain their ordinals without an implicit preferred entry", async () => {
-  const { context, completed } = scenario();
-  const pdf = contract("fixtures/valid/artifact-bundle.pdf-split.json");
-  context.taskId = completed.task_id = pdf.task_id;
-  completed.bundle = pdf;
+const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+for (const [id, media, role = "primary", cardinality = "one"] of [
+  ["validate.docx", docx], ["convert.markdown.to_docx", docx], ["convert.markdown_source.to_docx", docx],
+  ["convert.markdown_bound.to_docx", docx], ["convert.markdown.to_xlsx", xlsx], ["merge.xlsx.tables", xlsx],
+  ["analyze.markdown_source.resources", "application/vnd.docwen.markdown-resource-requests+json"],
+  ["merge.pdf.documents", "application/pdf"], ["transform.markdown.heading_numbering", "text/markdown"],
+  ["validate.markdown", "application/json", "supplementary"], ["merge.images.to_tiff", "image/tiff", "image"],
+  ["convert.xlsx.to_csv", "text/csv", "worksheet", "many"],
+  ["convert.markdown_tables.to_csv", "text/csv", "supplementary", "many"],
+  ["render.pdf.to_png", "image/png", "image", "many"], ["convert.tiff_frames.to_png", "image/png", "image", "many"],
+  ["split.pdf.every_page", "application/pdf", "section", "many"], ["split.pdf.partition", "application/pdf", "section", "many"],
+  ...["docx", "doc", "wps", "rtf", "odt", "xlsx", "html", "enex"].map(source =>
+    ["convert." + source + ".to_markdown", "text/markdown", "primary", "many"]),
+  ["opaque.optimizer", "text/markdown", "primary", "many"],
+]) {
+  test(id + " authenticates entry role, preference, order and media before capture", async () => {
+    const { context, completed, bundle, calls } = scenario();
+    const capability = context.request.capability;
+    context.plan.capability_id = capability.capability_id = id;
+    if (id === "opaque.optimizer") capability.optimization_id = "gongwen";
+    capability.output_media_types = [media];
+    const kind = role === "primary" || role === "section" ? "document" : "resource";
+    const markdown = cardinality === "many" && role === "primary";
+    Object.assign(context.plan.output_shape, {
+      cardinality, artifact_kinds: markdown ? ["document", "resource", "fragment"] : [kind],
+      relation_types: markdown ? ["fragment_of", "resource_of"] : [],
+    });
+    bundle.relations = [];
+    bundle.artifacts.length = 1;
+    const artifact = bundle.artifacts[0];
+    Object.assign(artifact, { kind, media_type: media });
+    completed.metrics.output_bytes = artifact.size_bytes;
+    const entry = bundle.entries[0];
+    entry.role = role;
+    assert.equal((await capture(completed, context)).captures.size, 1);
+    calls.length = 0;
+    const original = { ...entry };
+    for (const mutation of [
+      { role: role === "primary" ? "supplementary" : "primary" },
+      { preferred: false }, { ordinal: 23 }, { role: "supplementary", preferred: false, ordinal: 23 },
+    ]) {
+      Object.assign(entry, original, mutation);
+      await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+    }
+    Object.assign(entry, original);
+    capability.output_media_types = ["application/octet-stream"];
+    artifact.media_type = "application/octet-stream";
+    await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+    assert.deepEqual(calls, []);
+  });
+}
+
+test("generic peers may omit preference, while named PDF split requires exactly one preferred entry", async () => {
+  const { context, completed, bundle, calls } = scenario();
+  const peers = contract("fixtures/valid/artifact-bundle.pdf-split.json");
+  assert.ok(validateGraph(peers, limits).entries.every(entry => !entry.preferred));
   context.plan.capability_id = context.request.capability.capability_id = "split.pdf.every_page";
   context.request.capability.output_media_types = ["application/pdf"];
   context.plan.output_shape.artifact_kinds = ["document"];
   context.plan.output_shape.relation_types = [];
-  const files = new Map();
-  for (const item of pdf.artifacts) {
-    const data = Buffer.from(item.artifact_id);
-    item.sha256 = createHash("sha256").update(data).digest("hex");
-    item.size_bytes = data.length;
-    files.set(item.locator, { bytes: data.length, sha256: item.sha256, identity: item.locator, handle: data });
-  }
-  context.stage.capture = async locator => files.get(locator);
-  pdf.entries.reverse();
+  bundle.artifacts.length = 2;
+  bundle.relations = [];
+  bundle.entries = bundle.artifacts.map((item, ordinal) => {
+    item.kind = "document";
+    item.media_type = "application/pdf";
+    return { artifact_id: item.artifact_id, role: "section", ordinal, preferred: false };
+  }).reverse();
+  await assert.rejects(capture(completed, context), { code: "invalid_bundle" });
+  assert.deepEqual(calls, []);
+  bundle.entries[1].preferred = true;
   const result = await capture(completed, context);
-  assert.deepEqual(result.bundle.entries.map(e => [e.ordinal, e.preferred]), [[1, false], [0, false]]);
+  assert.deepEqual(result.bundle.entries.map(e => [e.ordinal, e.preferred]), [[1, false], [0, true]]);
 });
 
 test("DOCX recognition and image OCR cannot invent unauthorized sidecars", async () => {

@@ -1,8 +1,8 @@
-import { diagnostics } from "./bundle.js";
+import { diagnostics, validateCompleted } from "./bundle.js";
 import { encodeFrame } from "./frames.js";
 import { fault, MachineError, remoteFailure, type Terminal } from "./session-errors.js";
 import { bounded, Transport } from "./transport.js";
-import type { Capability, JsonObject, Owner, PlanInput, ProgressSink, SessionOptions } from "./types.js";
+import type { Capability, JsonObject, Owner, Plan, PlanInput, ProgressSink, ServerIdentity, SessionOptions, StagedBundle } from "./types.js";
 import { validateMessage, validateProgress, validateRequest, validateResult } from "./wire.js";
 
 function deferred<T>() {
@@ -16,7 +16,7 @@ function deferred<T>() {
 type Reply = ReturnType<typeof deferred<JsonObject>>;
 type Pending = { method: string; params: JsonObject; capability: Capability | undefined; reply: Reply };
 type Task = {
-  request: PlanInput; progress: ProgressSink | undefined; done: Reply; sequence: number;
+  request: PlanInput; plan: Plan; server: ServerIdentity; progress: ProgressSink | undefined; done: ReturnType<typeof deferred<Omit<StagedBundle, "captures">>>; sequence: number;
   sent?: boolean; id?: string; cancel?: Promise<JsonObject>; ended?: boolean;
 };
 
@@ -60,10 +60,10 @@ export class Router {
     return result;
   }
 
-  async execute(request: PlanInput, planId: string, progress?: ProgressSink) {
-    const task: Task = { request, progress, done: deferred<JsonObject>(), sequence: 0 };
+  async execute(request: PlanInput, plan: Plan, server: ServerIdentity, progress?: ProgressSink) {
+    const task: Task = { request, plan, server, progress, done: deferred<Omit<StagedBundle, "captures">>(), sequence: 0 };
     this.task = task;
-    await this.call("task/execute", { plan_id: planId });
+    await this.call("task/execute", { plan_id: plan.plan_id });
     return task.done.promise;
   }
 
@@ -81,7 +81,9 @@ export class Router {
         ? new MachineError("negotiation", method, "incompatible_protocol", false, undefined, undefined,
             undefined, false, Object.freeze({ sent_protocol: params.protocol!, received_protocol: data.received_protocol!,
               supported_protocol: data.supported_protocol!, server: data.server! }))
-        : remoteFailure(method, data?.task_error as JsonObject | undefined);
+        : data?.code === "resource_unavailable" && method === "resource/list"
+          ? new MachineError("rpc", method, "resource_unavailable")
+          : remoteFailure(method, data?.task_error as JsonObject | undefined);
       if (method === "task/execute") {
         this.terminal = undefined;
         this.task!.ended = true;
@@ -92,6 +94,20 @@ export class Router {
       return;
     }
     try {
+      if (method === "initialize") {
+        const { protocol, server, artifact_bundle_schema: schema } = value.result;
+        if (server && typeof server === "object" && "name" in server && server.name !== "DocWen") {
+          throw new MachineError("negotiation", method, "unexpected_server");
+        }
+        if (protocol && typeof protocol === "object" && "minor" in protocol && "major" in protocol &&
+            "name" in protocol && (protocol.name !== "docwen.machine" || protocol.major !== 2 ||
+            protocol.minor !== (this.options.view === "2.0" ? 0 : 1))) {
+          throw new MachineError("negotiation", method, "unexpected_protocol");
+        }
+        if (typeof schema === "string" && schema !== "docwen.artifact_bundle.v3") {
+          throw new MachineError("negotiation", method, "unexpected_bundle_schema");
+        }
+      }
       validateResult(method, value.result, params, this.options.view, capability);
       if (method === "task/execute") {
         const id = value.result.task_id as string;
@@ -139,11 +155,14 @@ export class Router {
     if (method !== "task/completed") {
       diagnostics(params.diagnostics, task.request.inputs, undefined, this.options.sourceLength ?? (() => NaN));
     }
-    task.ended = true;
     if (method === "task/completed") {
+      const result = validateCompleted(params, { taskId: task.id, server: task.server, request: task.request,
+        plan: task.plan, limits: this.options.limits, sourceLength: this.options.sourceLength });
+      task.ended = true;
       this.terminal = "completed";
-      task.done.resolve(params);
+      task.done.resolve(result);
     } else {
+      task.ended = true;
       this.terminal = method === "task/failed" ? "failed" : "cancelled";
       const error = method === "task/failed" ? remoteFailure(method, params.error as JsonObject)
         : new MachineError("cancelled", method, "task_cancelled");

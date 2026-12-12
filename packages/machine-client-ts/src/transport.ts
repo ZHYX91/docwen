@@ -1,3 +1,4 @@
+import { isBytes } from "./bytes.js";
 import { containsMachineFrame, decodeFrames } from "./frames.js";
 import { fault, MachineError, type CloseReport } from "./session-errors.js";
 import type { JsonObject, Owner, SessionOptions } from "./types.js";
@@ -69,7 +70,7 @@ export class Transport {
         }
         const item = await reader.next();
         if (item.done || !this.readers.has(reader)) return;
-        if (!(item.value instanceof Uint8Array)) throw new MachineError("transport", "read", "invalid_chunk");
+        if (!isBytes(item.value)) throw new MachineError("transport", "read", "invalid_chunk");
         if (stdout && item.value.length && !this.sent) throw new MachineError("protocol", "initialize", "early_data");
         yield item.value;
       }

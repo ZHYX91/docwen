@@ -38,7 +38,9 @@ whose owner may still be active. Keep raw diagnostics and host paths out of publ
 
 `verifyText` accepts the exact input bytes or an unmodified string and a host SHA-256
 function. Convert diagnostic spans with `toUtf16Diagnostics` against those verified
-snapshots before applying edits. Revalidate the original before writing.
+snapshots before applying edits. For a v2 proofreading report, use
+`verifyProofreadSource` with the exact source and `parseProofreadReport` with the
+captured bytes, verified snapshot and effective checks. Reject invalid reports. Revalidate the original before writing.
 
 ## Framed JSON
 

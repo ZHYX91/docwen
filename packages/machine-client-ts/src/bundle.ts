@@ -19,11 +19,26 @@ type Context = {
   sourceLength?: SessionOptions["sourceLength"];
 };
 
-const orderedRoles = new Map([
-  ["convert.xlsx.to_csv", "worksheet"], ["convert.markdown_tables.to_csv", "supplementary"],
-  ["render.pdf.to_png", "image"], ["convert.tiff_frames.to_png", "image"],
-  ["split.pdf.every_page", "section"], ["split.pdf.partition", "section"],
+const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+// These contracts are keyed by exact advertised IDs. Optimizer IDs remain opaque.
+const singleDocuments = new Map([
+  ["convert.markdown.to_docx", docx], ["convert.markdown_source.to_docx", docx],
+  ["convert.markdown_bound.to_docx", docx], ["validate.docx", docx],
+  ["convert.markdown.to_xlsx", xlsx], ["merge.xlsx.tables", xlsx],
+  ["transform.markdown.heading_numbering", "text/markdown"], ["merge.pdf.documents", "application/pdf"],
+  ["analyze.markdown_source.resources", "application/vnd.docwen.markdown-resource-requests+json"],
 ]);
+const orderedOutputs = new Map([
+  ["convert.xlsx.to_csv", { role: "worksheet", media: "text/csv" }],
+  ["convert.markdown_tables.to_csv", { role: "supplementary", media: "text/csv" }],
+  ["render.pdf.to_png", { role: "image", media: "image/png" }],
+  ["convert.tiff_frames.to_png", { role: "image", media: "image/png" }],
+  ["split.pdf.every_page", { role: "section", media: "application/pdf" }],
+  ["split.pdf.partition", { role: "section", media: "application/pdf" }],
+]);
+const wordToMarkdown = /^convert\.(docx|doc|wps|rtf|odt)\.to_markdown$/u;
 
 function physicalPages(bundle: Bundle, plan: Plan, messages: readonly Diagnostic[]): void {
   const missing = new Set<string>();
@@ -54,7 +69,7 @@ function markdownSidecars(bundle: Bundle, plan: Plan, primary: string): void {
     }
   }
   const options = plan.effective_options;
-  if (plan.capability_id === "convert.docx.to_markdown") {
+  if (wordToMarkdown.test(plan.capability_id)) {
     for (const relation of bundle.relations) {
       const image = relation.type === "resource_of" && relation.role === "image" && options.preserve_resources !== false;
       const text = relation.type === "fragment_of" && relation.role === "ocr_text" &&
@@ -73,7 +88,7 @@ function markdownSidecars(bundle: Bundle, plan: Plan, primary: string): void {
   }
 }
 
-function output(bundle: Bundle, { request, plan }: Context, messages: readonly Diagnostic[]): void {
+function output(bundle: Bundle, { request, plan }: Pick<Context, "request" | "plan">, messages: readonly Diagnostic[]): void {
   const shape = plan.output_shape;
   const id = plan.capability_id;
   if (id !== request.capability.capability_id || shape.atomic_bundle !== true ||
@@ -85,7 +100,7 @@ function output(bundle: Bundle, { request, plan }: Context, messages: readonly D
     throw invalid("Bundle does not match the accepted plan.");
   }
   const byId = new Map(bundle.artifacts.map(item => [item.artifact_id, item]));
-  const ordered = orderedRoles.get(id);
+  const ordered = orderedOutputs.get(id);
   const selected = bundle.entries.find(entry => entry.preferred);
   for (const entry of bundle.entries) {
     if ((ordered || !selected || entry.preferred) &&
@@ -94,33 +109,40 @@ function output(bundle: Bundle, { request, plan }: Context, messages: readonly D
     }
   }
   if (ordered) {
-    if ((!selected && ordered === "worksheet") || bundle.entries.length !== bundle.artifacts.length ||
-      bundle.entries.some(entry => entry.role !== ordered || entry.ordinal >= bundle.entries.length)) {
+    // Generic Bundle peers may omit preference. These Core operations publish
+    // one preferred output and a contiguous zero-based series.
+    const kind = ordered.role === "section" ? "document" : "resource";
+    if (!selected || shape.cardinality !== "many" || bundle.entries.length !== bundle.artifacts.length ||
+      bundle.relations.length || bundle.artifacts.some(item => item.kind !== kind || item.media_type !== ordered.media) ||
+      bundle.entries.some(entry => entry.role !== ordered.role || entry.ordinal >= bundle.entries.length)) {
       throw invalid("Invalid ordered output series.");
     }
     return;
   }
-  const isPhysical = /^convert\.(pdf|ofd|xps|tiff)\.to_markdown$/u.test(id);
-  const docx = /^convert\.markdown(_source|_bound)?\.to_docx$/u.test(id);
-  const analysis = id === "analyze.markdown_source.resources";
-  if (docx || analysis || isPhysical || id === "convert.png.to_ocr_markdown" ||
-    /^convert\.(docx|html|enex)\.to_markdown$/u.test(id)) {
-    if (!selected || selected.role !== "primary" || selected.ordinal !== 0 ||
-      bundle.entries.length !== 1 || byId.get(selected.artifact_id)!.kind !== "document") {
-      throw invalid("Expected a single preferred primary document.");
-    }
-    const media = byId.get(selected.artifact_id)!.media_type;
-    if ((docx || analysis) && (bundle.artifacts.length !== 1 || media !== (docx
-      ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-      : "application/vnd.docwen.markdown-resource-requests+json"))) throw invalid("Invalid Markdown operation output.");
-    if (isPhysical || id === "convert.docx.to_markdown" || id === "convert.png.to_ocr_markdown") {
-      markdownSidecars(bundle, plan, selected.artifact_id);
-    }
-    if (isPhysical) physicalPages(bundle, plan, messages);
+  const single = singleDocuments.get(id);
+  const report = id === "validate.markdown";
+  const image = id === "merge.images.to_tiff";
+  if (single || report || image) {
+    const role = report ? "supplementary" : image ? "image" : "primary";
+    const kind = single ? "document" : "resource";
+    const media = single ?? (image ? "image/tiff" : "application/json");
+    if (shape.cardinality !== "one" || bundle.artifacts.length !== 1 || !selected ||
+      selected.role !== role || selected.ordinal !== 0 || bundle.artifacts[0]!.kind !== kind ||
+      bundle.artifacts[0]!.media_type !== media) throw invalid("Unexpected single-output entry.");
+    return;
   }
-  if (id === "validate.markdown" && (!selected || selected.role !== "supplementary" ||
-    selected.ordinal !== 0 || bundle.artifacts.length !== 1 || byId.get(selected.artifact_id)!.kind !== "resource")) {
-    throw invalid("Invalid proofread report entry.");
+  const isPhysical = /^convert\.(pdf|ofd|xps|tiff)\.to_markdown$/u.test(id);
+  const isWord = wordToMarkdown.test(id);
+  const isImage = id === "convert.png.to_ocr_markdown";
+  if (isPhysical || isWord || isImage || request.capability.optimization_id !== undefined ||
+    /^convert\.(html|enex|xlsx)\.to_markdown$/u.test(id)) {
+    if (shape.cardinality !== "many" || !selected || selected.role !== "primary" || selected.ordinal !== 0 ||
+      bundle.entries.length !== 1 || byId.get(selected.artifact_id)!.kind !== "document" ||
+      byId.get(selected.artifact_id)!.media_type !== "text/markdown") {
+      throw invalid("Expected a single preferred primary Markdown document.");
+    }
+    if (isPhysical || isWord || isImage) markdownSidecars(bundle, plan, selected.artifact_id);
+    if (isPhysical) physicalPages(bundle, plan, messages);
   }
 }
 
@@ -132,10 +154,12 @@ function metrics(value: unknown): StagedBundle["metrics"] {
   return { duration_ms, input_bytes, output_bytes };
 }
 
-/** Only the host can resolve locators, retain private copies and authorize final publication. */
-export async function capture(completed: JsonObject, context: Context): Promise<StagedBundle> {
-  const { signal, stage, limits, taskId, server, request, sourceLength } = context;
-  signal.throwIfAborted();
+/** Validate even a late terminal without touching the stage or consulting cancellation state. */
+export function validateCompleted(
+  completed: JsonObject,
+  context: Omit<Context, "stage" | "signal">,
+): Omit<StagedBundle, "captures"> {
+  const { limits, taskId, server, request, sourceLength } = context;
   const bundle = validateGraph(completed.bundle, limits);
   if (completed.task_id !== taskId || bundle.task_id !== taskId || bundle.producer.product_version !== server.version) {
     throw invalid("Task or producer mismatch.");
@@ -144,11 +168,27 @@ export async function capture(completed: JsonObject, context: Context): Promise<
   const ids = new Set(bundle.artifacts.map(item => item.artifact_id));
   const messages = diagnostics(completed.diagnostics, request.inputs, ids, sourceLength ?? (() => NaN));
   output(bundle, context, messages);
+  return { bundle, diagnostics: messages, metrics: counters };
+}
+
+/** Only the host can resolve locators, retain private copies and authorize final publication. */
+export async function capture(completed: JsonObject, context: Context): Promise<StagedBundle> {
+  const { signal, stage } = context;
+  signal.throwIfAborted();
+  return captureValidated(validateCompleted(completed, context), stage, signal);
+}
+
+export async function captureValidated(
+  validated: Omit<StagedBundle, "captures">,
+  stage: Stage,
+  signal: AbortSignal,
+): Promise<StagedBundle> {
+  signal.throwIfAborted();
   const captures = new Map<string, Capture>();
   const identities = new Set<string>();
   const handles = new Set<object>();
   const root = stage.root;
-  for (const item of bundle.artifacts) {
+  for (const item of validated.bundle.artifacts) {
     signal.throwIfAborted();
     const copy = await stage.capture(item.locator, item.size_bytes, signal);
     signal.throwIfAborted();
@@ -163,5 +203,5 @@ export async function capture(completed: JsonObject, context: Context): Promise<
       identity: copy.identity, bytes: copy.bytes, sha256: copy.sha256, handle: copy.handle,
     }));
   }
-  return { bundle, diagnostics: messages, metrics: counters, captures };
+  return { ...validated, captures };
 }

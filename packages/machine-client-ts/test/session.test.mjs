@@ -134,7 +134,7 @@ for (const behavior of ["forged", "replay", "other-session", "confirmation", "ro
   });
 }
 
-for (const mode of ["before-acceptance", "ack-first", "terminal-first", "raced-completion", "missing-ack", "wrong-id", "no-acceptance"]) {
+for (const mode of ["before-acceptance", "ack-first", "terminal-first", "raced-completion", "wrong-bundle", "missing-ack", "wrong-id", "no-acceptance"]) {
   test("cancellation " + mode, async () => {
     const p = peer();
     p.options.cancelGraceMs = 35;
@@ -149,6 +149,11 @@ for (const mode of ["before-acceptance", "ack-first", "terminal-first", "raced-c
       const ack = reply(id, { task_id: mode === "wrong-id" ? "another" : params.task_id, state: "cancellation_requested" });
       if (mode === "missing-ack") p.send(cancelled);
       else if (mode === "terminal-first") p.send(cancelled, ack);
+      else if (mode === "wrong-bundle") {
+        const late = structuredClone(completed);
+        late.params.bundle.task_id = "other.task";
+        p.send(ack, late);
+      }
       else p.send(ack, mode === "raced-completion" ? completed : cancelled);
       return true;
     };
@@ -156,9 +161,9 @@ for (const mode of ["before-acceptance", "ack-first", "terminal-first", "raced-c
       assert.equal(error.category, "cancelled");
       assert.equal(error.cancellationRequested, true);
       assert.equal(error.terminal, mode === "raced-completion" ? "completed" :
-        mode === "no-acceptance" || mode === "wrong-id" ? "unconfirmed" : "cancelled");
+        mode === "no-acceptance" || mode === "wrong-id" || mode === "wrong-bundle" ? "unconfirmed" : "cancelled");
       if (mode === "missing-ack") assert.ok(error.close.issues.includes("cancel_timeout"));
-      if (mode === "wrong-id") assert.ok(error.close.issues.length);
+      if (mode === "wrong-id" || mode === "wrong-bundle") assert.ok(error.close.issues.length);
       return true;
     });
     assert.equal(p.writes.filter(m => m.method === "task/cancel").length, mode === "no-acceptance" ? 0 : 1);
@@ -281,3 +286,31 @@ test("exact 2.1 view records incompatibility without retrying 2.0", async () => 
   });
   assert.equal(p.writes.length, 1);
 });
+
+for (const phase of ["initialize", "capability/list", "close"]) {
+  test("elapsed monotonic deadline wins even when timers have not fired: " + phase, async () => {
+    const p = peer();
+    let now = 0;
+    Object.assign(p.options, { now: () => now, deadline: 1000, queryTimeoutMs: 200 });
+    p.respond = message => {
+      if (message.method === phase) now = 300;
+    };
+    if (phase === "close") p.tail = () => { now = 1001; };
+    await assert.rejects(withMachine(p.options, s => s.query("capability/list", {})),
+      { category: "timeout", phase });
+    assert.ok(p.events.includes("confirm"));
+  });
+}
+
+for (const [field, value, code] of [
+  ["server", { ...hello.server, name: "other" }, "unexpected_server"],
+  ["protocol", { ...hello.protocol, minor: 1 }, "unexpected_protocol"],
+  ["artifact_bundle_schema", "other", "unexpected_bundle_schema"],
+]) {
+  test("handshake reports " + code, async () => {
+    const p = peer();
+    p.respond = ({ id }) => p.send(reply(id, { ...hello, [field]: value }));
+    await assert.rejects(execute(p), { category: "negotiation", code });
+    assert.equal(p.writes.length, 1);
+  });
+}

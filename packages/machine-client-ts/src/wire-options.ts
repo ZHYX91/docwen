@@ -1,3 +1,4 @@
+import { validateContractOptions, validateDefaults, validateProofreading } from "./wire-contracts.js";
 import type { Capability, JsonObject, JsonValue } from "./types.js";
 import { array, check, distinct, equal, object, strings, text, uint } from "./wire-values.js";
 
@@ -9,7 +10,7 @@ const patterns = new Map([
   ["^[0-9a-f]{64}$", /^[0-9a-f]{64}$/u],
 ]);
 
-const common = "type default description enum const $schema title";
+const common = "type default description enum const $schema title x-docwen-resource-kind x-docwen-resource-target x-docwen-status";
 const fields = new Map([
   ["object", "properties required additionalProperties"],
   ["array", "items minItems maxItems uniqueItems"],
@@ -19,23 +20,33 @@ const fields = new Map([
   ["string", "pattern minLength maxLength"],
 ]);
 
-function schema(value: unknown): JsonObject {
+// Discovery verifies structure, but a newer constraint on one route cannot
+// make the other routes unusable. Selection must understand every constraint.
+function schema(value: unknown, selected: boolean): JsonObject {
   const rule = object(value);
   const specific = fields.get(text(rule.type));
   check(specific !== undefined);
   const allowed = new Set((common + " " + specific).split(" "));
-  for (const key of Object.keys(rule)) check(allowed.has(key) || key.startsWith("x-docwen-"));
+  if (selected) for (const key of Object.keys(rule)) check(allowed.has(key));
+  if (rule.format !== undefined) text(rule.format);
+  if (rule.$schema !== undefined) {
+    const dialect = text(rule.$schema);
+    if (selected) check(dialect === "https://json-schema.org/draft/2020-12/schema");
+  }
   if (rule.type === "object") {
     const properties = object(rule.properties === undefined ? {} : rule.properties);
     if (rule.required !== undefined) {
       for (const key of strings(rule.required)) check(Object.hasOwn(properties, key));
     }
-    if (rule.additionalProperties !== false) schema(rule.additionalProperties);
-    for (const property of Object.values(properties)) schema(property);
+    if (rule.additionalProperties !== false) schema(rule.additionalProperties, selected);
+    for (const property of Object.values(properties)) schema(property, selected);
   }
-  if (rule.type === "array") schema(rule.items);
+  if (rule.type === "array") schema(rule.items, selected);
   if (rule.uniqueItems !== undefined) check(typeof rule.uniqueItems === "boolean");
-  if (rule.pattern !== undefined) check(patterns.has(text(rule.pattern)));
+  if (rule.pattern !== undefined) {
+    const pattern = text(rule.pattern, 0);
+    if (selected) check(patterns.has(pattern));
+  }
   for (const [low, high] of [["minLength","maxLength"], ["minItems","maxItems"], ["minimum","maximum"]] as const) {
     const min = rule[low], max = rule[high];
     for (const bound of [min, max]) if (bound !== undefined) {
@@ -83,7 +94,10 @@ function matches(value: JsonValue, rule: JsonObject, testEnum = true): void {
     }
     case "string":
       text(value, Number(rule.minLength ?? 0), Number(rule.maxLength ?? Infinity));
-      if (rule.pattern !== undefined) check(patterns.get(text(rule.pattern))?.test(text(value, 0)));
+      if (rule.pattern !== undefined) {
+        const pattern = patterns.get(text(rule.pattern, 0));
+        if (pattern) check(pattern.test(text(value, 0)));
+      }
       return;
     case "integer":
     case "number":
@@ -102,10 +116,10 @@ function matches(value: JsonValue, rule: JsonObject, testEnum = true): void {
 export const analyze = "analyze.markdown_source.resources";
 export const bound = "convert.markdown_bound.to_docx";
 
-export function validateSchema(value: unknown): void {
+export function validateSchema(value: unknown, selected = false): void {
   // Some v2 traces use {} to advertise no named options. Do not infer caller permissions.
   if (!Object.keys(object(value)).length) return;
-  const rule = schema(value);
+  const rule = schema(value, selected);
   check(rule.type === "object" && rule.additionalProperties === false);
   object(rule.properties);
 }
@@ -122,24 +136,32 @@ const fixed = new Map<string, JsonObject>([
 
 export function validateOptions(capability: Capability, request: JsonObject, effective?: JsonObject): void {
   const id = capability.capability_id;
+  validateSchema(capability.options_schema, true);
   const rule = Object.keys(capability.options_schema).length ? capability.options_schema :
     { type: "object", properties: {}, additionalProperties: false };
   const properties = object(rule.properties);
   const additions = fixed.get(id) ?? {};
+  const defaults = Object.fromEntries(Object.entries(properties).flatMap(([key, property]) => {
+    const value = object(property).default;
+    return value === undefined ? [] : [[key, value] as const];
+  }));
+  validateDefaults(id, defaults);
+  const expected = { ...defaults, ...request };
+  matches(expected, rule);
+  validateContractOptions(capability, expected);
+  if (id === "validate.docx") {
+    validateProofreading(request, effective);
+    if (effective) matches(effective, rule);
+    return;
+  }
   if (effective) {
-    const supplied = Object.fromEntries(Object.entries(effective).filter(([key]) => !Object.hasOwn(additions, key)));
-    for (const [key, value] of Object.entries(additions)) check(equal(effective[key], value));
-    matches(supplied, rule);
-    for (const [key, property] of Object.entries(properties)) {
-      const fallback = object(property).default;
-      if (fallback !== undefined && !Object.hasOwn(request, key)) check(equal(effective[key], fallback));
+    // Only the 2.1 input dialect expands a sparse request. Optional settings
+    // without defaults (including locale and proofread) must remain absent.
+    if (id === analyze || id === bound) {
+      expected.markdown_extensions = object(effective.markdown_extensions);
+      matches(expected, rule);
     }
-    for (const [key, value] of Object.entries(request)) {
-      if ((id === analyze || id === bound) && key === "markdown_extensions") continue;
-      check(equal(effective[key], value));
-    }
-  } else {
-    matches(request, rule);
+    check(equal(effective, { ...expected, ...additions }));
   }
   if (id !== bound) check(!Object.hasOwn(request, "resource_bindings"));
   if (id !== analyze && id !== bound) {

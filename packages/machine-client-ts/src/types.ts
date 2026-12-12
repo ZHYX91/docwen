@@ -19,13 +19,9 @@ export type InputHandle = {
   readonly sha256: string;
 };
 
-export type Diagnostic = {
-  readonly severity: "info" | "warning" | "error";
-  readonly code: string;
-  readonly message: string;
-  readonly artifact_id?: string;
-  readonly evidence_schema?: "docwen.machine.diagnostic_evidence.v1";
-  readonly source?: {
+type SourceEvidence = {
+  readonly evidence_schema: "docwen.machine.diagnostic_evidence.v1";
+  readonly source: {
     readonly input_id: string;
     readonly sha256: string;
     readonly encoding: "utf-8";
@@ -33,13 +29,20 @@ export type Diagnostic = {
     readonly offset_base: 0;
     readonly range_end: "exclusive";
   };
-  readonly range?: Span;
+  readonly range: Span;
   readonly related_ranges?: readonly Span[];
   readonly fixes?: readonly {
     readonly fix_id: string;
     readonly edits: readonly { readonly range: Span; readonly replacement: string }[];
   }[];
 };
+
+export type Diagnostic = {
+  readonly severity: "info" | "warning" | "error";
+  readonly code: string;
+  readonly message: string;
+  readonly artifact_id?: string;
+} & (SourceEvidence | { readonly [K in keyof SourceEvidence]?: never });
 
 export type Artifact = {
   readonly artifact_id: string;
@@ -98,8 +101,6 @@ export type OutputShape = {
 };
 export type Capability = {
   readonly capability_id: string;
-  readonly operation: "convert" | "render" | "inspect" | "validate" | "transform" | "merge";
-  readonly optimization_id?: string;
   readonly input_shape: {
     readonly slots: readonly {
       readonly role: InputRole;
@@ -120,7 +121,10 @@ export type Capability = {
     readonly available: boolean;
   }[];
   readonly limitations?: readonly Diagnostic[];
-};
+} & (
+  | { readonly operation: "transform"; readonly optimization_id?: string }
+  | { readonly operation: "convert" | "render" | "inspect" | "validate" | "merge"; readonly optimization_id?: never }
+);
 
 type NamedResource = { readonly id: string; readonly name: string; readonly description: string };
 type ResourceItems = {

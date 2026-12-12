@@ -1,4 +1,4 @@
-import { capture, diagnostics } from "./bundle.js";
+import { captureValidated, diagnostics } from "./bundle.js";
 import { encodeJsonObject, parseJsonObject } from "./json.js";
 import { fault, MachineError, type CloseReport } from "./session-errors.js";
 import { Router } from "./session-router.js";
@@ -78,9 +78,12 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
       busy = true;
       phase = name;
       try {
-        const ms = Math.min(remaining(), name === "task/execute" ? timerLimit : options.queryTimeoutMs);
+        const timeout = name === "task/execute" ? timerLimit : options.queryTimeoutMs;
+        const until = options.now() + timeout;
+        const ms = Math.min(remaining(), timeout);
         const value = await bounded(run(), ms, name, signal);
         check();
+        if (options.now() >= until) throw new MachineError("timeout", name, name + "_timeout");
         return value;
       } catch (error) {
         fail(fault(error, name));
@@ -107,12 +110,14 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
     await bounded(owner.ready, remaining(), phase, signal);
     check();
     phase = "initialize";
+    const helloDeadline = options.now() + options.queryTimeoutMs;
     const helloMs = Math.min(remaining(), options.queryTimeoutMs);
     const hello = await bounded(rpc.call("initialize", {
       protocol: { name: "docwen.machine", major: 2, minor: options.view === "2.0" ? 0 : 1 },
       client, features: { progress: true, cancellation: true },
     }), helloMs, phase, signal);
     check();
+    if (options.now() >= helloDeadline) throw new MachineError("timeout", phase, "initialize_timeout");
     const server = hello.server as Session["server"];
     if (options.acceptsVersion(server.version) !== true) throw new MachineError("negotiation", phase, "unsupported_version");
     const capabilities = new WeakSet<Capability>();
@@ -176,10 +181,9 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
           checkRoot();
           await track(() => stage.checkEmpty(signal));
           checkRoot();
-          const completed = await rpc.execute(request, plan.plan_id, progress);
+          const completed = await rpc.execute(request, plan, server, progress);
           checkRoot();
-          return track(() => capture(completed, { server, taskId: completed.task_id as string, stage, request, plan,
-            limits: options.limits, signal, sourceLength: options.sourceLength }));
+          return track(() => captureValidated(completed, stage, signal));
         });
       },
     };
@@ -221,6 +225,10 @@ export async function withMachine<T>(options: SessionOptions, work: (session: Se
   if (primary) {
     throw new MachineError(primary.category, primary.phase, primary.code, primary.retryable, primary.remoteCategory,
       router?.terminal, close, options.signal.aborted, primary.negotiation);
+  }
+  const finished = options.now();
+  if (!Number.isFinite(finished) || finished >= options.deadline) {
+    throw new MachineError("timeout", "close", "deadline_exceeded", false, undefined, router?.terminal, close);
   }
   return result as T;
 }
