@@ -1049,7 +1049,7 @@ class TaskManager:
     ) -> list[ConversionDiagnostic]:
         """Merge diagnostics in producer order while removing exact repeats."""
         merged: list[ConversionDiagnostic] = []
-        seen: set[tuple[str, str, str, str, str | None]] = set()
+        seen: set[tuple[object, ...]] = set()
         for group in groups:
             for diagnostic in group:
                 key = (
@@ -1058,10 +1058,21 @@ class TaskManager:
                     diagnostic.code,
                     diagnostic.location,
                     diagnostic.artifact_id,
+                    diagnostic.evidence_schema,
+                    diagnostic.source,
+                    diagnostic.range,
+                    diagnostic.related_ranges,
+                    diagnostic.fixes,
                 )
-                if key in seen:
-                    continue
-                seen.add(key)
+                # Typed evidence is frozen. Leave malformed, unhashable input
+                # visible to the evidence validator instead of dropping it.
+                try:
+                    previous = len(seen)
+                    seen.add(key)
+                    if len(seen) == previous:
+                        continue
+                except TypeError:
+                    pass
                 merged.append(diagnostic)
         return merged
 
