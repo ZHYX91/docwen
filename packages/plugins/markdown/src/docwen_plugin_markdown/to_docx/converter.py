@@ -32,6 +32,7 @@ from docwen_core.links import (
     process_markdown_links,
     reject_declared_input_link_lookups,
 )
+from docwen_core.links.missing_references import missing_image_references
 from docwen_core.markdown_extensions import MarkdownExtensions, resolve_markdown_extensions
 from docwen_core.models.artifact import (
     ARTIFACT_KIND_PRIMARY,
@@ -65,7 +66,8 @@ from docwen_plugin_markdown.common_utils import (
     read_input_markdown,
     remove_md_numbering,
 )
-from docwen_plugin_markdown.document_semantics import SemanticDiagnostic, analyze_document_semantics
+from docwen_plugin_markdown.document_semantics import SemanticDiagnostic, annotate_table_semantics
+from docwen_plugin_markdown.document_semantics_v3 import DIAGNOSTIC_EVIDENCE_SCHEMA
 from docwen_plugin_markdown.gongwen_fields import GongwenFieldPlacementError
 from docwen_plugin_markdown.mistune_extensions import parse_markdown_text
 from docwen_plugin_markdown.navigation_links import DocxNavigationLinks
@@ -775,6 +777,22 @@ def _parse_segments(
         else:
             assert semantic_v3_plan is not None
             content = semantic_v3_plan.shielded_source
+        if render_body:
+            assert semantic_v3_plan is not None
+            original = authored_content[segment.range.start : segment.range.end] if segment else authored_content
+            for missing in missing_image_references(
+                original, extensions, offset=segment.range.start if segment else 0, cancellation_check=cancellable.check
+            ):
+                source_diagnostics.append(
+                    {
+                        "severity": "warning",
+                        "code": "MD2DOCX-IMAGE-REFERENCE-MISSING",
+                        "message": "Image reference has no definition in this source. The marker was kept as text.",
+                        "evidence_schema": DIAGNOSTIC_EVIDENCE_SCHEMA,
+                        "source": semantic_v3_plan.analysis.projection["source"],
+                        "range": missing.to_dict(),
+                    }
+                )
         if render_body and (remove_num or (add_num and render_mode == "word_native")):
             content = remove_md_numbering(
                 content,
@@ -842,6 +860,11 @@ def _parse_segments(
             ),
         )
         cancellable.check()
+        origins = (
+            {key: bound.origins[original] for key, (original, _) in image_sources.items() if original in bound.origins}
+            if bound
+            else {}
+        )
         if bound:
             image_sources = {
                 key: (bound.originals.get(original, original), value)
@@ -884,7 +907,7 @@ def _parse_segments(
         raw_ast = parse_markdown_text(
             md_body, auto_link_bare_url=False, extensions=extensions, consume_initial_bom=False
         )
-        restore_authored_image_nodes(raw_ast, image_sources)
+        restore_authored_image_nodes(raw_ast, image_sources, origins=origins)
         unanchored_number_comments += annotate_numbering_prefixes(
             raw_ast,
             numbering_prefixes,
@@ -1155,13 +1178,12 @@ class MdToDocxConverter:
             yaml_dict = parsed.fields
             link_config = parsed.links
 
-            # 2k. Recognize the frozen document-semantics v1 slice.  Errors
-            # are rejected before rendering so an invalid semantic
-            # document never produces a seemingly successful DOCX artifact.
+            # Both Markdown ports share table ownership; v3 has already authenticated all other syntax.
             cancellable.check()
-            semantic_analysis = analyze_document_semantics(cleaned_ast, current_v3=True)
+            render_nodes, table_diagnostics = annotate_table_semantics(cleaned_ast)
+            cleaned_ast.clear()
             cancellable.check()
-            if semantic_analysis.has_errors:
+            if any(item.level == "error" for item in table_diagnostics):
                 return ConversionResult(
                     task_id=task_id,
                     success=False,
@@ -1176,7 +1198,7 @@ class MdToDocxConverter:
                             message=item.message,
                             code=item.code,
                         )
-                        for item in semantic_analysis.diagnostics
+                        for item in table_diagnostics
                     ],
                     metrics=ConversionMetrics(
                         duration_ms=(time.monotonic() - t_start) * 1000.0,
@@ -1395,7 +1417,13 @@ class MdToDocxConverter:
                     content_extent=body_content_extent(doc, placeholder_para),
                 )
                 try:
-                    paragraphs = renderer.render(semantic_analysis.ast)
+                    from docwen_plugin_markdown.to_docx.content import freeze_markdown
+
+                    content_tree = freeze_markdown(
+                        render_nodes, anchor_hints=navigation_links.hints, check=cancellable.check
+                    )
+                    del render_nodes
+                    paragraphs = renderer.render_content(content_tree)
                 except DocxSemanticsV3Error as exc:
                     return _semantic_v3_failure(
                         task_id,
@@ -1565,7 +1593,7 @@ class MdToDocxConverter:
             elapsed_ms = (time.monotonic() - t_start) * 1000.0
             diagnostics = _success_diagnostics(
                 semantic_v3_diagnostics=parsed.diagnostics,
-                semantic_diagnostics=semantic_analysis.diagnostics,
+                semantic_diagnostics=table_diagnostics,
                 style_conflicts=managed_styles.conflicts,
                 renderer=renderer,
                 messages=getattr(context, "loss_messages", {}),
@@ -1576,6 +1604,20 @@ class MdToDocxConverter:
                 deferred_note_references=deferred_note_references,
             )
 
+            if bound and bound.animated_inputs:
+                for selections in bound.selections.values():
+                    for request, binding in selections:
+                        if binding.input_id in bound.animated_inputs:
+                            diagnostics.append(
+                                ConversionDiagnostic(
+                                    level="warning",
+                                    code="MD2DOCX-ANIMATION-FIRST-FRAME",
+                                    message="Animated WebP was exported as its first frame in Word.",
+                                    evidence_schema=DIAGNOSTIC_EVIDENCE_SCHEMA,
+                                    source=bound.source.source,
+                                    range=request.range,
+                                )
+                            )
             if navigation_links.unresolved_count:
                 diagnostics.append(
                     ConversionDiagnostic(

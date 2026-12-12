@@ -28,6 +28,7 @@ from docwen_core.markdown_analysis import (
 )
 from docwen_core.models.file_ref import FileRef
 from docwen_core.models.result import DiagnosticRange
+from docwen_core.models.semantic_document import SemanticMarkdownSource
 from docwen_core.yaml_tools import yaml_front_matter_end
 
 if TYPE_CHECKING:
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
 _FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/bmp": "BMP", "image/gif": "GIF", "image/webp": "WEBP"}
 
 
-def _raster(ref: FileRef, staging: Path, check: Callable[[], None]) -> str:
+def _raster(ref: FileRef, staging: Path, check: Callable[[], None]) -> tuple[str, bool]:
     """Validate the actual staged raster against its declared type before rendering."""
     fmt = _FORMATS.get(ref.media_type)
     if not fmt:
@@ -58,10 +59,10 @@ def _raster(ref: FileRef, staging: Path, check: Callable[[], None]) -> str:
                     image.seek(0)
                     with tempfile.NamedTemporaryFile(suffix=".png", dir=staging, delete=False) as out:
                         image.save(out, format="PNG")
-                        return out.name
+                        return out.name, bool(getattr(image, "is_animated", False))
     except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, SyntaxError) as exc:
         raise MarkdownAnalysisError("linked_image_invalid") from exc
-    return ref.path
+    return ref.path, False
 
 
 class BoundMarkdown:
@@ -97,6 +98,7 @@ class BoundMarkdown:
         self.check = check
         self.staging = staging
         self.paths: dict[str, str] = {}
+        self.animated_inputs: set[str] = set()
         self.inline = DeclaredResourceResolver(
             source_logical_path=source_ref.logical_path,
             resources={},
@@ -108,6 +110,7 @@ class BoundMarkdown:
         self.images: dict[str, str] = {}
         self.links: dict[str, str] = {}
         self.originals: dict[str, str] = {}
+        self.origins: dict[str, SemanticMarkdownSource] = {}
         self.pattern = re.compile(re.escape(self.prefix) + r"[0-9]+Z")
         self.authorized: dict[str, str] = {}
 
@@ -151,6 +154,15 @@ class BoundMarkdown:
                     )
                 self.images[key] = binding.input_id
                 self.originals[replacement] = token
+                definition = item.definition_range
+                self.origins[replacement] = SemanticMarkdownSource(
+                    self.source.source.input_id,
+                    self.source.source.sha256,
+                    item.range.start,
+                    item.range.end,
+                    definition.start if definition else None,
+                    definition.end if definition else None,
+                )
             pieces.extend((text[cursor : span.start], replacement))
             cursor = span.end
         pieces.append(text[cursor:])
@@ -177,7 +189,9 @@ class BoundMarkdown:
                 raise MarkdownAnalysisError("unplanned_image")
             input_id = self.images.pop(target)
             if input_id not in self.paths:
-                self.paths[input_id] = _raster(self.refs[input_id], self.staging, self.check)
+                self.paths[input_id], reduced = _raster(self.refs[input_id], self.staging, self.check)
+                if reduced:
+                    self.animated_inputs.add(input_id)
             path = self.paths[input_id]
         self.authorized[path.replace("\\", "/")] = path
         return path

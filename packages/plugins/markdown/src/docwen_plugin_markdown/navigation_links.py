@@ -166,7 +166,10 @@ class DocxNavigationLinks:
         def visit(items: list[dict[str, Any]]) -> bool:
             contains_authored_image = False
             for node in items:
-                children_contain_image = visit(node.get("children", []))
+                if "_document_semantics_table" in node:
+                    children_contain_image = visit(node["_document_semantics_table"]["anchors"])
+                else:
+                    children_contain_image = visit(node.get("children", []))
                 contains_authored_image |= children_contain_image
                 if node.get("type") == "heading":
                     segment = node.get("_docwen_navigation_segment", "")

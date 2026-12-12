@@ -210,9 +210,9 @@ def analyze_document_semantics(
 def annotate_table_semantics(
     ast_nodes: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[SemanticDiagnostic]]:
-    """Annotate only shared table roles/merges without interpreting other semantics."""
+    """Annotate the owned parser tree in place, returning the retained blocks."""
 
-    ast = copy.deepcopy(ast_nodes)
+    ast = ast_nodes
     diagnostics: list[SemanticDiagnostic] = []
     removed: set[int] = set()
     _annotate_tables(ast, diagnostics, removed)

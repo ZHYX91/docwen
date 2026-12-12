@@ -89,6 +89,7 @@ from docwen_plugin_markdown.to_docx.sections import SectionBreakContext
 if TYPE_CHECKING:
     from docwen_core.docx_resolved_numbering import ResolvedNumberingDocxSession
     from docwen_core.docx_semantics_v3 import DocxSemanticsV3Session
+    from docwen_plugin_markdown.to_docx.content import MarkdownContent
     from docwen_plugin_markdown.to_docx.managed_styles import ManagedStyleBindings
 
 logger = logging.getLogger(__name__)
@@ -446,6 +447,10 @@ class MdToDocxRenderer:
         return self._list_numbering
 
     # ── Main entry point ─────────────────────────────────────────────────
+
+    def render_content(self, content: MarkdownContent) -> list:
+        """Use the neutral tree for block order, list ownership, inline runs and grid anchors."""
+        return self.render(content.word_blocks())
 
     def render(self, ast_nodes: list[dict[str, Any]]) -> list:
         """Walk the mistune AST and return a list of Paragraph objects.

@@ -318,6 +318,7 @@ def _render_resolved_v4_docx(
         punctuation=_request_heading_merge_punctuation({}, context.config),
     )
     render_ast, note_ctx = extract_notes_from_ast(raw_ast)
+    del raw_ast
     render_ast, table_diagnostics = annotate_table_semantics(render_ast)
     table_errors = [item for item in table_diagnostics if item.level == "error"]
     if table_errors:
@@ -410,7 +411,19 @@ def _render_resolved_v4_docx(
         code_background_color=str(code_background_color),
     )
     context.progress.report_progress(55.0, "Rendering resolved v4 AST")
-    rendered = renderer.render(render_ast)
+    from collections import defaultdict, deque
+
+    from docwen_core.models.semantic_document import SemanticMarkdownSource
+    from docwen_plugin_markdown.to_docx.content import freeze_markdown
+
+    origins: dict[str, deque[SemanticMarkdownSource]] = defaultdict(deque)
+    for url, item in zip(projection.expected_image_urls, prepared.port.document.resource_occurrences, strict=True):
+        origins[url].append(
+            SemanticMarkdownSource("neutral_document", prepared.port.source_sha256, item.source_start, item.source_end)
+        )
+    content_tree = freeze_markdown(render_ast, resolved=origins, check=context.cancellation.check)
+    del render_ast
+    rendered = renderer.render_content(content_tree)
     fill_template(
         doc=doc,
         yaml_dict=template_yaml,

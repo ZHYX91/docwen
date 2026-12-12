@@ -19,6 +19,7 @@ from docwen_core.links import (
     split_markdown_block_segments,
     split_markdown_inline_segments,
 )
+from docwen_core.models.semantic_document import SemanticMarkdownSource
 
 # ── Wiki link patterns ───────────────────────────────────────────────────
 
@@ -146,7 +147,12 @@ def _replace_image_placeholders(
     return placeholder_re.sub(replace, text)
 
 
-def restore_authored_image_nodes(nodes: list[dict[str, Any]], image_sources: Mapping[str, tuple[str, str]]) -> None:
+def restore_authored_image_nodes(
+    nodes: list[dict[str, Any]],
+    image_sources: Mapping[str, tuple[str, str]],
+    *,
+    origins: Mapping[str, SemanticMarkdownSource] | None = None,
+) -> None:
     """Keep renderer image attributes separate from the authored spelling used by keep mode."""
     if not image_sources:
         return
@@ -157,8 +163,10 @@ def restore_authored_image_nodes(nodes: list[dict[str, Any]], image_sources: Map
             source = image_sources.get(unquote(source_token)) if separator else None
             if source is not None:
                 node["_docwen_authored_inline"] = source[0]
+                if origins and unquote(source_token) in origins:
+                    node["_markdown_source"] = origins[unquote(source_token)]
                 attrs["url"] = path
-        restore_authored_image_nodes(node.get("children", []), image_sources)
+        restore_authored_image_nodes(node.get("children", []), image_sources, origins=origins)
 
 
 def _parse_image_placeholder_payload(
