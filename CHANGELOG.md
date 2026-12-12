@@ -5,6 +5,9 @@
 
 ## Unreleased / 未发布
 
+- Keep batch file status text fully visible when cards wrap in narrow layouts.
+- 批量文件卡片在窄布局中换行时，完整显示状态文字。
+
 ## 0.24.2
 
 - Read long vertically merged Word tables without recursive lookup during conversion, proofreading, and official-document extraction.
