@@ -112,7 +112,11 @@ function fieldsFor(capability: Capability): Fields | undefined {
 export function validateDefaults(capability: Capability, defaults: JsonObject): void {
   const id = capability.capability_id;
   const fields = fieldsFor(capability);
-  const scheme = id === "transform.markdown.heading_numbering" || fields === gongwen;
+  // Through Core 0.23.1 document import declared these three defaults together.
+  // Later catalogs inherit the user's numbering policy instead.
+  const legacyNumbering = fields === documents &&
+    ["remove_numbering", "add_numbering", "numbering_scheme"].every(key => Object.hasOwn(defaults, key));
+  const scheme = legacyNumbering || id === "transform.markdown.heading_numbering" || fields === gongwen;
   const values: JsonObject = {
     heading_merge_mode: "punct_required", ocr_language: "auto", image_mode: "file",
     image_link_style: fields === gongwen ? "markdown_embed" : "wiki_embed",

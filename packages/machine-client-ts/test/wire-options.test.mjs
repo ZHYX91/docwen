@@ -107,3 +107,26 @@ test("remote defaults cannot activate an omitted option or replace a documented 
     assert.throws(() => plan(cap, {}, { ...defaults, [key]: value }));
   }
 });
+
+test("Core 0.17.0 through 0.23.1 declare a complete numbering policy on DOCX import", () => {
+  const policy = { remove_numbering: true, add_numbering: false, numbering_scheme: "gongwen_standard" };
+  const cap = {
+    ...validate, capability_id: "convert.docx.to_markdown", operation: "convert",
+    options_schema: { type: "object", additionalProperties: false, properties: Object.fromEntries(
+      Object.entries(policy).map(([key, value]) => [key, { type: typeof value, default: value }]),
+    ) },
+  };
+  plan(cap, {}, policy);
+  plan(cap, { add_numbering: true }, { ...policy, add_numbering: true });
+  for (const [key, value] of Object.entries(policy)) {
+    const changed = structuredClone(cap);
+    const rule = changed.options_schema.properties[key];
+    rule.default = typeof value === "boolean" ? !value : "other";
+    assert.throws(() => plan(changed));
+    delete rule.default;
+    assert.throws(() => plan(changed));
+  }
+  for (const rule of Object.values(cap.options_schema.properties)) delete rule.default;
+  plan(cap, {}, {});
+  assert.throws(() => plan(cap, {}, policy));
+});
