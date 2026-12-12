@@ -3375,15 +3375,12 @@ def _run_machine_protocol_smoke_impl(
         task_plan_id = task_plan_result.get("plan_id")
         if not isinstance(task_plan_id, str):
             raise RuntimeError(f"packaged_machine_protocol_additional_plan_invalid:{task_plan}")
-        if (
-            capability_id in {"convert.markdown.to_docx", "convert.docx.to_markdown"}
-            and task_plan_result.get("limitations") != expected_semantic_limitations
-        ):
+        # The catalog above is checked against the complete route-specific
+        # expectations, including optional OCR and format limitations.
+        if task_plan_result.get("limitations") != capability_by_id[capability_id]["limitations"]:
+            if capability_id in physical_capability_ids:
+                raise RuntimeError(f"packaged_physical_page_plan_limitations_mismatch:{task_plan}")
             raise RuntimeError(f"packaged_machine_protocol_additional_plan_limitations_mismatch:{task_plan}")
-        if capability_id in physical_capability_ids and task_plan_result.get("limitations") != list(
-            MACHINE_PHYSICAL_PAGE_LIMITATIONS
-        ):
-            raise RuntimeError(f"packaged_physical_page_plan_limitations_mismatch:{task_plan}")
         task_acceptance = exchange(
             {
                 "jsonrpc": "2.0",
