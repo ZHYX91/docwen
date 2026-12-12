@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
+import tempfile
 import threading
 from collections.abc import Mapping, MutableMapping
 from copy import deepcopy
@@ -429,6 +430,40 @@ class DocWenConfig:
         return deepcopy(value)
 
 
+def _save_migration_originals(root: Path, originals: dict[Path, _UserFilePreimage]) -> None:
+    """Keep plain, verified recovery files separate from the live journal."""
+    recovery = Path(tempfile.mkdtemp(prefix="before-preferences-v1-", dir=root))
+    for path, original in originals.items():
+        if path.parent != root or original.symlink_target is not None:
+            raise OSError("Migration requires regular preferences in the selected profile")
+        destination = recovery / path.name
+        if original.content is None:
+            destination = destination.with_suffix(".toml.absent")
+        data = original.content or b""
+        atomic_write_bytes(destination, data)
+        if destination.read_bytes() != data:
+            raise OSError("Could not verify preference recovery copy")
+    atomic_write_bytes(recovery / "complete", b"1\n")
+
+
+def _migration_patch(before: dict[str, Any], after: dict[str, Any]) -> Any:
+    """Edit only changed keys so unrelated TOML formatting and comments survive."""
+
+    def patch(doc: Any) -> None:
+        if doc.unwrap() != before:
+            raise OSError("User preferences changed during migration")
+        for key in before.keys() - after.keys():
+            del doc[key]
+        for key, value in after.items():
+            if key not in before or before[key] != value:
+                if isinstance(value, dict) and isinstance(before.get(key), dict):
+                    _migration_patch(before[key], value)(doc[key])
+                else:
+                    doc[key] = value
+
+    return patch
+
+
 class ConfigLoader:
     """Load and manage the DocWen configuration.
 
@@ -441,7 +476,7 @@ class ConfigLoader:
     * **runtime** — in-memory overrides passed via ``runtime_overrides`` (never persisted).
 
     Effective config is ``deep_merge(base_tree, user_overrides, runtime_overrides)``.
-    ``reload()`` never writes disk and never backfills user files.
+    Reload persists only explicit migrations and quarantines invalid overrides.
 
     Parameters:
         base_dir: Path to the read-only base ``configs/`` directory.  If *None*
@@ -551,7 +586,7 @@ class ConfigLoader:
         shipped_tree: dict[str, Any] = {}
         legacy_output_locale: str | None = None
         heading_cleanup_recovery_backup: str | None = None
-        pending_heading_migration: tuple[Path, dict[str, Any]] | None = None
+        migrations: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         for spec in CONFIG_FILES:
             base_path = self._base_dir / spec.rel_path
             user_path = self._user_dir / spec.rel_path
@@ -574,11 +609,7 @@ class ConfigLoader:
                 file_data = _merge_file_layers(spec, base_data, migrated)
                 file_data = validate_config_file(spec.rel_path, file_data, base_data)
                 if migrated != user_data:
-                    # Only persist a validated sparse user layer; never backfill defaults.
-                    if spec.rel_path == "text.toml":
-                        pending_heading_migration = (user_path, migrated)
-                    else:
-                        write_toml_file(user_path, migrated)
+                    migrations[spec.rel_path] = (user_data, migrated)
                 if spec.rel_path == "gui.toml":
                     from docwen_core.docx_styles import SHIPPED_STYLE_LOCALES
 
@@ -625,12 +656,25 @@ class ConfigLoader:
                 cursor = cursor[namespace_part]
             cursor[spec.namespace[-1]] = validated_file
 
-        if pending_heading_migration is not None:
-            # Invalid runtime overrides must not create or migrate user files.
-            write_toml_file(*pending_heading_migration)
+        # A nested reload validates the outer transaction. It must never
+        # write a file outside that transaction's durable before-images.
+        if migrations and getattr(_CONFIG_TRANSACTION_STATE, "operation", None) is None:
+            self._persist_migrations(migrations)
+            return  # The transaction already reloaded and published the new generation.
         self._config = merged
         self._heading_cleanup_recovery_backup = heading_cleanup_recovery_backup
         self._wire_logging()
+
+    def _persist_migrations(self, migrations: dict[str, tuple[dict[str, Any], dict[str, Any]]]) -> None:
+        paths = [self._user_dir / name for name in migrations]
+
+        def apply() -> None:
+            for name, (before, after) in migrations.items():
+                self._mutate_user_document(require_spec(name), _migration_patch(before, after))
+
+        if not self._run_user_file_transaction_process_locked(paths, apply, operation="migrate_preferences"):
+            self._config_state_trusted = False
+            raise OSError("Preference migration failed. Check the profile and recovery files.")
 
     def _wire_logging(self) -> None:
         """Wire the merged configuration to the logging subsystem.
@@ -735,6 +779,8 @@ class ConfigLoader:
         paths = tuple(dict.fromkeys(Path(path) for path in user_paths))
         try:
             preimages = {path: _capture_user_file_preimage(path) for path in paths}
+            if operation == "migrate_preferences":
+                _save_migration_originals(self._user_dir, preimages)
         except Exception as exc:
             logger.error(
                 "Configuration transaction snapshot failed: operation=%s error=%s",

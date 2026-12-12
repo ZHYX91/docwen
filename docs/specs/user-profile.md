@@ -34,3 +34,9 @@ Template files and `template-state.json` must be copied together to preserve can
 Resolving a profile does not create directories or modify the environment. An existing file where a required profile directory belongs stops startup, reports the selected path and leaves it unchanged. Unreadable configuration or template state does not cause selection of a different directory. Unwritable settings/template operations report failure at their selected component and do not fall back to another profile.
 
 If the selected file-log directory cannot be opened, file logging remains unavailable and the error is reported through console logging and runtime logging state. DocWen does not silently create a second log directory. The logging page displays an active file only when one exists, reports the failure, and does not invent a home-directory fallback.
+
+## Recovering migrated preferences
+
+DocWen validates display, output language and heading preferences together with runtime overrides before saving a migration. A private `before-preferences-v1-*` directory under the selected configuration directory holds the affected original files. A matching `.toml.absent` marker records a previously missing file. Only directories with a `complete` marker contain a full set. The transaction journal handles interrupted writes on the next launch. Copies can contain private settings. Keep them with the profile.
+
+To roll back, let any interrupted transaction finish recovery, exit all DocWen processes and back up the entire current profile, including edits made since the upgrade. Select the verified recovery set for that upgrade. Restore its TOML files to their original names and move aside only those live files listed as previously absent. Leave unrelated files alone. Start the previous version with the same profile selection and verify the restored preferences. Retain both generations until verified.
