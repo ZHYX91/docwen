@@ -436,3 +436,91 @@ def test_sparse_layout_does_not_invent_contents_for_omitted_grid_intervals() -> 
     ]
 
     assert [(a.column, a.column_span) for a in layout.anchors_for_headers(2)] == [(0, 2), (2, 1), (3, 1), (4, 13)]
+
+
+@pytest.mark.parametrize("kind", ["row", "cell"])
+@pytest.mark.parametrize("preferred", [True, False])
+def test_table_alternate_preserves_header_and_cell_coordinates(kind, preferred):
+    from copy import deepcopy
+    from io import BytesIO
+
+    from lxml import etree
+
+    from docwen_core.docx_parsing.document_semantics import extract_semantic_table_metadata
+    from docwen_core.docx_parsing.xml_ns import NS_MC
+
+    doc = Document()
+    table = doc.add_table(rows=2, cols=2)
+    for row in range(2):
+        for column in range(2):
+            table.cell(row, column).text = f"{row}{column}"
+    header = table.rows[0]._tr
+    first = table.cell(0, 0)._tc
+    header.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+    mark = OxmlElement("w:cnfStyle")
+    mark.set(qn("w:firstColumn"), "1")
+    first.get_or_add_tcPr().append(mark)
+    item = header if kind == "row" else first
+    alternate = etree.Element(f"{{{NS_MC}}}AlternateContent", nsmap={"mc": NS_MC, "other": "urn:unsupported"})
+    item.addprevious(alternate)
+    choice = etree.SubElement(alternate, f"{{{NS_MC}}}Choice", Requires="w14" if preferred else "other")
+    fallback = etree.SubElement(alternate, f"{{{NS_MC}}}Fallback")
+    selected, rejected = (choice, fallback) if preferred else (fallback, choice)
+    wrapper = etree.SubElement(selected, qn("w:sdt"))
+    etree.SubElement(wrapper, qn("w:sdtContent")).append(item)
+    extra = deepcopy(item)
+    next(extra.iter(qn("w:t"))).text = "discarded"
+    for flag in list(extra.iter(qn("w:cnfStyle"), qn("w:tblHeader"))):
+        parent = flag.getparent()
+        assert parent is not None
+        parent.remove(flag)
+    rejected.append(extra)
+    buffer = BytesIO()
+    doc.save(buffer)
+    native = Document(buffer).tables[0]._tbl
+    layout = docx_table_layout(native)
+    assert (layout.row_count, layout.column_count) == (2, 2)
+    cells = list(iter_docx_table_origin_cells(native))
+    assert [(r, c, _plain_text(cell, r, c)) for r, c, cell in cells] == [
+        (0, 0, "00"),
+        (0, 1, "01"),
+        (1, 0, "10"),
+        (1, 1, "11"),
+    ]
+    assert [a.element for a in layout.anchors] == [cell for _, _, cell in cells]
+    metadata = extract_semantic_table_metadata(native, default_first_row=False)
+    assert (metadata.header_rows, metadata.header_columns, metadata.repeat_header) == (1, 1, "always")
+
+
+@pytest.mark.parametrize("kind", ["row", "cell"])
+def test_table_property_only_alternatives_do_not_add_grid_positions(kind):
+    from lxml import etree
+
+    from docwen_core.docx_parsing.xml_ns import NS_MC
+
+    table = Document().add_table(rows=1, cols=1)
+    parent = table._tbl if kind == "row" else table.rows[0]._tr
+    alt = etree.SubElement(parent, f"{{{NS_MC}}}AlternateContent")
+    choice = etree.SubElement(alt, f"{{{NS_MC}}}Choice", Requires="w14")
+    etree.SubElement(choice, qn("w:trPr" if kind == "row" else "w:tcPr"))
+    etree.SubElement(alt, f"{{{NS_MC}}}Fallback")
+    layout = docx_table_layout(table._tbl)
+    assert (layout.row_count, layout.column_count, len(layout.anchors)) == (1, 1, 1)
+
+
+def test_unavailable_nested_table_branch_uses_complete_outer_fallback():
+    from lxml import etree
+
+    from docwen_core.docx_parsing.xml_ns import NS_MC
+
+    table = Document().add_table(rows=1, cols=1)
+    row = table.rows[0]._tr
+    alt = etree.Element(f"{{{NS_MC}}}AlternateContent", nsmap={"other": "urn:unsupported"})
+    row.addprevious(alt)
+    choice = etree.SubElement(alt, f"{{{NS_MC}}}Choice", Requires="w14")
+    nested = etree.SubElement(choice, f"{{{NS_MC}}}AlternateContent")
+    etree.SubElement(nested, f"{{{NS_MC}}}Choice", Requires="other").append(OxmlElement("w:tr"))
+    etree.SubElement(alt, f"{{{NS_MC}}}Fallback").append(row)
+    layout = docx_table_layout(table._tbl)
+    assert (layout.row_count, layout.column_count) == (1, 1)
+    assert layout.anchors[0].element is row.tc_lst[0]

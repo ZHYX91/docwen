@@ -676,3 +676,71 @@ def test_omitted_image_choice_never_substitutes_fallback_prose(tmp_path, trees, 
     assert len([item for item in nodes if isinstance(item, SemanticImage)]) == 1
     assert "visible" in output and "discarded" not in output
     assert not any(isinstance(item, SemanticText) and "discarded" in item.value for item in nodes)
+
+
+@pytest.mark.parametrize("kind", ["row", "cell"])
+@pytest.mark.parametrize("selected", ["choice", "fallback", "none"])
+def test_table_alternate_owns_image_once_at_original_coordinates(tmp_path, monkeypatch, trees, kind, selected):
+    from copy import deepcopy
+
+    from lxml import etree
+
+    from docwen_core.docx_parsing.xml_ns import NS_MC
+
+    from ._request_scoped_docx_policy_support import DocumentPlugin, _context, _markdown_from_result
+
+    png = tmp_path / "sample.png"
+    Image.new("RGB", (2, 3)).save(png)
+    doc = Document()
+    table = doc.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "first"
+    table.cell(0, 1).text = "next"
+    table.cell(1, 1).text = "last"
+    cell = table.cell(1, 0)
+    para = cell.paragraphs[0]
+    para.add_run("chosen").add_picture(str(png))
+    item = table.rows[1]._tr if kind == "row" else cell._tc
+    alt = etree.Element(f"{{{NS_MC}}}AlternateContent", nsmap={"mc": NS_MC, "other": "urn:unsupported"})
+    item.addprevious(alt)
+    choice = etree.SubElement(alt, f"{{{NS_MC}}}Choice", Requires="w14" if selected == "choice" else "other")
+    choice.append(item)
+    if selected != "none":
+        fallback = etree.SubElement(alt, f"{{{NS_MC}}}Fallback")
+        fallback.append(deepcopy(item))
+        rejected = choice if selected == "fallback" else fallback
+        next(rejected.iter(qn("a:blip"))).set(qn("r:embed"), "rIdMissing")
+    path = tmp_path / "table-alternate.docx"
+    doc.save(str(path))
+    calls = []
+
+    def recognize(*args, **kwargs):
+        calls.append(1)
+        return ocr.OcrOutcome(ocr.OcrStatus.SUCCESS, text="recognized")
+
+    monkeypatch.setattr(ocr, "run_ocr_outcome", recognize)
+    result = DocumentPlugin().convert(
+        _context(
+            tmp_path,
+            path,
+            request_id="table-alt",
+            config={},
+            options={"to_md_keep_images": True, "to_md_enable_ocr": True, "ocr_placement": "main_md"},
+        )
+    )
+    if selected == "none":
+        assert not result.success and not result.artifacts and not calls
+        [loss] = [d for d in result.diagnostics if d.code == "DOCX-TABLE-ALTERNATE-UNSUPPORTED"]
+        assert "AlternateContent" in loss.location and "w:tbl" in loss.location
+        return
+    output = _markdown_from_result(result)
+    [block] = trees[0].blocks
+    assert isinstance(block, SemanticTable) and (block.row_count, block.column_count) == (2, 2)
+    [image] = [node for node in index_semantic_document(trees[0]).nodes if isinstance(node, SemanticImage)]
+    assert isinstance(image.source, SemanticDocxSource)
+    assert calls == [1] and output.count("recognized") == output.count("chosen") == 1
+    assert image.resource_id and output.count(image.resource_id) == 1
+    assert output.index("chosen") < output.index("last") < output.index("R2C1")
+    node = Document(str(path)).element
+    for position in image.source.path:
+        node = node[position]
+    assert next(node.iterancestors(f"{{{NS_MC}}}{selected.title()}")) is not None

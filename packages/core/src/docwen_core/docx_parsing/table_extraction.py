@@ -6,6 +6,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from docwen_core.docx_parsing.compatibility import ALTERNATE_CONTENT, compatible_branches
+
 if TYPE_CHECKING:
     from docwen_core.export_semantics import TableSemanticCell
 
@@ -16,9 +18,10 @@ DocxCellTextResolver = Callable[[Any, int, int], str]
 class DocxTableGeometryError(ValueError):
     """One deterministic malformed-geometry failure from a DOCX table."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, location: str = "") -> None:
         super().__init__(message)
         self.code = code
+        self.location = location
 
 
 def iter_docx_table_origin_cells(
@@ -37,10 +40,10 @@ def iter_docx_table_origin_cells(
     from docx.oxml.ns import qn
 
     active_spans: dict[int, int] = {}
-    for row_index, row in enumerate(_logical_children(tbl_element, target_tag=qn("w:tr"))):
+    for row_index, row in enumerate(logical_table_rows(tbl_element)):
         column, _after = _row_grid_offsets(row)
         next_spans: dict[int, int] = {}
-        for cell in _logical_children(row, target_tag=qn("w:tc")):
+        for cell in logical_row_cells(row):
             if check_cancelled is not None:
                 check_cancelled()
             properties = cell.find(qn("w:tcPr"))
@@ -97,7 +100,7 @@ def docx_table_layout(tbl_element: Any, *, check_cancelled: Callable[[], None] |
     """Resolve wrappers, offsets and vertical continuations before reading contents."""
     from docx.oxml.ns import qn
 
-    rows = _logical_children(tbl_element, target_tag=qn("w:tr"))
+    rows = logical_table_rows(tbl_element)
     if not rows:
         raise DocxTableGeometryError("rows_missing", "DOCX table has no rows.")
 
@@ -107,7 +110,7 @@ def docx_table_layout(tbl_element: Any, *, check_cancelled: Callable[[], None] |
     for row_index, row in enumerate(rows):
         if check_cancelled is not None:
             check_cancelled()
-        cells = _logical_children(row, target_tag=qn("w:tc"))
+        cells = logical_row_cells(row)
         if not cells:
             raise DocxTableGeometryError(
                 "cells_missing",
@@ -273,6 +276,51 @@ def markdown_table_lines(
     return lines
 
 
+def logical_table_rows(table: Any) -> list[Any]:
+    from docx.oxml.ns import qn
+
+    return _logical_children(table, target_tag=qn("w:tr"))
+
+
+def logical_row_cells(row: Any) -> list[Any]:
+    from docx.oxml.ns import qn
+
+    return _logical_children(row, target_tag=qn("w:tc"))
+
+
+def _alternate_children(element: Any, target_tag: str) -> list[Any]:
+    """Never silently compact coordinates when no representation can supply the grid."""
+    from docx.oxml.ns import qn
+
+    nested_loss = None
+    for branch in compatible_branches(element):
+        try:
+            selected = _logical_children(branch, target_tag=target_tag)
+        except DocxTableGeometryError as exc:
+            if exc.code != "alternate_unsupported":
+                raise
+            # A nested unsupported branch disqualifies this representation,
+            # but a complete outer Fallback can still supply the geometry.
+            nested_loss = exc
+            continue
+        if selected:
+            return selected
+    if nested_loss is not None:
+        raise nested_loss
+    # Property alternatives are legal siblings of physical rows/cells and
+    # require no placeholders. Unknown structural content has no provable span.
+    properties = {qn(name) for name in ("w:tblPr", "w:tblPrEx", "w:trPr", "w:tcPr", "w:tblGrid")}
+    if all(child.tag in properties for branch in element for child in branch):
+        return []
+    path = element.getroottree().getpath(element)
+    kind = "rows" if target_tag == qn("w:tr") else "cells"
+    raise DocxTableGeometryError(
+        "alternate_unsupported",
+        f"No supported representation for DOCX table {kind} at {path}.",
+        location=path,
+    )
+
+
 def _logical_children(parent: Any, *, target_tag: str) -> list[Any]:
     """Return ordered logical rows or cells through only legal OOXML wrappers."""
 
@@ -287,6 +335,8 @@ def _logical_children(parent: Any, *, target_tag: str) -> list[Any]:
         child = pending.pop()
         if child.tag == target_tag:
             logical_children.append(child)
+        elif child.tag == ALTERNATE_CONTENT:
+            logical_children.extend(_alternate_children(child, target_tag))
         elif child.tag == custom_xml_tag:
             pending.extend(reversed(list(child)))
         elif child.tag == sdt_tag:

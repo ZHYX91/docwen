@@ -426,7 +426,14 @@ class DocxToMarkdownConverter:
         except Exception as exc:
             self._discard_pending_artifacts()
             context.logger.error(f"DOCX→MD conversion failed: {exc}")
+            from docwen_core.docx_parsing.table_extraction import DocxTableGeometryError
             from docwen_core.models.result import ConversionErrorInfo
+
+            code = "DOCX2MD-PARSE-ERROR"
+            location = ""
+            if isinstance(exc, DocxTableGeometryError) and exc.code == "alternate_unsupported":
+                code = "DOCX-TABLE-ALTERNATE-UNSUPPORTED"
+                location = exc.location
 
             return ConversionResult(
                 task_id=task_id,
@@ -434,13 +441,14 @@ class DocxToMarkdownConverter:
                 error=ConversionErrorInfo(
                     error_type="conversion_failed",
                     message=str(exc),
-                    diagnostic_code="DOCX2MD-PARSE-ERROR",
+                    diagnostic_code=code,
                 ),
                 diagnostics=[
                     ConversionDiagnostic(
                         level="error",
                         message=f"Failed to parse DOCX: {exc}",
-                        code="DOCX2MD-PARSE-ERROR",
+                        code=code,
+                        location=location,
                     ),
                 ],
             )
