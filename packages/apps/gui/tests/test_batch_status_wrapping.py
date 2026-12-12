@@ -8,8 +8,8 @@ from PySide6.QtWidgets import QListWidget, QListWidgetItem
 
 from docwen_gui.i18n import t as _t
 from docwen_gui.styles.theme_manager import ThemeManager
-from docwen_gui.view_models.batch_list_vm import BatchFileEntry
-from docwen_gui.widgets.batch_list import BatchEntryItemWidget
+from docwen_gui.view_models.batch_list_vm import BatchFileEntry, BatchListViewModel
+from docwen_gui.widgets.batch_list import BatchEntryItemWidget, BatchList
 
 pytestmark = pytest.mark.gui
 
@@ -70,3 +70,55 @@ def test_wrapped_status_stays_readable_as_batch_list_resizes(qapp, qtbot, locale
         manager.apply_font_size_preset(previous_preset)
         manager.apply_theme(previous_theme)
         set_locale(previous_locale)
+
+
+@pytest.mark.parametrize("locale", ["en_US", "de_DE", "ar_SA"])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("font_size", ["default", "large"])
+def test_public_batch_rows_follow_viewport_resizing(qapp, qtbot, tmp_path, locale, theme, font_size) -> None:
+    from docwen_gui.i18n import get_locale, set_locale
+
+    manager = ThemeManager.get_instance()
+    previous_locale = get_locale()
+    previous_theme = manager.get_current_theme()
+    previous_preset = manager.get_font_size_preset()
+    previous_direction = qapp.layoutDirection()
+    set_locale(locale)
+    qapp.setLayoutDirection(Qt.LayoutDirection.RightToLeft if locale == "ar_SA" else Qt.LayoutDirection.LeftToRight)
+    manager.initialize(qapp, theme)
+    manager.apply_font_size_preset(font_size)
+    source = tmp_path / "Quarterly-report-2026.md"
+    source.write_text("# First witness\n\nActual Markdown input.\n", encoding="utf-8")
+    view_model = BatchListViewModel()
+    widget = BatchList(view_model=view_model)
+    qtbot.addWidget(widget)
+
+    def fits() -> None:
+        cards = widget.findChildren(BatchEntryItemWidget)
+        assert len(cards) == 1
+        card = cards[0]
+        listing = next(item for item in widget.findChildren(QListWidget) if item.isVisible())
+        assert card.width() == listing.viewport().width() - 2 * listing.spacing()
+        badge = card.info_badge
+        assert badge.isVisible()
+        assert badge.height() >= badge.heightForWidth(badge.width())
+        assert badge.mapTo(card, badge.rect().topLeft()).x() >= 0
+        assert badge.mapTo(card, badge.rect().bottomRight()).x() < card.width()
+        assert _t("components.file_drop.status.failed") in badge.text()
+
+    try:
+        added, rejected = view_model.add_files([str(source)])
+        assert added == [str(source)] and rejected == []
+        assert view_model.set_file_status(str(source), "failed", error_count=3)
+        widget.resize(900, 550)
+        widget.show()
+        qtbot.waitUntil(fits)
+        for width in (600, 520, 900):
+            widget.resize(width, 550)
+            qtbot.waitUntil(fits)
+    finally:
+        widget.close()
+        manager.apply_font_size_preset(previous_preset)
+        manager.apply_theme(previous_theme)
+        set_locale(previous_locale)
+        qapp.setLayoutDirection(previous_direction)
