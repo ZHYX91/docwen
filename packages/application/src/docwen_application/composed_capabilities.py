@@ -87,7 +87,7 @@ def composed_capability_bindings(
                     runtime_route_id=plan.final_route.id,
                     action_name=resource.action_name,
                     options_schema=options_schema,
-                    validate_options=None,  # Optimizers own their option contracts.
+                    resolve_options=None,  # Optimizers own their option contracts.
                     output_shape=replace(
                         base.output_shape, relation_types=(*base.output_shape.relation_types, "attachment_of")
                     ),

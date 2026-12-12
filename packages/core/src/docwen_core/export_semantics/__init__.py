@@ -339,6 +339,11 @@ def resolve_markdown_request_policy(context: object) -> MarkdownRequestPolicy:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+def resolve_ocr_placement(image_mode: str, placement: str) -> str:
+    """Base64 images have no separate image document for OCR text."""
+    return "main_md" if image_mode.strip().lower() == "base64" else placement
+
+
 def get_markdown_export_modes(
     kind: str,
     *,
@@ -355,9 +360,9 @@ def get_markdown_export_modes(
     """
     _ = kind
     image_extraction_mode = str(extraction_mode or semantics.image_extraction_mode)
-    resolved_ocr_placement_mode = str(ocr_placement_mode or semantics.ocr_placement_mode)
-    if image_extraction_mode.strip().lower() == "base64":
-        resolved_ocr_placement_mode = "main_md"
+    resolved_ocr_placement_mode = resolve_ocr_placement(
+        image_extraction_mode, str(ocr_placement_mode or semantics.ocr_placement_mode)
+    )
 
     return {
         "image_extraction_mode": image_extraction_mode,
@@ -644,6 +649,7 @@ __all__ = [  # noqa: RUF022
     # Resolution
     "get_markdown_export_modes",
     "resolve_markdown_request_policy",
+    "resolve_ocr_placement",
     # Utilities
     "format_image_link",
     "normalize_markdown_break_separator",

@@ -59,6 +59,7 @@ from docwen_application.conversion_contracts import (
     OutputShape,
 )
 from docwen_core.docx_styles import SHIPPED_STYLE_LOCALES
+from docwen_core.export_semantics import resolve_ocr_placement
 from docwen_core.formats import (
     CATEGORY_DOCUMENT,
     CATEGORY_IMAGE,
@@ -468,7 +469,7 @@ class CapabilityBinding:
     optimization_id: str | None = None
 
     declared_inputs: InputShape | None = None
-    validate_options: Callable[[dict[str, Any]], None] | None = None
+    resolve_options: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]] | None = None
 
     @property
     def input_shape(self) -> InputShape:
@@ -488,22 +489,27 @@ class CapabilityBinding:
         return InputShape(slots=(source,))
 
 
-def _validate_markdown_export(options: dict[str, Any]) -> None:
-    """Check caller choices before inherited placement defaults are projected."""
-    if options.get("recognize_tables") is True and not options.get("recognize_text"):
+def _resolve_markdown_export(provided: dict[str, Any], effective: dict[str, Any]) -> dict[str, Any]:
+    """Resolve inherited placement while rejecting conflicting caller choices."""
+    enabled = effective.get("recognize_text", effective.get("to_md_enable_ocr"))
+    if effective.get("recognize_tables") is True and not enabled:
         raise ConversionServiceError(
             "invalid_request",
             "option_value_invalid",
             "Table recognition requires text recognition.",
             details={"option_key": "recognize_tables"},
         )
-    if options.get("image_mode") == "base64" and options.get("ocr_placement") == "image_md":
+    if "ocr_placement" not in effective:
+        return effective
+    placement = resolve_ocr_placement(effective["image_mode"], effective["ocr_placement"])
+    if "ocr_placement" in provided and provided["ocr_placement"] != placement:
         raise ConversionServiceError(
             "invalid_request",
             "option_value_invalid",
             "Base64 images require OCR text in the primary Markdown document.",
             details={"option_key": "ocr_placement"},
         )
+    return {**effective, "ocr_placement": placement}
 
 
 _RESOLVED_INPUTS = InputShape(
@@ -571,7 +577,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_DOCX_TO_MARKDOWN_OPTIONS,
-        validate_options=_validate_markdown_export,
+        resolve_options=_resolve_markdown_export,
         limitations=_DOCUMENT_SEMANTICS_MACHINE_LIMITATIONS,
     ),
     CapabilityBinding(
@@ -585,7 +591,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_MARKUP_TO_MARKDOWN_OPTIONS,
-        validate_options=_validate_markdown_export,
+        resolve_options=_resolve_markdown_export,
     ),
     CapabilityBinding(
         capability_id=ENEX_TO_MARKDOWN_CAPABILITY_ID,
@@ -598,7 +604,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_MARKUP_TO_MARKDOWN_OPTIONS,
-        validate_options=_validate_markdown_export,
+        resolve_options=_resolve_markdown_export,
     ),
     CapabilityBinding(
         capability_id=PDF_TO_MARKDOWN_CAPABILITY_ID,
@@ -611,6 +617,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_PHYSICAL_PAGE_OCR_SHAPE,
         bundle_profile="physical_page_ocr",
         options_schema=_FIXED_LAYOUT_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
         limitations=_PHYSICAL_PAGE_OCR_LIMITATIONS,
     ),
     CapabilityBinding(
@@ -624,6 +631,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_PHYSICAL_PAGE_OCR_SHAPE,
         bundle_profile="physical_page_ocr",
         options_schema=_FIXED_LAYOUT_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
         limitations=_PHYSICAL_PAGE_OCR_LIMITATIONS,
     ),
     CapabilityBinding(
@@ -637,6 +645,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_PHYSICAL_PAGE_OCR_SHAPE,
         bundle_profile="physical_page_ocr",
         options_schema=_FIXED_LAYOUT_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
         limitations=_PHYSICAL_PAGE_OCR_LIMITATIONS,
     ),
     CapabilityBinding(
@@ -661,6 +670,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_XLSX_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
     ),
     CapabilityBinding(
         capability_id=PDF_TO_PNG_CAPABILITY_ID,
@@ -744,6 +754,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_PHYSICAL_PAGE_OCR_SHAPE,
         bundle_profile="physical_page_ocr",
         options_schema=_TIFF_TO_MARKDOWN_OPTIONS,
+        resolve_options=_resolve_markdown_export,
         limitations=_PHYSICAL_PAGE_OCR_LIMITATIONS,
         dependency_ids=("python.pillow", "python.rapidocr"),
         project_runtime_limitations=False,

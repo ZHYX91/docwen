@@ -57,10 +57,8 @@ def resolve_conversion_options(
         if property_schema is None:
             continue
         _validate_option_value(key, value, property_schema)
-    if binding.validate_options is not None:
-        # An omitted placement follows the export policy (Base64 always inlines text).
-        # Only an explicit, contradictory placement is a caller error.
-        binding.validate_options(provided)
+    if binding.resolve_options is not None:
+        effective = binding.resolve_options(provided, effective)
     return deepcopy(effective)
 
 
