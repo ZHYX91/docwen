@@ -107,11 +107,12 @@ function fieldsFor(capability: Capability): Fields | undefined {
   return gongwen;
 }
 
-// A default supplied by the peer must not turn an inherited setting into
-// an explicit request. Older catalogs may omit optional declarations.
-export function validateDefaults(capability: Capability, defaults: JsonObject): void {
+// Required fields and defaults affect every plan. Unknown optional fields
+// can be ignored until the caller actually supplies them.
+export function validateOptionDeclarations(capability: Capability, required: readonly string[], defaults: JsonObject): void {
   const id = capability.capability_id;
   const fields = fieldsFor(capability);
+  for (const key of required) check(fields && Object.hasOwn(fields, key));
   // Through Core 0.23.1 document import declared these three defaults together.
   // Later catalogs inherit the user's numbering policy instead.
   const legacyNumbering = fields === documents &&

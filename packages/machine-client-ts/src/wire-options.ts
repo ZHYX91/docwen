@@ -1,4 +1,4 @@
-import { validateContractOptions, validateDefaults, validateProofreading } from "./wire-contracts.js";
+import { validateContractOptions, validateOptionDeclarations, validateProofreading } from "./wire-contracts.js";
 import type { Capability, JsonObject, JsonValue } from "./types.js";
 import { array, check, distinct, equal, object, strings, text, uint } from "./wire-values.js";
 
@@ -160,7 +160,7 @@ export function supportedOptions(capability: Capability) {
     const value = object(property).default;
     return value === undefined ? [] : [[key, value] as const];
   }));
-  validateDefaults(capability, defaults);
+  validateOptionDeclarations(capability, strings(capability.options_schema.required ?? []), defaults);
   return { rule, defaults };
 }
 

@@ -150,6 +150,26 @@ test("new subschemas are local to the selected capability", () => {
   }
 });
 
+test("unrecognized options only block selection when required or supplied", () => {
+  const cap = structuredClone(pdf);
+  const schema = cap.options_schema;
+  schema.properties.new_required = { type: "boolean" };
+  schema.required = ["recognize_text"];
+  delete schema.properties.recognize_text.default;
+  const submit = options => plan(cap, scan.params.inputs, { recognize_text: true, ...options });
+  assert.equal(supportsCapability(cap), true);
+  submit({});
+  assert.throws(() => submit({ new_required: false }));
+
+  schema.required.push("new_required");
+  validateResult("capability/list", { capabilities: [cap, source] }, {}, "2.0");
+  for (const options of [{}, { new_required: true }, { new_required: false }]) {
+    assert.throws(() => submit(options));
+  }
+  assert.equal(supportsCapability(cap), false);
+  assert.equal(supportsCapability(source), true);
+});
+
 test("hosts can hide unsupported descriptors before offering a task", () => {
   assert.ok(supportsCapability(source));
   assert.ok(supportsCapability({ ...source, availability: "unavailable" }));
