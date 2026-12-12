@@ -1,23 +1,8 @@
-"""BatchList widget — 6-tab batch file list with status icons, filtering, sorting.
-
-Renders the batch file list UI based on BatchListViewModel state.
-Does NOT call runtime/plugins directly — all actions go through the ViewModel.
-
-Widget structure:
-  - Summary bar: filter button, summary label, move up/down, sort button
-  - FluentPivot tabs (6 categories)
-  - QStackedWidget with one ReorderableListWidget per category
-  - BatchEntryItemWidget cards for each file entry
-  - Right-click context menu on entries
-  - Ctrl+Up/Down keyboard reordering
-"""
+"""Category views with virtual batch rows and one shared file inspector."""
 
 from __future__ import annotations
 
 import contextlib
-import logging
-from collections import deque
-from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import cast as _cast
 
@@ -39,7 +24,6 @@ from PySide6.QtGui import (
     QKeyEvent,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QBoxLayout,
     QFrame,
@@ -47,10 +31,10 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
-    QListWidget,
-    QListWidgetItem,
+    QLayoutItem,
     QMenu,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QStackedWidget,
     QToolButton,
@@ -61,13 +45,16 @@ from PySide6.QtWidgets import (
 from docwen_gui.file_admission_i18n import render_file_format_notice, render_remaining_file_warnings
 from docwen_gui.font_utils import DEFAULT_FONT_SIZE, resolve_font_size_preset
 from docwen_gui.i18n import t as _t
-from docwen_gui.path_identity import path_key
 from docwen_gui.resources import set_action_icon
 from docwen_gui.styles.design_tokens import Sizing
 from docwen_gui.styles.theme_semantics import apply_theme_class
 from docwen_gui.styles.ui_scale import dp, set_metric
 from docwen_gui.widgets.value_controls import ScrollSafeComboBox
 
+from ..view_models.batch_list_vm import CATEGORY_ORDER as _CATEGORY_ORDER
+from ..view_models.batch_list_vm import format_size as _format_size
+from .batch_rows import BatchListView, status_label, status_text
+from .batch_rows import source_folder as _source_path_text
 from .elided_label import MiddleElidedLabel, safe_tooltip_text
 from .location_button import LocationButton
 from .output_file_row import OutputFileRow
@@ -77,24 +64,12 @@ from .warning_badge import WarningBadge
 if TYPE_CHECKING:
     from ..view_models.batch_list_vm import BatchFileEntry, BatchListViewModel
 
-logger = logging.getLogger(__name__)
 
 # ── Design constants ───────────────────────────────────────────────────
 
 _SPACING_XS = 4
 _SPACING_SM = 8
-_SPACING_MD = 12
-_SPACING_LG = 16
-
 _BATCH_ENTRY_COMPACT_WIDTH_THRESHOLD = 400
-_BATCH_STATUS_PULSE_ENTRY_LIMIT = 40
-
-# Constructing a card creates a substantial QWidget/layout tree.  Keep one
-# event-loop slice bounded so a large Explorer drop cannot monopolize the GUI
-# thread while every card is materialized.
-_BATCH_ENTRY_WIDGET_ATTACH_CHUNK_SIZE = 8
-
-_CATEGORY_ORDER = ["text", "spreadsheet", "document", "image", "layout", "other"]
 
 # ── SVG icon helper ────────────────────────────────────────────────────
 
@@ -127,19 +102,6 @@ def _soft_wrap_filename(file_name: str) -> str:
     return "".join(f"{char}\u200b" if char in {"-", "_"} else char for char in file_name)
 
 
-def _get_status_color(status: str) -> str:
-    """Return a semantic color name for a status."""
-    mapping = {
-        "pending": "gray",
-        "processing": "blue",
-        "completed": "green",
-        "skipped": "orange",
-        "failed": "red",
-        "cancelled": "orange",
-    }
-    return mapping.get(status, "gray")
-
-
 def _filter_option_label(filter_key: str, fallback: str) -> str:
     """Return the localized display label for a status filter."""
     if filter_key == "all":
@@ -158,57 +120,6 @@ def _sort_option_label(sort_key: str) -> str:
         "mtime": _t("components.file_drop.batch_list.sort_mtime", "Modified time"),
     }
     return labels.get(sort_key, labels["custom"])
-
-
-# ── ReorderableListWidget ──────────────────────────────────────────────
-
-
-class ReorderableListWidget(QListWidget):
-    """QListWidget subclass supporting Ctrl+Up/Down reordering."""
-
-    item_reordered = Signal()
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        if self._should_reorder_from_event(event, Qt.Key.Key_Up) and self.move_current_item_by(-1):
-            event.accept()
-            return
-        if self._should_reorder_from_event(event, Qt.Key.Key_Down) and self.move_current_item_by(1):
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-    @staticmethod
-    def _should_reorder_from_event(event: QKeyEvent, key: Qt.Key) -> bool:
-        modifiers = event.modifiers()
-        return event.key() == key and bool(modifiers & Qt.KeyboardModifier.ControlModifier)
-
-    def move_current_item_by(self, offset: int) -> bool:
-        current_item = self.currentItem()
-        if current_item is None or current_item.isHidden():
-            return False
-        visible_items = self._visible_items()
-        try:
-            current_index = visible_items.index(current_item)
-        except ValueError:
-            return False
-
-        target_index = current_index + offset
-        if target_index < 0 or target_index >= len(visible_items):
-            return False
-
-        current_row = self.row(current_item)
-        target_row = self.row(visible_items[target_index])
-        # Moving model rows preserves persistent indexes and their owned
-        # widgets. removeItemWidget schedules deletion, even after reparenting.
-        destination = target_row + (1 if target_row > current_row else 0)
-        if not self.model().moveRow(QModelIndex(), current_row, QModelIndex(), destination):
-            return False
-        self.setCurrentItem(current_item)
-        self.item_reordered.emit()
-        return True
-
-    def _visible_items(self) -> list[QListWidgetItem]:
-        return [self.item(i) for i in range(self.count()) if not self.item(i).isHidden()]
 
 
 class _InteractivePathLabel(WrappingLabel):
@@ -263,22 +174,22 @@ class WrapRowLayout(QLayout):
 
     def __init__(self, parent: QWidget | None = None, *, spacing: int = _SPACING_XS):
         super().__init__(parent)
-        self._items: list[QWidget | QLayout] = []
+        self._items: list[QLayoutItem] = []
         self.setContentsMargins(0, 0, 0, 0)
         set_metric(self, "setSpacing", spacing)
 
-    def addItem(self, item) -> None:
+    def addItem(self, item: QLayoutItem) -> None:
         self._items.append(item)
 
     def count(self) -> int:
         return len(self._items)
 
-    def itemAt(self, index: int):  # pyright: ignore[reportIncompatibleMethodOverride]
+    def itemAt(self, index: int) -> QLayoutItem | None:
         if 0 <= index < len(self._items):
             return self._items[index]
         return None
 
-    def takeAt(self, index: int):  # pyright: ignore[reportIncompatibleMethodOverride]
+    def takeAt(self, index: int) -> QLayoutItem | None:
         if 0 <= index < len(self._items):
             return self._items.pop(index)
         return None
@@ -318,6 +229,8 @@ class WrapRowLayout(QLayout):
         spacing = self.spacing()
 
         for item in self._items:
+            if item.isEmpty():
+                continue
             hint = item.sizeHint()
             width = min(hint.width(), max(0, effective_rect.width()))
             height = item.heightForWidth(width) if item.hasHeightForWidth() else hint.height()
@@ -350,11 +263,11 @@ class BatchEntryItemWidget(QWidget):
          - path_row: source directory (always visible, middle-elided)
          - detail_row: detail text (visible on selected/current/hovered)
          - output_row: primary output, count badge, and location action
-      4. actions_row: primary/retry/remove buttons
+      4. actions_row: primary/reset/remove buttons
 
     Visibility rules (matches old behavior):
       - detail_row: visible when (selected OR current OR hovered) AND has content
-      - retry_button/remove_button: visible when hovered and applicable
+      - reset_button/remove_button: visible when hovered and applicable
       - actions_row: visible when any action button is visible
       - body_section: visible while the source path or detail row is visible
     """
@@ -371,8 +284,6 @@ class BatchEntryItemWidget(QWidget):
         super().__init__(parent)
         self._entry = entry
         self._sequence_number: int | None = None
-        self._list_widget: QListWidget | None = None
-        self._list_item: QListWidgetItem | None = None
         self._is_hovered = False
         self._is_selected = False
         self._is_current = False
@@ -383,7 +294,7 @@ class BatchEntryItemWidget(QWidget):
         self._typography_layout_timer.setSingleShot(True)
         self._typography_layout_timer.timeout.connect(self._sync_typography_layout)
         self._secondary_action_visibility: dict[str, bool] = {
-            "retry": False,
+            "reset": False,
             "remove": False,
         }
 
@@ -423,6 +334,7 @@ class BatchEntryItemWidget(QWidget):
             self._entry.file_path,
             header_row,
         )
+        self.name_label.setTextFormat(Qt.TextFormat.PlainText)
         self.name_label.setObjectName("batchEntryName")
         self.name_label.setStyleSheet("font-weight: bold;")
         self.name_label.setWordWrap(True)
@@ -435,6 +347,7 @@ class BatchEntryItemWidget(QWidget):
 
         self.info_badge = QLabel(header_row)
         self.info_badge.setObjectName("batchInfoBadge")
+        self.info_badge.setTextFormat(Qt.TextFormat.PlainText)
         self.info_badge.setWordWrap(True)
         self._header_layout.addWidget(self.info_badge, 0, 2, Qt.AlignmentFlag.AlignTop)
 
@@ -491,24 +404,24 @@ class BatchEntryItemWidget(QWidget):
         # ── Actions row ────────────────────────────────────────────
         self.actions_row = QWidget(self)
         self.actions_row.setObjectName("batchActionsRow")
-        actions_layout = QHBoxLayout(self.actions_row)
+        actions_layout = WrapRowLayout(self.actions_row)
         set_metric(actions_layout, "setContentsMargins", 0, _SPACING_XS, 0, 0)
         set_metric(actions_layout, "setSpacing", _SPACING_XS)
         self.primary_action_button = QPushButton(self.actions_row)
-        self.retry_button = QPushButton(self.actions_row)
+        self.reset_button = QPushButton(self.actions_row)
         self.remove_button = QPushButton(self.actions_row)
         set_action_icon(self.primary_action_button, "info.svg")
-        set_action_icon(self.retry_button, "refresh.svg")
+        set_action_icon(self.reset_button, "refresh.svg")
         set_action_icon(self.remove_button, "delete.svg")
         self.primary_action_button.clicked.connect(self._emit_primary_action)
-        self.retry_button.clicked.connect(lambda: self.action_requested.emit("retry_failed", self._entry.file_path))
+        self.reset_button.clicked.connect(lambda: self.action_requested.emit("reset_failed", self._entry.file_path))
         self.remove_button.clicked.connect(lambda: self.action_requested.emit("remove_entry", self._entry.file_path))
-        for btn in (self.primary_action_button, self.retry_button, self.remove_button):
+        for btn in (self.primary_action_button, self.reset_button, self.remove_button):
             set_metric(btn, "setMinimumWidth", Sizing.BUTTON_MIN_WIDTH)
             set_metric(btn, "setMinimumHeight", Sizing.CONTROL_HEIGHT)
             actions_layout.addWidget(btn)
-        actions_layout.addStretch(1)
         root.addWidget(self.actions_row)
+        root.addStretch(1)
 
     @staticmethod
     def _create_body_row(
@@ -532,6 +445,7 @@ class BatchEntryItemWidget(QWidget):
         value = MiddleElidedLabel(value_text, row) if elide_middle else WrappingLabel(value_text, row)
         value.setObjectName(value_object_name)
         if not elide_middle:
+            value.setTextFormat(Qt.TextFormat.PlainText)
             value.setWordWrap(True)
         row_layout.addWidget(value, stretch=1, alignment=alignment)
         return row
@@ -551,23 +465,13 @@ class BatchEntryItemWidget(QWidget):
         self.name_label.setAccessibleDescription(source_description)
 
         # Info badge
-        size_str = _format_size(entry.size_bytes)
-        status_label = _t(f"components.file_drop.status.{entry.status}", entry.status.title())
-        badge_text = f"{entry.detected_format.upper()} · {size_str} · {status_label}"
-        if entry.error_count > 0:
-            if entry.status == "failed":
-                badge_text += " · " + _t(
-                    "components.file_drop.batch_list.error_count", "Errors: {count}", count=entry.error_count
-                )
-            else:
-                badge_text += " · " + _t(
-                    "components.file_drop.batch_list.issue_count", "Issues: {count}", count=entry.error_count
-                )
-        self.info_badge.setText(badge_text)
+        self.info_badge.setText(
+            f"{entry.detected_format.upper()} · {_format_size(entry.size_bytes)} · {status_text(entry)}"
+        )
 
         format_notice = render_file_format_notice(entry)
         self.format_notice_badge.setText(format_notice)
-        self.format_notice_badge.setToolTip(entry.warning_message or "")
+        self.format_notice_badge.setToolTip(safe_tooltip_text(entry.warning_message or ""))
         self.format_notice_badge.setAccessibleName(format_notice)
         self.format_notice_badge.setAccessibleDescription(entry.warning_message or format_notice)
         self.format_notice_badge.setVisible(bool(format_notice))
@@ -606,9 +510,9 @@ class BatchEntryItemWidget(QWidget):
             self.status_button.setText("")
             self.status_button.setIcon(icon)
             self.status_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-            status_text = _t(f"components.file_drop.status.{entry.status}", entry.status.title())
-            self.status_button.setAccessibleName(status_text)
-            self.status_button.setToolTip(status_text)
+            label = status_label(entry)
+            self.status_button.setAccessibleName(label)
+            self.status_button.setToolTip(label)
         action = self._status_action()
         if action:
             hint = _t("file_locations.output") if action == "open_output_location" else _t("activity.details")
@@ -714,17 +618,17 @@ class BatchEntryItemWidget(QWidget):
             self.primary_action_button.hide()
             self._primary_action_key = None
 
-        # Retry button
+        # Only the list state is reset. The task guide owns actual retries.
         if status == "failed":
             self._set_button(
-                self.retry_button,
-                _t("components.file_drop.batch_list.retry_selected_failed"),
+                self.reset_button,
+                _t("components.file_drop.batch_list.reset_to_pending"),
                 True,
             )
-            self._secondary_action_visibility["retry"] = True
+            self._secondary_action_visibility["reset"] = True
         else:
-            self.retry_button.hide()
-            self._secondary_action_visibility["retry"] = False
+            self.reset_button.hide()
+            self._secondary_action_visibility["reset"] = False
 
         # Remove button - always present but conditionally visible
         self._set_button(
@@ -814,13 +718,13 @@ class BatchEntryItemWidget(QWidget):
         - path_row: always visible when a source directory is available
         - detail_row: visible when (selected OR current OR hovered) AND has content
         - output_row: visible for completed or retained failed outputs
-        - retry_button: visible when hovered/selected/current and applicable
+        - reset_button: visible when hovered/selected/current and applicable
         - remove_button: visible when hovered/selected/current and applicable
         - actions_row: visible when any action button is visible
         - body_section: visible while the source path or detail row is visible
         """
         expanded = self._is_selected or self._is_current or self._is_hovered
-        self.badge_strip.setVisible(True)
+        self.badge_strip.setVisible(not self.format_notice_badge.isHidden())
         self.info_badge.setVisible(True)
         path_label = self._get_row_value_widget(self.path_row)
         if isinstance(path_label, MiddleElidedLabel):
@@ -835,10 +739,10 @@ class BatchEntryItemWidget(QWidget):
         if isinstance(detail_label, WrappingLabel) and expanded and has_detail:
             detail_label.sync_wrapped_height()
         self.output_row.setVisible(bool(self._entry.output_path) and self._entry.status in {"completed", "failed"})
-        self.retry_button.setVisible(expanded and self._secondary_action_visibility.get("retry", False))
+        self.reset_button.setVisible(expanded and self._secondary_action_visibility.get("reset", False))
         self.remove_button.setVisible(expanded and self._secondary_action_visibility.get("remove", False))
         any_visible = any(
-            btn.isVisible() for btn in (self.primary_action_button, self.retry_button, self.remove_button)
+            not btn.isHidden() for btn in (self.primary_action_button, self.reset_button, self.remove_button)
         )
         self.actions_row.setVisible(any_visible)
         self.body_section.setVisible(has_path or not self.detail_row.isHidden() or not self.output_row.isHidden())
@@ -865,64 +769,12 @@ class BatchEntryItemWidget(QWidget):
 
     # ── List item binding ──────────────────────────────────────────────
 
-    def bind_list_item(self, list_widget: QListWidget, item: QListWidgetItem) -> None:
-        if self._list_widget is not None:
-            self._list_widget.viewport().removeEventFilter(self)
-        self._list_widget = list_widget
-        self._list_item = item
-        list_widget.viewport().installEventFilter(self)
-        self._sync_item_size_hint()
-
     def _sync_item_size_hint(self) -> None:
-        if self._list_item is None:
-            return
-        try:
-            import shiboken6
-
-            if not shiboken6.isValid(self._list_item):
-                return
-        except ImportError:
-            pass
-        viewport = self._list_widget.viewport() if self._list_widget is not None else None
-        width = viewport.width() if viewport is not None else self.width()
         layout = self.layout()
-        if width > 0 and layout is not None:
-            item_spacing = self._list_widget.spacing() if self._list_widget is not None else 0
-            hint_height = max(
-                layout.totalHeightForWidth(max(1, width - 2 * item_spacing)),
-                layout.minimumSize().height(),
-            )
-            if hint_height > 0:
-                try:
-                    hint = QSize(max(1, width - 2 * item_spacing), hint_height)
-                    if self._list_item.sizeHint() == hint:
-                        return
-                    self._list_item.setSizeHint(hint)
-                except RuntimeError:
-                    return
-                if self._list_widget is not None:
-                    # Resize callbacks update sibling cards too. Let Qt
-                    # coalesce their hints after this stack has unwound.
-                    self._list_widget.scheduleDelayedItemsLayout()
-                return
-        try:
-            self._list_item.setSizeHint(self.sizeHint())
-            if self._list_widget is not None:
-                self._list_widget.scheduleDelayedItemsLayout()
-        except RuntimeError:
-            return
-
-    def eventFilter(self, watched, event) -> bool:
-        if (
-            self._list_widget is not None
-            and watched is self._list_widget.viewport()
-            and event.type() == QEvent.Type.Resize
-        ):
-            # The explicit item width can keep Qt from resizing the card when
-            # only its viewport changes. Recompute from that owning viewport;
-            # share the existing timer with typography and layout requests.
-            self._typography_layout_timer.start(0)
-        return super().eventFilter(watched, event)
+        if layout is not None and self.width() > 0:
+            height = max(layout.minimumSize().height(), layout.totalHeightForWidth(self.width()))
+            if self.minimumHeight() != height:
+                self.setMinimumHeight(height)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -984,29 +836,6 @@ class BatchEntryItemWidget(QWidget):
         self.updateGeometry()
 
 
-# ── Helper functions ───────────────────────────────────────────────────
-
-
-def _format_size(size_bytes: int) -> str:
-    value = float(max(0, size_bytes))
-    units = ["B", "KB", "MB", "GB"]
-    for unit in units:
-        if value < 1024 or unit == units[-1]:
-            if unit == "B":
-                return f"{int(value)} {unit}"
-            return f"{value:.1f} {unit}"
-        value /= 1024.0
-    return f"{int(size_bytes)} B"
-
-
-def _source_path_text(file_path: str) -> str:
-    path = Path(file_path)
-    parent_text = str(path.parent)
-    if parent_text in {"", "."}:
-        return file_path
-    return parent_text
-
-
 # ── BatchList main widget ──────────────────────────────────────────────
 
 
@@ -1030,19 +859,15 @@ class BatchList(QWidget):
     ) -> None:
         super().__init__(parent)
         self._vm = view_model
-        self._tabs: dict[str, ReorderableListWidget] = {}
-        self._items_by_path: dict[str, tuple[QListWidget, QListWidgetItem]] = {}
+        self._tabs: dict[str, BatchListView] = {}
+        self._details: BatchEntryItemWidget | None = None
+        self._shown_file: str | None = None
         self._pivot_items: dict[str, QWidget] = {}
         self._pivot_compact_mode = False
         self._category_reflow_timer = QTimer(self)
         self._category_reflow_timer.setSingleShot(True)
         self._category_reflow_timer.timeout.connect(self._refresh_pivot_labels)
         self._suspend_selection_sync = False
-        self._suspend_tab_selection_sync = False
-        self._pending_entry_widget_attachments: deque[tuple[QListWidget, QListWidgetItem, BatchFileEntry]] = deque()
-        self._entry_widget_attach_timer = QTimer(self)
-        self._entry_widget_attach_timer.setSingleShot(True)
-        self._entry_widget_attach_timer.timeout.connect(self._attach_pending_entry_widgets)
 
         self.setObjectName("batchListSurface")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -1107,28 +932,31 @@ class BatchList(QWidget):
         self._category_selector.hide()
         tabs_layout.addWidget(self._category_selector)
         self.tabs_frame.installEventFilter(self)
-        tabs_layout.addWidget(self.category_stack, 1)
+        tabs_layout.addWidget(self.category_stack, 3)
+        self.inspector = QScrollArea(self.tabs_frame)
+        self.inspector.setObjectName("batchInspector")
+        self.inspector.setFrameShape(QFrame.Shape.NoFrame)
+        self.inspector.setWidgetResizable(True)
+        self.inspector.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.inspector.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.inspector.hide()
+        tabs_layout.addWidget(self.inspector, 2)
 
         layout.addWidget(self.tabs_frame, 1)
 
         # Build 6 category tabs
         for category in _CATEGORY_ORDER:
-            list_widget = ReorderableListWidget(self.category_stack)
-            list_widget.setObjectName("batchListWidget")
-            list_widget.setProperty("batchCategory", category)
-            list_widget.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-            list_widget.setAlternatingRowColors(True)
-            list_widget.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-            list_widget.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            list_widget.setFrameShape(QFrame.Shape.NoFrame)
-            set_metric(list_widget, "setSpacing", _SPACING_XS)
-            list_widget.itemSelectionChanged.connect(self._handle_selection_changed)
-            list_widget.currentItemChanged.connect(self._handle_current_item_changed)
-            list_widget.item_reordered.connect(self._handle_manual_reorder)
+            list_widget = BatchListView(category, self.category_stack)
+            list_widget.setAccessibleName(self._category_tab_label(category, 0))
+            list_widget.selectionModel().currentChanged.connect(self._handle_selection_changed)
+            list_widget.move_requested.connect(self._move_current_item)
+            list_widget.remove_requested.connect(self.remove_selection)
+            list_widget.activated.connect(self._activate_entry)
             list_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             list_widget.customContextMenuRequested.connect(
                 lambda pos, cat=category: self._show_item_context_menu(cat, pos)
             )
+            list_widget.menu_requested.connect(lambda cat=category: self._show_keyboard_menu(cat))
             self._tabs[category] = list_widget
             self.category_stack.addWidget(list_widget)
 
@@ -1224,152 +1052,78 @@ class BatchList(QWidget):
     def _wire_view_model(self) -> None:
         vm = self._vm
         vm.files_added.connect(self._on_files_added)
-        vm.files_removed.connect(self._on_file_removed)
+        vm.files_removed.connect(self._on_files_removed)
         vm.files_cleared.connect(self._on_files_cleared)
         vm.status_changed.connect(self._on_status_changed)
         vm.filter_changed.connect(self._on_filter_changed)
         vm.sort_changed.connect(self._on_sort_changed)
         vm.category_order_changed.connect(self._apply_sort_for_category)
         vm.current_category_changed.connect(self._on_category_changed)
-        vm.entry_count_changed.connect(self._on_entry_count_changed)
+        vm.reorder_requested.connect(self._apply_sort_for_category)
         vm.pulse_requested.connect(self._on_pulse_requested)
 
     def _sync_existing_entries(self) -> None:
-        """Render ViewModel entries that were added before widget construction."""
-        existing = self._vm.get_files()
-        if existing:
-            self._on_files_added(existing, [])
-        self._on_filter_changed(self._vm.active_filter)
-        self._on_sort_changed(self._vm.sort_key, self._vm.sort_ascending)
-        self._refresh_titles()
-        self._update_reorder_buttons()
+        self._rebuild()
         self._refresh_filter_button()
+        self._refresh_sort_button()
 
-    def _on_files_added(self, added: list[str], _failed: list[tuple[str, str]]) -> None:
-        affected_categories: set[str] = set()
-        for file_path in added:
-            entry = self._vm.get_file_entry(file_path)
-            if entry is None:
-                continue
-            category = self._vm.get_file_display_category(file_path)
-            if category not in self._tabs:
-                category = "other"
-            list_widget = self._tabs[category]
-            item = QListWidgetItem("")
-            item.setData(Qt.ItemDataRole.UserRole, file_path)
-            item.setData(Qt.ItemDataRole.UserRole + 1, entry)
-            list_widget.addItem(item)
-            self._items_by_path[path_key(file_path)] = (list_widget, item)
-            item.setHidden(not self._vm._entry_matches_filter(entry))
-            affected_categories.add(category)
-            self._pending_entry_widget_attachments.append((list_widget, item, entry))
-        if self._vm.sort_key != "custom":
-            for category in affected_categories:
-                self._apply_sort_for_category(category)
-        if self._pending_entry_widget_attachments and not self._entry_widget_attach_timer.isActive():
-            self._attach_pending_entry_widgets()
+    def _rebuild(self, category: str | None = None) -> None:
+        self._suspend_selection_sync = True
+        try:
+            for key in [category] if category else _CATEGORY_ORDER:
+                self._tabs[key].project(*self._vm.project_category(key))
+        finally:
+            self._suspend_selection_sync = False
         self._refresh_titles()
-        self._update_reorder_buttons()
-        self._refresh_filter_button()
+        self._handle_selection_changed()
 
-        if _failed:
+    def _on_files_added(self, added: list[str], failed: list[tuple[str, str]]) -> None:
+        if added:
+            self._rebuild()
+        if failed:
             from .batch_dialogs import show_batch_add_failed_dialog
 
-            show_batch_add_failed_dialog(self, _failed)
+            show_batch_add_failed_dialog(self, failed)
 
-    def _on_file_removed(self, file_path: str) -> None:
-        row = self._items_by_path.pop(path_key(file_path), None)
-        if row is None:
-            return
-        list_widget, item = row
-        widget = list_widget.itemWidget(item)
-        if widget is not None:
-            widget.deleteLater()
-        list_widget.takeItem(list_widget.row(item))
-        self._refresh_sequence_numbers(list_widget)
-        self._refresh_titles()
-        self._update_reorder_buttons()
+    def _on_files_removed(self, _paths: list[str]) -> None:
+        self._rebuild()
+        categories = self._present_categories()
+        if categories and self._vm.current_category not in categories:
+            self._activate_tab(categories[0])
 
     def _on_files_cleared(self) -> None:
-        self._entry_widget_attach_timer.stop()
-        self._pending_entry_widget_attachments.clear()
-        self._items_by_path.clear()
-        for list_widget in self._tabs.values():
-            list_widget.clear()
-        self._refresh_titles()
-        self._update_reorder_buttons()
-        self._refresh_filter_button()
+        self._refresh_sort_button()
+        self._rebuild()
 
-    def _on_status_changed(self, file_path: str, new_status: str) -> None:
+    def _on_status_changed(self, file_path: str, _status: str) -> None:
         entry = self._vm.get_file_entry(file_path)
-        row = self._items_by_path.get(path_key(file_path))
-        if entry is None or row is None:
+        category = self._vm.get_file_display_category(file_path)
+        if entry is None or not category:
             return
-        list_widget, item = row
-        widget = list_widget.itemWidget(item)
-        if isinstance(widget, BatchEntryItemWidget):
-            widget._apply_entry(entry)
-            widget.bind_list_item(list_widget, item)
-        self._update_widget_state(list_widget, item)
-        visible = self._vm._entry_matches_filter(entry)
-        if item.isHidden() == visible:
-            previous = self.get_current_file()
-            self._set_item_visible(list_widget, item, visible)
-            self._ensure_visible_current_item(list_widget)
-            self._refresh_titles()
-            self._update_reorder_buttons()
-            if previous != self.get_current_file():
-                self._handle_selection_changed()
-
-    @staticmethod
-    def _set_item_visible(list_widget: QListWidget, item: QListWidgetItem, visible: bool) -> None:
-        item.setHidden(not visible)
-        widget = list_widget.itemWidget(item)
-        if widget is not None:
-            widget.setVisible(visible)
+        model = self._tabs[category].projection
+        if self._vm.entry_matches_filter(entry) != (file_path in model.rows):
+            self._rebuild(category)
+            return
+        model.refresh(file_path)
+        if file_path == self.get_current_file():
+            self._refresh_details()
 
     def _on_filter_changed(self, _filter_key: str) -> None:
-        previous = self.get_current_file()
-        for list_widget in self._tabs.values():
-            for index in range(list_widget.count()):
-                item = list_widget.item(index)
-                entry = item.data(Qt.ItemDataRole.UserRole + 1)
-                from ..view_models.batch_list_vm import BatchFileEntry as BFE
-
-                if isinstance(entry, BFE):
-                    self._set_item_visible(list_widget, item, self._vm._entry_matches_filter(entry))
-            self._ensure_visible_current_item(list_widget)
-        self._refresh_titles()
-        self._update_reorder_buttons()
-        self._refresh_all_item_states()
+        self._rebuild()
         self._refresh_filter_button()
-        if previous != self.get_current_file():
-            self.selection_changed.emit(self.get_current_file())
 
     def _on_sort_changed(self, _sort_key: str, _ascending: bool) -> None:
-        for category in _CATEGORY_ORDER:
-            self._apply_sort_for_category(category)
+        self._rebuild()
         self._refresh_sort_button()
-        self._refresh_titles()
 
     def _on_category_changed(self, category: str) -> None:
-        if category not in self._tabs:
-            return
-        self._apply_active_tab(category)
-        if not self._suspend_tab_selection_sync:
+        if category in self._tabs:
+            self._apply_active_tab(category)
             self._handle_selection_changed()
 
-    def _on_entry_count_changed(self, _count: int) -> None:
-        self._refresh_summary()
-        self._refresh_pivot_labels()
-
     def _on_pulse_requested(self, file_path: str) -> None:
-        row = self._items_by_path.get(path_key(file_path))
-        if row is not None:
-            list_widget, item = row
-            widget = list_widget.itemWidget(item)
-            if isinstance(widget, BatchEntryItemWidget):
-                widget.pulse_processing_transition()
+        if self._details and self._details._entry.file_path == file_path:
+            self._details.pulse_processing_transition()
 
     # ── Tab navigation ─────────────────────────────────────────────────
 
@@ -1409,7 +1163,7 @@ class BatchList(QWidget):
         if category not in self._tabs:
             return
         list_widget = self._tabs[category]
-        if list_widget.count() > 0:
+        if list_widget.projection.rowCount() > 0:
             list_widget.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def resizeEvent(self, event) -> None:
@@ -1475,6 +1229,8 @@ class BatchList(QWidget):
         except ValueError:
             idx = 0
         offset = -1 if event.key() == Qt.Key.Key_Left else 1
+        if self.layoutDirection() == Qt.LayoutDirection.RightToLeft:
+            offset = -offset
         next_idx = max(0, min(len(categories) - 1, idx + offset))
         if next_idx == idx:
             return False
@@ -1495,135 +1251,67 @@ class BatchList(QWidget):
     def _handle_selection_changed(self) -> None:
         if self._suspend_selection_sync:
             return
-        self._refresh_all_item_states()
-        self._refresh_summary()
         self._update_reorder_buttons()
         current = self.get_current_file()
-        self.selection_changed.emit(current)
+        self._refresh_details()
+        if self._shown_file != current:
+            self._shown_file = current
+            self.selection_changed.emit(current)
 
-    def _handle_current_item_changed(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
-        if current is None or self._suspend_selection_sync:
+    def _refresh_details(self) -> None:
+        view = self._tabs[self._vm.current_category]
+        row = view.currentIndex().row()
+        if row < 0:
+            self.inspector.hide()
+            if self._details:
+                self._details.action_requested.disconnect(self._handle_entry_action)
+                self._details.hide()
+                self.inspector.takeWidget()
+                self._details.deleteLater()
+                self._details = None
             return
-        self._handle_selection_changed()
+        entry = view.projection.entries[row]
+        if self._details is None:
+            self._details = BatchEntryItemWidget(entry)
+            self._details.action_requested.connect(self._handle_entry_action)
+            self.inspector.setWidget(self._details)
+            self.inspector.show()
+        else:
+            if self._details._entry is not entry:
+                self.inspector.verticalScrollBar().setValue(0)
+                if self._details._status_badge_pulse is not None:
+                    self._details._status_badge_pulse.stop()
+                    self._details._finish_pulse()
+            self._details._apply_entry(entry)
+        self._details.set_sequence_number(row + 1)
+        self._details.set_interaction_state(selected=True, current=True)
+
+    def _activate_entry(self, index: QModelIndex) -> None:
+        if index != self._tabs[self._vm.current_category].currentIndex() or not self._details:
+            return
+        if self._details._status_action():
+            self._details._activate_status()
+        elif self._details._entry.source_location_available:
+            self.entry_action_requested.emit("open_source_location", self._details._entry.file_path)
 
     def get_current_file(self) -> str | None:
-        category = self._vm.current_category
-        if category not in self._tabs:
-            return None
-        list_widget = self._tabs[category]
-        item = list_widget.currentItem()
-        if item is not None and item.isHidden():
-            item = None
-        if item is None:
-            selected = [candidate for candidate in list_widget.selectedItems() if not candidate.isHidden()]
-            if not selected:
-                item = self._first_visible_item(list_widget)
-                if item is None:
-                    return None
-            else:
-                item = selected[0]
-        file_path = item.data(Qt.ItemDataRole.UserRole)
-        return file_path if isinstance(file_path, str) else None
+        return self._tabs[self._vm.current_category].current_path()
 
     def get_selected_files(self, category: str | None = None) -> list[str]:
-        """Get selected file paths for a category."""
-        cat = category or self._vm.current_category
-        if cat not in self._tabs:
+        view = self._tabs.get(category or self._vm.current_category)
+        if view is None:
             return []
-        list_widget = self._tabs[cat]
-        selected: list[str] = []
-        for item in list_widget.selectedItems():
-            if item.isHidden():
-                continue
-            fp = item.data(Qt.ItemDataRole.UserRole)
-            if isinstance(fp, str):
-                selected.append(fp)
-        if selected:
-            return selected
-        current = self.get_current_file()
-        return [current] if current else []
-
-    def _refresh_all_item_states(self) -> None:
-        for _category, list_widget in self._tabs.items():
-            for index in range(list_widget.count()):
-                item = list_widget.item(index)
-                self._update_widget_state(list_widget, item)
-
-    def _update_widget_state(self, list_widget: QListWidget, item: QListWidgetItem) -> None:
-        widget = list_widget.itemWidget(item)
-        if not isinstance(widget, BatchEntryItemWidget):
-            return
-        is_current_tab = self._tabs.get(self._vm.current_category) is list_widget
-        widget.set_interaction_state(
-            selected=item.isSelected(),
-            current=is_current_tab and list_widget.currentItem() is item,
-        )
-
-    @staticmethod
-    def _first_visible_item(list_widget: QListWidget) -> QListWidgetItem | None:
-        for index in range(list_widget.count()):
-            item = list_widget.item(index)
-            if not item.isHidden():
-                return item
-        return None
-
-    def _ensure_visible_current_item(self, list_widget: QListWidget) -> None:
-        current = list_widget.currentItem()
-        if current is not None and not current.isHidden():
-            return
-        fallback = self._first_visible_item(list_widget)
-        self._suspend_selection_sync = True
-        try:
-            list_widget.clearSelection()
-            if fallback is None:
-                list_widget.setCurrentRow(-1)
-                return
-            fallback.setSelected(True)
-            list_widget.setCurrentItem(fallback)
-        finally:
-            self._suspend_selection_sync = False
-
-    # ── Entry widget management ────────────────────────────────────────
-
-    def _attach_pending_entry_widgets(self) -> None:
-        """Materialize one bounded chunk of queued entry cards."""
-        self._entry_widget_attach_timer.stop()
-        attached = 0
-        while self._pending_entry_widget_attachments and attached < _BATCH_ENTRY_WIDGET_ATTACH_CHUNK_SIZE:
-            list_widget, item, entry = self._pending_entry_widget_attachments.popleft()
-            if item.listWidget() is not list_widget or list_widget.itemWidget(item) is not None:
-                continue
-            self._attach_entry_widget(list_widget, item, entry)
-            attached += 1
-        if self._pending_entry_widget_attachments:
-            self._entry_widget_attach_timer.start(0)
-
-    def _attach_entry_widget(self, list_widget: QListWidget, item: QListWidgetItem, entry: BatchFileEntry) -> None:
-        widget = BatchEntryItemWidget(entry, list_widget)
-        widget.action_requested.connect(self._handle_entry_action)
-        list_widget.setItemWidget(item, widget)
-        widget.bind_list_item(list_widget, item)
-        widget.set_sequence_number(list_widget.row(item) + 1)
-        if item.isHidden():
-            widget.hide()
-        self._update_widget_state(list_widget, item)
-
-    @staticmethod
-    def _refresh_sequence_numbers(list_widget: QListWidget) -> None:
-        """Rebind visible order markers after remove, sort, or manual reorder."""
-        for index in range(list_widget.count()):
-            item = list_widget.item(index)
-            widget = list_widget.itemWidget(item)
-            if isinstance(widget, BatchEntryItemWidget):
-                widget.set_sequence_number(index + 1)
+        current = view.current_path()
+        return view.selected_paths() or ([current] if current else [])
 
     def _handle_entry_action(self, action_key: str, file_path: str) -> None:
         """Handle an action from an entry widget."""
-        if action_key == "retry_failed":
+        if action_key == "reset_failed":
             self._vm.reset_failed_files([file_path])
             return
         if action_key == "remove_entry":
-            self._vm.remove_file(file_path)
+            if self._vm.remove_file(file_path):
+                self._focus_current_list()
             return
         # Forward to external handlers
         self.entry_action_requested.emit(action_key, file_path)
@@ -1637,7 +1325,7 @@ class BatchList(QWidget):
 
     def _present_categories(self) -> list[str]:
         # Filters change visibility, never the admitted categories or execution scope.
-        return [category for category in _CATEGORY_ORDER if self._vm.get_file_count(category) > 0]
+        return [category for category in _CATEGORY_ORDER if self._tabs[category].projection.total > 0]
 
     def _refresh_pivot_labels(self) -> None:
         categories = self._present_categories()
@@ -1645,13 +1333,15 @@ class BatchList(QWidget):
         self._category_selector.clear()
         for category in categories:
             self._category_selector.addItem(
-                self._category_tab_label(category, self._vm.get_visible_count_for_category(category)), category
+                self._category_tab_label(category, self._tabs[category].projection.rowCount()), category
             )
         self._category_selector.setCurrentIndex(self._category_selector.findData(self._vm.current_category))
         self._category_selector.blockSignals(False)
         for category, item in self._pivot_items.items():
             item.setVisible(category in categories)
         if not self._pivot_items:
+            self.category_pivot.hide()
+            self._category_selector.setVisible(len(categories) > 1)
             return
         layout = self.tabs_frame.layout()
         margins = layout.contentsMargins() if layout is not None else self.tabs_frame.contentsMargins()
@@ -1669,7 +1359,7 @@ class BatchList(QWidget):
             if category not in self._present_categories():
                 continue
             label = self._category_tab_label(
-                category, self._vm.get_visible_count_for_category(category), include_count=include_count
+                category, self._tabs[category].projection.rowCount(), include_count=include_count
             )
             metrics = item.fontMetrics()
             text_delta = metrics.horizontalAdvance(label) - metrics.horizontalAdvance(str(item.property("text") or ""))
@@ -1682,7 +1372,7 @@ class BatchList(QWidget):
 
     def _set_pivot_labels(self, *, include_count: bool) -> None:
         for category, item in self._pivot_items.items():
-            count = self._vm.get_visible_count_for_category(category)
+            count = self._tabs[category].projection.rowCount()
             label = self._category_tab_label(
                 category,
                 count,
@@ -1696,7 +1386,7 @@ class BatchList(QWidget):
             return
         current = self._vm.current_category
         for category, item in self._pivot_items.items():
-            count = self._vm.get_visible_count_for_category(category)
+            count = self._tabs[category].projection.rowCount()
             is_current = category == current
             has_content = count > 0
             item.setProperty("isCurrentRoute", is_current)
@@ -1756,19 +1446,9 @@ class BatchList(QWidget):
             self.move_down_button.setEnabled(False)
             return
         list_widget = self._tabs[category]
-        visible_items = self._visible_items(list_widget)
-        current_item = list_widget.currentItem()
-        current_index = visible_items.index(current_item) if current_item in visible_items else -1
-        self.move_up_button.setEnabled(current_index > 0)
-        self.move_down_button.setEnabled(0 <= current_index < len(visible_items) - 1)
-
-    @staticmethod
-    def _visible_item_count(list_widget: QListWidget) -> int:
-        return sum(1 for i in range(list_widget.count()) if not list_widget.item(i).isHidden())
-
-    @staticmethod
-    def _visible_items(list_widget: QListWidget) -> list[QListWidgetItem]:
-        return [list_widget.item(i) for i in range(list_widget.count()) if not list_widget.item(i).isHidden()]
+        row = list_widget.currentIndex().row()
+        self.move_up_button.setEnabled(row > 0)
+        self.move_down_button.setEnabled(0 <= row < list_widget.projection.rowCount() - 1)
 
     # ── Filter menu ────────────────────────────────────────────────────
 
@@ -1837,33 +1517,7 @@ class BatchList(QWidget):
     # ── Sort application ───────────────────────────────────────────────
 
     def _apply_sort_for_category(self, category: str) -> None:
-        list_widget = self._tabs.get(category)
-        if list_widget is None or list_widget.count() <= 1:
-            return
-        ordered = self._vm.get_files_for_category(category)
-        if not ordered:
-            return
-
-        items_by_path = {
-            item.data(Qt.ItemDataRole.UserRole): item
-            for index in range(list_widget.count())
-            if (item := list_widget.item(index)) is not None
-        }
-        current_item = list_widget.currentItem()
-        for target_row, file_path in enumerate(ordered):
-            item = items_by_path.get(file_path)
-            if item is None:
-                continue
-            current_row = list_widget.row(item)
-            if current_row == target_row:
-                continue
-            destination = target_row + (1 if target_row > current_row else 0)
-            list_widget.model().moveRow(QModelIndex(), current_row, QModelIndex(), destination)
-        if current_item is not None:
-            list_widget.setCurrentItem(current_item)
-        self._refresh_sequence_numbers(list_widget)
-
-    # ── Move / reorder ─────────────────────────────────────────────────
+        self._rebuild(category)
 
     def _move_current_item_up(self) -> bool:
         return self._move_current_item(-1)
@@ -1873,68 +1527,53 @@ class BatchList(QWidget):
 
     def _move_current_item(self, offset: int) -> bool:
         category = self._vm.current_category
-        if category not in self._tabs:
-            self._update_reorder_buttons()
+        view = self._tabs[category]
+        row = view.currentIndex().row()
+        visible = view.projection.entries
+        target = row + offset
+        if row < 0 or not 0 <= target < len(visible) or row == target:
             return False
+        # Manual moves permute only visible slots. Filtered-out files must
+        # keep their position in the actual conversion and merge order.
+        ordered = self._vm.get_files_for_category(category)
+        visible_paths = [entry.file_path for entry in visible]
+        visible_paths.insert(target, visible_paths.pop(row))
+        paths = iter(visible_paths)
+        result = [next(paths) if path in view.projection.rows else path for path in ordered]
+        self._vm.reorder_manual(category, result)
+        self._focus_current_list()
+        view.scrollTo(view.currentIndex())
+        return True
+
+    def _show_keyboard_menu(self, category: str) -> None:
+        view = self._tabs[category]
+        index = view.currentIndex()
+        if index.isValid():
+            view.scrollTo(index)
+            self._show_item_context_menu(category, view.visualRect(index).center())
+
+    def _show_item_context_menu(self, category: str, position: QPoint) -> None:
         list_widget = self._tabs[category]
-        moved = list_widget.move_current_item_by(offset)
-        if moved:
-            # Record new order
-            ordered = []
-            for i in range(list_widget.count()):
-                item = list_widget.item(i)
-                fp = item.data(Qt.ItemDataRole.UserRole)
-                if isinstance(fp, str):
-                    ordered.append(fp)
-            self._vm.reorder_manual(category, ordered)
-            self._focus_current_list()
-        self._update_reorder_buttons()
-        return moved
-
-    def _handle_manual_reorder(self) -> None:
-        """Called when Ctrl+Up/Down reorders items."""
-        sender = self.sender()
-        if isinstance(sender, QListWidget):
-            category = str(sender.property("batchCategory") or "")
-            if category:
-                ordered = []
-                for i in range(sender.count()):
-                    item = sender.item(i)
-                    fp = item.data(Qt.ItemDataRole.UserRole)
-                    if isinstance(fp, str):
-                        ordered.append(fp)
-                self._vm.reorder_manual(category, ordered)
-            self._refresh_sequence_numbers(sender)
-        self._handle_selection_changed()
-
-    # ── Context menu ───────────────────────────────────────────────────
-
-    def _show_item_context_menu(self, category: str, position) -> None:
-        list_widget = self._tabs[category]
-        item = list_widget.itemAt(position)
-        if item is None:
+        index = list_widget.indexAt(position)
+        if not index.isValid():
             return
-        fp = item.data(Qt.ItemDataRole.UserRole)
-        file_path = fp if isinstance(fp, str) else None
-        if file_path and item not in list_widget.selectedItems():
-            list_widget.setCurrentItem(item)
-            item.setSelected(True)
+        file_path = index.data(Qt.ItemDataRole.UserRole)
+        if not list_widget.selectionModel().isSelected(index):
+            list_widget.setCurrentIndex(index)
 
         menu = QMenu(self)
 
-        # Retry actions
-        selected_failed, category_failed = self._vm.build_retry_targets(category, file_path)
+        selected = self.get_selected_files(category)
+        selected_failed, category_failed = self._vm.build_reset_targets(category, selected)
         if selected_failed:
-            retry_selected = menu.addAction(
-                _t("components.file_drop.batch_list.retry_selected_failed", "Retry Selected Failed")
-            )
-            retry_selected.triggered.connect(lambda: self._vm.reset_failed_files(selected_failed))
-            set_action_icon(retry_selected, "refresh.svg")
+            reset_selected = menu.addAction(_t("components.file_drop.batch_list.reset_selected_failed"))
+            reset_selected.triggered.connect(lambda: self._vm.reset_failed_files(selected_failed))
+            set_action_icon(reset_selected, "refresh.svg")
 
         if category_failed:
-            retry_all = menu.addAction(_t("components.file_drop.batch_list.retry_all_failed", "Retry All Failed"))
-            retry_all.triggered.connect(lambda: self._vm.reset_failed_files(category_failed))
-            set_action_icon(retry_all, "refresh.svg")
+            reset_all = menu.addAction(_t("components.file_drop.batch_list.reset_all_failed"))
+            reset_all.triggered.connect(lambda: self._vm.reset_failed_files(category_failed))
+            set_action_icon(reset_all, "refresh.svg")
 
         # Error details for failed entries
         if file_path:
@@ -1957,7 +1596,6 @@ class BatchList(QWidget):
                 set_action_icon(_action_copy, "logging.svg")
 
         # Location and removal actions remain useful for one selected file too.
-        selected = self.get_selected_files(category)
         if selected:
             menu.addSeparator()
             _action_remove = menu.addAction(
@@ -1988,11 +1626,15 @@ class BatchList(QWidget):
                 )
                 set_action_icon(_action_open, "open_folder.svg")
 
-        menu.exec(list_widget.mapToGlobal(position))
+        menu.exec(list_widget.viewport().mapToGlobal(position))
+        menu.deleteLater()
 
     def _remove_selected(self, paths: list[str]) -> None:
-        for path in paths:
-            self._vm.remove_file(path)
+        if all(self._vm.can_remove_file(path) for path in paths):
+            self._vm.remove_files(paths)
+
+    def remove_selection(self) -> None:
+        self._remove_selected(self._tabs[self._vm.current_category].selected_paths())
 
     def _open_selected_locations(self, paths: list[str]) -> None:
         for path in paths:
@@ -2003,28 +1645,21 @@ class BatchList(QWidget):
     # ── Public helpers ───────────────────────────────────────────────────
 
     def select_file(self, file_path: str) -> bool:
-        """Activate and select a file entry by path.
-
-        Returns ``True`` when the entry exists and selection changed.
-        """
-        row = self._items_by_path.get(path_key(file_path))
+        """Select a visible file using the VM's canonical path spelling."""
+        entry = self._vm.get_file_entry(file_path)
+        category = self._vm.get_file_display_category(file_path)
+        if not entry or not category:
+            return False
+        view = self._tabs[category]
+        row = view.projection.rows.get(entry.file_path)
         if row is None:
             return False
-        list_widget, item = row
-        if item.isHidden():
-            return False
-        category = str(list_widget.property("batchCategory"))
-        self._suspend_tab_selection_sync = True
-        try:
-            self._activate_tab(category)
-        finally:
-            self._suspend_tab_selection_sync = False
         self._suspend_selection_sync = True
         try:
-            list_widget.clearSelection()
-            item.setSelected(True)
-            list_widget.setCurrentItem(item)
-            list_widget.scrollToItem(item)
+            self._activate_tab(category)
+            index = view.projection.index(row)
+            view.setCurrentIndex(index)
+            view.scrollTo(index)
         finally:
             self._suspend_selection_sync = False
         self._handle_selection_changed()

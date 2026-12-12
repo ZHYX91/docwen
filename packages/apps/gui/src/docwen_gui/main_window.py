@@ -1478,9 +1478,10 @@ class MainWindow(QWidget):
     def _on_remove_selected_shortcut(self) -> None:
         if self._has_editable_text_focus():
             return
-        current = self._batch_list.get_current_file()
-        if current:
-            self._batch_list_vm.remove_file(current)
+        if self._view_model.mode == "batch":
+            self._batch_list.remove_selection()
+        elif self._view_model.selected_file is not None:
+            self._batch_list_vm.remove_file(self._view_model.selected_file.path)
 
     def _on_esc_shortcut(self) -> None:
         if self._has_editable_text_focus():
@@ -1535,8 +1536,7 @@ class MainWindow(QWidget):
         for ref in file_refs:
             self._batch_list_vm.refresh_admission(ref)
 
-        for stale in current_paths - desired_paths:
-            self._batch_list_vm.remove_file(stale)
+        self._batch_list_vm.remove_files(list(current_paths - desired_paths))
 
         if file_refs:
             if not self._input_area_vm.selection_message:
@@ -1549,7 +1549,7 @@ class MainWindow(QWidget):
             preferred_ref = refs_by_path.get(preferred_key)
             if preferred_ref is not None:
                 self._view_model.set_selected_file(preferred_ref)
-                with contextlib.suppress(Exception):
+                if path_key(self._batch_list.get_current_file() or "") != preferred_key:
                     self._batch_list.select_file(preferred_ref.path)
         self._sync_clipboard_visible_inputs()
 

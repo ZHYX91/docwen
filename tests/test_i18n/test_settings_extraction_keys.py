@@ -63,12 +63,13 @@ def test_settings_link_hyperlink_mode_uses_expected_chinese_wording() -> None:
 @pytest.mark.parametrize(
     "key",
     [
-        "components.file_drop.batch_list.retry_selected_failed",
-        "components.file_drop.batch_list.retry_all_failed",
+        "components.file_drop.batch_list.reset_to_pending",
+        "components.file_drop.batch_list.reset_selected_failed",
+        "components.file_drop.batch_list.reset_all_failed",
     ],
 )
-def test_batch_retry_menu_keys_exist_in_all_locales(key: str) -> None:
+def test_batch_reset_names_the_pending_status_in_all_locales(key: str) -> None:
     for locale in get_available_locales():
         code = locale["code"]
         translated = t_locale(key, code)
-        assert translated != f"[{key}]"
+        assert t_locale("components.file_drop.status.pending", code).casefold() in translated.casefold()

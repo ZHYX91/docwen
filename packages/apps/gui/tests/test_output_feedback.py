@@ -18,7 +18,7 @@ from docwen_gui.widgets.info_area import InfoArea
 pytestmark = pytest.mark.gui
 
 
-def test_batch_entry_card_fits_viewport_with_list_spacing(qtbot, tmp_path):
+def test_batch_inspector_fits_its_viewport_after_scrollbar_layout(qtbot, tmp_path):
     source = tmp_path / "项目记录.md"
     source.write_text("body", encoding="utf-8")
     vm = BatchListViewModel()
@@ -29,9 +29,9 @@ def test_batch_entry_card_fits_viewport_with_list_spacing(qtbot, tmp_path):
     view.show()
     qtbot.waitUntil(lambda: bool(view.findChildren(BatchEntryItemWidget)))
     entry = view.findChildren(BatchEntryItemWidget)[0]
-    listing = entry._list_widget
+    listing = view.inspector
     assert listing is not None
-    qtbot.waitUntil(lambda: entry.width() > 0)
+    qtbot.waitUntil(lambda: 0 < entry.width() == listing.viewport().width())
     assert entry.geometry().right() < listing.viewport().width()
 
 

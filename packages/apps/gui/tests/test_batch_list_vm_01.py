@@ -396,7 +396,7 @@ class TestRemoveFiles:
     def test_removed_signal(self, vm: BatchListViewModel) -> None:
         _add_synthetic(vm, ["/test/doc.docx"])
         emitted: list[str] = []
-        vm.files_removed.connect(lambda fp: emitted.append(fp))
+        vm.files_removed.connect(emitted.extend)
         vm.remove_file("/test/doc.docx")
         assert "/test/doc.docx" in emitted
 

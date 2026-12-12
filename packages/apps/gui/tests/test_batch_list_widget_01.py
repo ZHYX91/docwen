@@ -6,12 +6,12 @@ from ._batch_list_widget_support import (
     CATEGORY_ORDER,
     FILTER_OPTIONS,
     BatchList,
+    BatchListView,
     BatchListViewModel,
     Path,
     QApplication,
     QPushButton,
     Qt,
-    ReorderableListWidget,
     _add_synthetic,
     _filter_option_label,
     _format_size,
@@ -89,7 +89,7 @@ class TestConstruction:
         qapp.processEvents()
         category = widget.view_model.current_category
         listing = widget._tabs[category]
-        listing.setCurrentRow(0)
+        listing.setCurrentIndex(listing.model().index(0))
         file_path = widget.get_current_file()
         original_count = widget.view_model.entry_count
         labels = []
@@ -106,7 +106,7 @@ class TestConstruction:
                 return inspect_menu(self, position)
 
         monkeypatch.setitem(widget._show_item_context_menu.__func__.__globals__, "QMenu", InspectMenu)
-        widget._show_item_context_menu(category, listing.visualItemRect(listing.item(0)).center())
+        widget._show_item_context_menu(category, listing.visualRect(listing.currentIndex()).center())
         assert len(labels) == 2
         assert _t("components.file_drop.batch_list.action_open_selected_locations", count=1) in labels
         assert file_path not in widget.view_model.get_files()
@@ -235,7 +235,7 @@ class TestConstruction:
 
     def test_tab_lists_are_reorderable(self, widget: BatchList) -> None:
         for list_widget in widget._tabs.values():
-            assert isinstance(list_widget, ReorderableListWidget)
+            assert isinstance(list_widget, BatchListView)
 
     def test_filter_button_exists(self, widget: BatchList) -> None:
         assert widget.filter_button is not None
@@ -276,8 +276,8 @@ class TestConstruction:
         w = BatchList(view_model=vm)
         try:
             assert w._vm.current_category == "document"
-            assert w._tabs["text"].count() == 1
-            assert w._tabs["document"].count() == 1
+            assert w._tabs["text"].model().rowCount() == 1
+            assert w._tabs["document"].model().rowCount() == 1
             assert "2" in w.summary_label.text()
         finally:
             w.deleteLater()

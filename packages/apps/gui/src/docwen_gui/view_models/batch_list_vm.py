@@ -95,6 +95,14 @@ class BatchFileEntry:
     source_preview: str = ""
     source_location_available: bool = True
 
+    def clear_outcome(self) -> None:
+        """Clear only the row presentation. Task history and files remain intact."""
+        self.output_path = None
+        self.output_paths = ()
+        self.error_message = None
+        self.skip_reason = None
+        self.error_count = 0
+
     def __post_init__(self) -> None:
         detected_format = str(self.detected_format).strip().lower()
         workflow_category = str(self.workflow_category).strip().lower()
@@ -163,7 +171,7 @@ class BatchListViewModel(QObject):
 
     Signals:
         files_added: emitted with (added_paths, failed_paths_reasons).
-        files_removed: emitted with removed file path.
+        files_removed: emitted with removed paths in a single update.
         status_changed: emitted when a file status changes.
         filter_changed: emitted with new filter key.
         sort_changed: emitted with (sort_key, ascending).
@@ -178,8 +186,8 @@ class BatchListViewModel(QObject):
     files_added = Signal(list, list)
     """Emitted with (added: list[str], failed: list[tuple[str, str]])."""
 
-    files_removed = Signal(str)
-    """Emitted when a file is removed (payload: file_path)."""
+    files_removed = Signal(list)
+    """Emitted after all removed paths are absent from the projection."""
 
     files_cleared = Signal()
     """Emitted when all files are cleared."""
@@ -351,7 +359,7 @@ class BatchListViewModel(QObject):
             added.append(normalized)
 
         added_keys = [path_key(path) for path in added]
-        self._maybe_sort_after_add(added_keys)
+        self._record_added_order(added_keys)
         self.files_added.emit(added, failed)
         self.entry_count_changed.emit(len(self._entries))
         self._activate_optimal_category_for_added(added_keys)
@@ -389,7 +397,7 @@ class BatchListViewModel(QObject):
             if normalized in old_order:
                 old_order.remove(normalized)
             self._custom_order_by_category[category].append(normalized)
-            self.files_removed.emit(entry.file_path)
+            self.files_removed.emit([entry.file_path])
             self.files_added.emit([entry.file_path], [])
         elif order_changed:
             self.category_order_changed.emit(category)
@@ -410,17 +418,12 @@ class BatchListViewModel(QObject):
         record = self._entries.get(path_key(file_path))
         return record[0] if record is not None else None
 
-    def _maybe_sort_after_add(self, added: list[str]) -> None:
-        """Apply current sort to affected categories after adding files."""
-        if self._sort_key == "custom":
-            for path in added:
-                entry_info = self._entries.get(path)
-                if entry_info is None:
-                    continue
-                category, _entry = entry_info
-                order = self._custom_order_by_category.setdefault(category, [])
-                if path not in order:
-                    order.append(path)
+    def _record_added_order(self, added: list[str]) -> None:
+        # Admission already rejected duplicate keys. Preserve insertion order
+        # even while a different sort is active, without scanning for each key.
+        for key in added:
+            category, _ = self._entries[key]
+            self._custom_order_by_category[category].append(key)
 
     def _activate_optimal_category_for_added(self, added: list[str]) -> None:
         """Activate the most relevant category after a batch add.
@@ -450,30 +453,26 @@ class BatchListViewModel(QObject):
         return self._main_vm is None or self._main_vm.can_remove_file(file_path)
 
     def remove_file(self, file_path: str) -> bool:
-        """Remove a single file. Returns True if found and removed."""
-        if not self.can_remove_file(file_path):
-            return False
-        normalized = path_key(file_path)
-        record = self._entries.pop(normalized, None)
-        if record is None:
-            return False
-        category = record[0]
-        if self._sort_key == "custom":
-            order = self._custom_order_by_category.get(category, [])
-            if normalized in order:
-                order.remove(normalized)
-        self.files_removed.emit(record[1].file_path)
-        if self._main_vm is not None:
-            self._main_vm.remove_file(record[1].file_path)
-        self.entry_count_changed.emit(len(self._entries))
-        return True
+        return bool(self.remove_files([file_path]))
 
     def remove_files(self, file_paths: list[str]) -> list[str]:
-        """Remove multiple files. Returns list of successfully removed paths."""
+        """Remove only unreserved inputs and notify both views once."""
         removed: list[str] = []
+        keys: set[str] = set()
         for path in file_paths:
-            if self.remove_file(path):
-                removed.append(path)
+            key = path_key(path)
+            if key in self._entries and self.can_remove_file(path):
+                _, entry = self._entries.pop(key)
+                keys.add(key)
+                removed.append(entry.file_path)
+        if not removed:
+            return []
+        for category, order in self._custom_order_by_category.items():
+            self._custom_order_by_category[category] = [key for key in order if key not in keys]
+        self.files_removed.emit(removed)
+        if self._main_vm is not None:
+            self._main_vm.remove_files(removed)
+        self.entry_count_changed.emit(len(self._entries))
         return removed
 
     def clear_files(self) -> None:
@@ -502,6 +501,12 @@ class BatchListViewModel(QObject):
             return []
         return [self._entries[key][1].file_path for key in self._get_ordered_keys_for_category(category)]
 
+    def project_category(self, category: str) -> tuple[list[BatchFileEntry], int]:
+        """Read a filtered view in execution order without exposing mutable order storage."""
+        ordered = self._get_ordered_keys_for_category(category)
+        entries = (self._entries[key][1] for key in ordered)
+        return [entry for entry in entries if self.entry_matches_filter(entry)], len(ordered)
+
     def get_file_count(self, category: str | None = None) -> int:
         """Return file count for a category or total if None."""
         if category is None:
@@ -510,7 +515,7 @@ class BatchListViewModel(QObject):
 
     def get_visible_count_for_category(self, category: str) -> int:
         """Return count of entries matching the active filter for a category."""
-        return sum(1 for _c, entry in self._entries.values() if _c == category and self._entry_matches_filter(entry))
+        return sum(1 for _c, entry in self._entries.values() if _c == category and self.entry_matches_filter(entry))
 
     def get_file_entry(self, file_path: str) -> BatchFileEntry | None:
         """Get the BatchFileEntry for a file path."""
@@ -542,11 +547,9 @@ class BatchListViewModel(QObject):
         entry = record[1]
         previous_status = entry.status
         if normalized_status in {"pending", "processing"}:
-            entry.output_path = None
-            entry.output_paths = ()
-            entry.error_message = None
-            entry.skip_reason = None
-            entry.error_count = 0
+            entry.clear_outcome()
+            if normalized_status == "pending":
+                entry.operation_id = None
         # Apply the complete payload before publishing the new status.  A
         # terminal status is the observable commit point for the row; callers
         # must never see it paired with stale artifact or diagnostic fields.
@@ -595,7 +598,7 @@ class BatchListViewModel(QObject):
         self.set_status_filter("failed")
         return self.get_failed_file_count() > 0
 
-    def _entry_matches_filter(self, entry: BatchFileEntry) -> bool:
+    def entry_matches_filter(self, entry: BatchFileEntry) -> bool:
         """Check if an entry matches the active filter."""
         for fkey, _label, statuses in FILTER_OPTIONS:
             if fkey == self._active_filter:
@@ -636,8 +639,13 @@ class BatchListViewModel(QObject):
             _cat, entry = record
             if entry.status != "failed":
                 continue
-            self.set_file_status(normalized, "pending", output_path="", skip_reason="", error_message="")
+            entry.clear_outcome()
+            entry.operation_id = None
+            entry.status = "pending"
             reset_files.append(entry.file_path)
+        # Publish a coherent batch. An active filter can re-project once for all changes.
+        for path in reset_files:
+            self.status_changed.emit(path, "pending")
         return reset_files
 
     # ── Category / Tab operations ──────────────────────────────────────
@@ -703,7 +711,11 @@ class BatchListViewModel(QObject):
 
     def reorder_manual(self, category: str, ordered_paths: list[str]) -> None:
         """Record a manual reorder (from drag or Ctrl+Up/Down)."""
-        self._custom_order_by_category[category] = [path_key(path) for path in ordered_paths]
+        keys = [path_key(path) for path in ordered_paths]
+        expected = {key for key, (cat, _) in self._entries.items() if cat == category}
+        if category not in CATEGORY_ORDER or len(keys) != len(expected) or set(keys) != expected:
+            raise ValueError("Manual order must include each file in the category exactly once")
+        self._custom_order_by_category[category] = keys
         if self._sort_key != "custom":
             self._sort_key = "custom"
             self._sort_ascending = True
@@ -717,7 +729,7 @@ class BatchListViewModel(QObject):
         cat = category or self._current_category
         paths = self._get_ordered_keys_for_category(cat)
         # Filter by active filter
-        filtered = [p for p in paths if self._entries.get(p) and self._entry_matches_filter(self._entries[p][1])]
+        filtered = [p for p in paths if self._entries.get(p) and self.entry_matches_filter(self._entries[p][1])]
         return self._entries[filtered[0]][1].file_path if filtered else None
 
     def locate_file_entry(self, file_path: str) -> tuple[bool, str | None]:
@@ -733,22 +745,16 @@ class BatchListViewModel(QObject):
         self.activate_tab(category)
         return True, category
 
-    # ── Build retry targets ────────────────────────────────────────────
+    # ── Build reset targets ────────────────────────────────────────────
 
-    def build_retry_targets(self, category: str, file_path: str | None) -> tuple[list[str], list[str]]:
-        """Build retry targets: (selected_failed, category_failed)."""
-        selected_failed: list[str] = []
-        if file_path:
-            normalized = path_key(file_path)
-            entry = self.get_file_entry(normalized)
-            if entry is not None and entry.status == "failed":
-                selected_failed.append(entry.file_path)
-        category_failed = self.get_failed_files(category)
-        return selected_failed, category_failed
+    def build_reset_targets(self, category: str, selected: list[str]) -> tuple[list[str], list[str]]:
+        """Keep the current selection distinct from all failures on the active tab."""
+        failed = self.get_failed_files(category)
+        selected_keys = {path_key(path) for path in selected}
+        return [path for path in failed if path_key(path) in selected_keys], failed
 
-    # ── Aggregate file collection ────────────────────────────────────────
+    # ── Aggregate actions ───────────────────────────────────────────────
 
-    # Map aggregate action → expected file categories
     _AGGREGATE_ACTION_CATEGORIES: dict[str, frozenset[str]] = {  # noqa: RUF012
         "merge_pdfs": frozenset({"layout"}),
         "merge_tables": frozenset({"spreadsheet"}),

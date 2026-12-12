@@ -17,7 +17,7 @@ from typing import Protocol, cast
 import pytest
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QApplication, QBoxLayout, QListWidget, QListWidgetItem, QPushButton
+from PySide6.QtWidgets import QApplication, QBoxLayout, QPushButton, QScrollArea
 
 from docwen_core.detection import SUPPORTED_EXTENSION_FORMATS
 from docwen_core.formats.categories import get_category
@@ -36,7 +36,7 @@ from docwen_gui.view_models.input_area_vm import _BATCH_SCAN_LIMIT
 from docwen_gui.widgets.batch_list import (
     BatchEntryItemWidget,
     BatchList,
-    ReorderableListWidget,
+    BatchListView,
     WrapRowLayout,
     _filter_option_label,
     _format_size,
@@ -117,17 +117,16 @@ __all__ = (
     "BatchEntryItemWidget",
     "BatchFileEntry",
     "BatchList",
+    "BatchListView",
     "BatchListViewModel",
     "Path",
     "QApplication",
     "QBoxLayout",
     "QEvent",
     "QKeyEvent",
-    "QListWidget",
-    "QListWidgetItem",
     "QPushButton",
+    "QScrollArea",
     "Qt",
-    "ReorderableListWidget",
     "ThemeManager",
     "WrapRowLayout",
     "_PivotText",

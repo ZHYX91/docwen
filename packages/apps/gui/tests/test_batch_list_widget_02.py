@@ -12,8 +12,7 @@ from ._batch_list_widget_support import (
     BatchList,
     BatchListViewModel,
     QApplication,
-    QListWidget,
-    QListWidgetItem,
+    QScrollArea,
     Qt,
     ThemeManager,
     _dominant_opaque_pixmap_color,
@@ -233,7 +232,7 @@ class TestBatchEntryItemWidget:
 
     def test_has_action_buttons(self, entry_widget: BatchEntryItemWidget) -> None:
         assert entry_widget.primary_action_button is not None
-        assert entry_widget.retry_button is not None
+        assert entry_widget.reset_button is not None
         assert entry_widget.remove_button is not None
 
     def test_long_format_notice_stays_inside_a_narrow_batch_card(self, qapp, qtbot) -> None:
@@ -258,13 +257,12 @@ class TestBatchEntryItemWidget:
                 }
             },
         )
-        list_widget = QListWidget()
+        list_widget = QScrollArea()
         qtbot.addWidget(list_widget)
         list_widget.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        item = QListWidgetItem(list_widget)
         widget = BatchEntryItemWidget(entry)
-        list_widget.setItemWidget(item, widget)
-        widget.bind_list_item(list_widget, item)
+        list_widget.setWidgetResizable(True)
+        list_widget.setWidget(widget)
         badge = widget.format_notice_badge
 
         def fits() -> None:
@@ -419,7 +417,7 @@ class TestBatchEntryItemWidget:
         entry_widget.leaveEvent(QEvent(QEvent.Type.Leave))
         # Should be stable
 
-    def test_failed_entry_shows_retry(self, entry_widget: BatchEntryItemWidget) -> None:
+    def test_failed_entry_shows_reset(self, entry_widget: BatchEntryItemWidget) -> None:
         failed_entry = BatchFileEntry(
             file_path="/test/doc.docx",
             file_name="doc.docx",
@@ -452,7 +450,7 @@ class TestBatchEntryItemWidget:
 
         assert entry_widget._primary_action_key == "show_error_details"
         assert not entry_widget.output_row.isHidden()
-        assert entry_widget._secondary_action_visibility["retry"] is True
+        assert entry_widget._secondary_action_visibility["reset"] is True
 
     def test_failed_entry_expansion_updates_list_item_height(self, qapp: QApplication, qtbot) -> None:
         failed_entry = BatchFileEntry(
@@ -469,24 +467,23 @@ class TestBatchEntryItemWidget:
             ),
             error_count=1,
         )
-        list_widget = QListWidget()
+        list_widget = QScrollArea()
         qtbot.addWidget(list_widget)
         list_widget.resize(320, 400)
-        item = QListWidgetItem(list_widget)
         entry_widget = BatchEntryItemWidget(failed_entry)
-        list_widget.setItemWidget(item, entry_widget)
-        entry_widget.bind_list_item(list_widget, item)
+        list_widget.setWidgetResizable(True)
+        list_widget.setWidget(entry_widget)
         list_widget.show()
         qapp.processEvents()
 
         entry_widget._is_hovered = False
         entry_widget.set_interaction_state(selected=False, current=False)
         qtbot.wait(100)
-        collapsed_height = item.sizeHint().height()
+        collapsed_height = entry_widget.minimumHeight()
         entry_widget.set_interaction_state(selected=True, current=True)
         qtbot.wait(100)
 
-        assert item.sizeHint().height() > collapsed_height
+        assert entry_widget.minimumHeight() > collapsed_height
         detail = entry_widget._get_row_value_widget(entry_widget.detail_row)
         assert detail is not None
         qtbot.waitUntil(lambda: detail.heightForWidth(detail.width()) <= detail.height())
@@ -508,7 +505,7 @@ class TestBatchEntryItemWidget:
         assert entry_widget._primary_action_key is None
         assert not entry_widget.output_row.isHidden()
 
-    def test_cancelled_entry_is_not_retryable_failure(self, entry_widget: BatchEntryItemWidget) -> None:
+    def test_cancelled_entry_is_not_resettable_failure(self, entry_widget: BatchEntryItemWidget) -> None:
         cancelled_entry = BatchFileEntry(
             file_path="/test/doc.docx",
             file_name="doc.docx",
@@ -524,14 +521,14 @@ class TestBatchEntryItemWidget:
 
         assert _t("components.file_drop.status.cancelled", "Cancelled") in entry_widget.info_badge.text()
         assert entry_widget._primary_action_key is None
-        assert entry_widget.retry_button.isHidden()
+        assert entry_widget.reset_button.isHidden()
 
     def test_action_requested_signal(self, entry_widget: BatchEntryItemWidget) -> None:
         emitted: list[tuple] = []
         entry_widget.action_requested.connect(lambda key, fp: emitted.append((key, fp)))
-        entry_widget.retry_button.click()
+        entry_widget.reset_button.click()
         assert len(emitted) == 1
-        assert emitted[0][0] == "retry_failed"
+        assert emitted[0][0] == "reset_failed"
 
     def test_remove_click(self, entry_widget: BatchEntryItemWidget) -> None:
         emitted: list[tuple] = []
@@ -548,17 +545,19 @@ class TestSixTabs:
     def test_each_tab_has_list_widget(self, populated_widget: BatchList) -> None:
         for cat in CATEGORY_ORDER:
             lw = populated_widget._tabs[cat]
-            assert isinstance(lw, QListWidget)
+            from PySide6.QtWidgets import QListView
+
+            assert isinstance(lw, QListView)
 
     def test_files_distributed_to_correct_tabs(self, populated_widget: BatchList) -> None:
         # docx -> document, xlsx -> spreadsheet, png -> image,
         # pdf -> layout, md -> text, epub -> other
-        assert populated_widget._tabs["document"].count() >= 1
-        assert populated_widget._tabs["spreadsheet"].count() >= 1
-        assert populated_widget._tabs["image"].count() >= 1
-        assert populated_widget._tabs["layout"].count() >= 1
-        assert populated_widget._tabs["text"].count() >= 1
-        assert populated_widget._tabs["other"].count() >= 1
+        assert populated_widget._tabs["document"].model().rowCount() >= 1
+        assert populated_widget._tabs["spreadsheet"].model().rowCount() >= 1
+        assert populated_widget._tabs["image"].model().rowCount() >= 1
+        assert populated_widget._tabs["layout"].model().rowCount() >= 1
+        assert populated_widget._tabs["text"].model().rowCount() >= 1
+        assert populated_widget._tabs["other"].model().rowCount() >= 1
 
     def test_prefilled_large_document_batch_keeps_widget_and_filter_counts(self, qapp: QApplication) -> None:
         vm = BatchListViewModel()
@@ -577,59 +576,34 @@ class TestSixTabs:
             vm.activate_tab("document")
             list_widget = widget._tabs["document"]
 
-            assert list_widget.count() == len(paths)
+            assert list_widget.model().rowCount() == len(paths)
             assert vm.get_visible_count_for_category("document") == len(paths)
 
             vm.set_status_filter("completed")
             qapp.processEvents()
 
-            visible_items = [
-                list_widget.item(index)
-                for index in range(list_widget.count())
-                if not list_widget.item(index).isHidden()
-            ]
-            assert len(visible_items) == len(completed_paths)
+            assert list_widget.model().rowCount() == len(completed_paths)
             assert widget.get_current_file() in completed_paths
-            assert list_widget.count() > _BATCH_SCAN_LIMIT
+            assert list_widget.projection.total > _BATCH_SCAN_LIMIT
         finally:
             widget.deleteLater()
 
-    def test_large_batch_defers_card_construction_without_deferring_items(
-        self,
-        qapp: QApplication,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_large_batch_projects_immediately_without_per_row_widgets(self, qapp: QApplication, qtbot) -> None:
         vm = BatchListViewModel()
         widget = BatchList(view_model=vm)
+        qtbot.addWidget(widget)
         paths = [f"/test/report-{index:03d}.docx" for index in range(245)]
-        attached: list[str] = []
-
-        def resolver(_path: str) -> dict[str, str]:
-            return {"detected_format": "docx", "workflow_category": "document"}
-
-        def record_attachment(
-            _list_widget: QListWidget,
-            _item: QListWidgetItem,
-            entry: BatchFileEntry,
-        ) -> None:
-            attached.append(entry.file_path)
-
-        monkeypatch.setattr(widget, "_attach_entry_widget", record_attachment)
-        try:
-            vm.add_files(paths, file_resolver=resolver)
-
-            assert widget._tabs["document"].count() == len(paths)
-            synchronous_attached = list(attached)
-            assert 0 < len(synchronous_attached) < len(paths)
-            assert synchronous_attached == paths[: len(synchronous_attached)]
-            assert widget._entry_widget_attach_timer.isActive()
-
-            while widget._entry_widget_attach_timer.isActive():
-                qapp.processEvents()
-
-            assert attached == paths
-        finally:
-            widget.deleteLater()
+        vm.add_files(paths, file_resolver=lambda _: {"detected_format": "docx", "workflow_category": "document"})
+        listing = widget._tabs["document"]
+        assert listing.model().rowCount() == len(paths)
+        widget.resize(400, 600)
+        widget.show()
+        qapp.processEvents()
+        assert listing.verticalScrollBar().maximum() > 0
+        assert all(listing.indexWidget(listing.model().index(i)) is None for i in range(len(paths)))
+        assert len(widget.findChildren(BatchEntryItemWidget)) == 1
+        assert widget.select_file(paths[-1])
+        assert widget._details._entry.file_path == paths[-1]
 
 
 def test_user_text_tooltips_escape_markup_controls_and_bound_length(qtbot) -> None:

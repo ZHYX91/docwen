@@ -65,7 +65,8 @@ def test_gui_retains_real_failed_artifacts_without_promoting_success() -> None:
     assert "except (OSError, ValueError):" in output_projection
     assert 'a.kind in {"auxiliary", "intermediate"}' in output_projection
     assert 'self._entry.status in {"completed", "failed"}' in batch_list
-    assert 'self.retry_button.clicked.connect(lambda: self.action_requested.emit("retry_failed"' in batch_list
+    assert 'self.reset_button.clicked.connect(lambda: self.action_requested.emit("reset_failed"' in batch_list
+    assert "self._vm.reset_failed_files([file_path])" in batch_list
     assert 'self._primary_action_key = "show_error_details"' in batch_list
 
 

@@ -509,29 +509,24 @@ class MainWindowViewModel(QObject):
         return all(path_key(file_path) not in paths for paths in self._reserved_inputs.values())
 
     def remove_file(self, file_path: str) -> None:
-        """Remove a single file from the input list.
+        self.remove_files([file_path])
 
-        Args:
-            file_path: The absolute path of the file to remove.
-        """
-        if not self.can_remove_file(file_path):
+    def remove_files(self, file_paths: list[str]) -> None:
+        """Commit one selection and one file snapshot for a batch removal."""
+        keys = {path_key(path) for path in file_paths if self.can_remove_file(path)}
+        if not keys:
             return
         self.cancel_inspection()
-        files_snapshot: list[FileRef] | None = None
-        file_count = 0
         with QMutexLocker(self._mutex):
-            before = len(self._files)
-            self._files = [f for f in self._files if path_key(f.path) != path_key(file_path)]
-            if self._selected_file is not None and path_key(self._selected_file.path) == path_key(file_path):
+            remaining = [ref for ref in self._files if path_key(ref.path) not in keys]
+            if len(remaining) == len(self._files):
+                return
+            self._files = remaining
+            if self._selected_file is not None and path_key(self._selected_file.path) in keys:
                 self._selected_file = None
-            if len(self._files) != before:
-                files_snapshot = list(self._files)
-                file_count = len(self._files)
-        if files_snapshot is not None:
-            self.files_changed.emit(files_snapshot)
-            self._update_title_for_file_count(file_count)
-
-            self._emit_projection_changed()
+        self.files_changed.emit(list(remaining))
+        self._update_title_for_file_count(len(remaining))
+        self._emit_projection_changed()
 
     def clear_files(self) -> None:
         """Remove all files from the input list."""

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QListWidget, QListWidgetItem
+from PySide6.QtWidgets import QScrollArea
 
 from docwen_gui.i18n import t as _t
 from docwen_gui.styles.theme_manager import ThemeManager
@@ -38,21 +38,20 @@ def test_wrapped_status_stays_readable_as_batch_list_resizes(qapp, qtbot, locale
         output_path="/example/result.docx" if status == "completed" else None,
         error_count=3 if status == "failed" else 0,
     )
-    listing = QListWidget()
+    listing = QScrollArea()
     qtbot.addWidget(listing)
     listing.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    item = QListWidgetItem(listing)
     card = BatchEntryItemWidget(entry)
-    listing.setItemWidget(item, card)
-    card.bind_list_item(listing, item)
+    listing.setWidgetResizable(True)
+    listing.setWidget(card)
     badge = card.info_badge
 
     def fits() -> None:
         # Measure the visible label at its actual wrapping width, rather
         # than merely checking the card's larger outer size hint.
         assert not card._typography_layout_timer.isActive()
-        assert card.width() == listing.viewport().width() - 2 * listing.spacing()
-        assert card.height() == item.sizeHint().height()
+        assert card.width() == listing.viewport().width()
+        assert card.height() >= card.minimumHeight()
         assert badge.height() >= badge.heightForWidth(badge.width())
         parent = badge.parentWidget()
         assert parent is not None
@@ -101,8 +100,8 @@ def test_public_batch_rows_follow_viewport_resizing(qapp, qtbot, tmp_path, local
         cards = widget.findChildren(BatchEntryItemWidget)
         assert len(cards) == 1
         card = cards[0]
-        listing = next(item for item in widget.findChildren(QListWidget) if item.isVisible())
-        assert card.width() == listing.viewport().width() - 2 * listing.spacing()
+        listing = widget.inspector
+        assert card.width() == listing.viewport().width()
         badge = card.info_badge
         assert badge.isVisible()
         assert badge.height() >= badge.heightForWidth(badge.width())
@@ -147,9 +146,15 @@ def test_large_public_batch_resizes_without_recursive_layout(qapp, qtbot, tmp_pa
 
     def fits() -> None:
         cards = widget.findChildren(BatchEntryItemWidget)
-        assert len(cards) == len(sources)
-        listing = next(item for item in widget.findChildren(QListWidget) if item.isVisible())
-        expected_width = listing.viewport().width() - 2 * listing.spacing()
+        assert len(cards) == 1
+        view = widget._tabs["text"]
+        assert view.model().rowCount() == len(sources)
+        for row in (0, 249, 499):
+            index = view.model().index(row)
+            assert _t("components.file_drop.status.failed") in index.data(Qt.ItemDataRole.AccessibleTextRole)
+            assert view.visualRect(index).width() == view.viewport().width()
+        listing = widget.inspector
+        expected_width = listing.viewport().width()
         for card in cards:
             assert card.width() == expected_width
             badge = card.info_badge
@@ -163,14 +168,7 @@ def test_large_public_batch_resizes_without_recursive_layout(qapp, qtbot, tmp_pa
         assert [Path(path) for path in added] == sources and rejected == []
         for path in added:
             assert view_model.set_file_status(path, "failed", error_count=3)
-        # Card construction is intentionally spread across timer callbacks.
-        # Finish that fixture setup before measuring each resize's convergence;
-        # a busy Windows worker can still be constructing cards after 10 s.
-        qtbot.waitUntil(lambda: not widget._pending_entry_widget_attachments, timeout=30000)
         qtbot.waitUntil(fits, timeout=10000)
-        # With a synchronous layout per changed item, resizing the next card
-        # re-enters its siblings until this real batch exceeds Python's stack.
-        # pytest-qt captures exceptions raised by the actual Qt callbacks.
         for width in (600, 1000, 600):
             widget.resize(width, 700)
             qtbot.waitUntil(fits, timeout=10000)
