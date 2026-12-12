@@ -83,3 +83,20 @@ def sample_docx_path(tmp_path: Path) -> Path:
     doc.save(str(output_path))
 
     return output_path
+
+
+@pytest.fixture
+def trees(monkeypatch):
+    """Capture the semantic trees built by this test before Markdown rendering."""
+    from docwen_plugin_document.to_markdown.content_tree import DocxContent
+
+    original = DocxContent.read
+    results = []
+
+    def read(self, elements):
+        document = original(self, elements)
+        results.append(document)
+        return document
+
+    monkeypatch.setattr(DocxContent, "read", read)
+    return results
