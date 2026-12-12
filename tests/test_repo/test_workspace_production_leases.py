@@ -128,6 +128,45 @@ def test_nested_production_recovery_survives_lost_marker(tmp_path, owner, kind):
     assert not workspace_cleanup.create_plan(workspace_root=workspace)["entries"]
 
 
+@pytest.mark.parametrize(
+    "content", [b"", b'{"schema":"docwen.managed-run-recovery.v1","lease":', b"unreconciled", b"{}"]
+)
+@pytest.mark.parametrize("child_exists", [True, False])
+def test_damaged_recovery_blocks_expired_outer_run_after_marker_loss(tmp_path, content, child_exists):
+    _, workspace = create_workspace(tmp_path.resolve())
+    outer = workspace / "temp" / "outer"
+    create_lease(outer, created_at=datetime.now(UTC), state="completed-success")
+    child = outer / "stage" / "run"
+    marker = _marker(child, "msix", "msix-build-work")
+    marker.rename(tmp_path / "former-marker")
+    if not child_exists:
+        child.rename(tmp_path / "former-run")
+    recovery = child.with_suffix(".recovery.json")
+    recovery.write_bytes(content)
+
+    automatic = workspace_cleanup.create_plan(workspace_root=workspace)
+    assert not automatic["entries"]
+    (hold,) = automatic["observations"]["skipped"]
+    assert hold["path"] == str(outer)
+    assert "pending_run_recovery" in hold["reason"]
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="pending_run_recovery"):
+        _explicit(workspace, outer)
+    assert recovery.read_bytes() == content
+
+
+@pytest.mark.parametrize("content", [b"", b'{"schema":'])
+def test_nested_qa_fixture_cannot_mask_interrupted_json_write(tmp_path, content):
+    _, workspace = create_workspace(tmp_path.resolve())
+    outer = workspace / "temp" / "outer"
+    child = outer / "nested"
+    create_lease(outer, created_at=datetime.now(UTC), state="completed-success")
+    create_lease(child, created_at=datetime.now(UTC), state="retained-failure")
+    (outer / "nested.recovery.json").write_bytes(content)
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="pending_run_recovery"):
+        _explicit(workspace, outer)
+    assert not workspace_cleanup.create_plan(workspace_root=workspace)["entries"]
+
+
 def test_completed_macos_candidate_in_registered_checkout_is_kept(tmp_path, monkeypatch):
     engineering = tmp_path.resolve()
     repository = engineering / "repos" / "docwen"

@@ -440,7 +440,7 @@ def _production_identity(lease: object) -> bool:
     )
 
 
-def _nested_run_record(path: Path, *, recovery: bool = False) -> bool:
+def _nested_run_record(path: Path, *, recovery: bool = False, qa_text_fixture: bool = False) -> bool:
     """Distinguish a run at its declared location from copied fixture data."""
     metadata = os.lstat(_windows_extended_path(path))
     if _is_link_or_reparse(metadata) or not stat.S_ISREG(metadata.st_mode):
@@ -448,10 +448,13 @@ def _nested_run_record(path: Path, *, recovery: bool = False) -> bool:
     with plain_reader(path, metadata) as stream:
         try:
             record = json.load(stream)
+        except json.JSONDecodeError as error:
+            # A managed recovery is written as a JSON object. Even an empty
+            # file or a prefix of that object may be its only surviving trace.
+            text = error.doc.strip()
+            return not (qa_text_fixture and text and text.isprintable() and not text.startswith(("{", "[")))
         except (ValueError, RecursionError):
-            # Existing QA fixtures include arbitrary text in recovery files.
-            # A partially written lease marker cannot exclude a running build.
-            return not recovery
+            return True
     if _production_identity(record):
         return True
     expected = path.parent
@@ -459,6 +462,15 @@ def _nested_run_record(path: Path, *, recovery: bool = False) -> bool:
         expected /= path.name.removesuffix(".recovery.json")
         if isinstance(record, dict) and "lease" in record:
             record = record["lease"]
+        if (
+            not isinstance(record, dict)
+            or record.get("schemaVersion") != 1
+            or not isinstance(record.get("owner"), str)
+            or not record["owner"]
+            or not isinstance(record.get("root"), str)
+            or not Path(record["root"]).is_absolute()
+        ):
+            return True
         if _production_identity(record):
             return True
     return (
@@ -485,6 +497,7 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
     reparse_points: list[dict[str, Any]] = []
     lease_marker_paths: list[Path] = []
     fixture_markers: list[Path] = []
+    nested_recoveries: list[tuple[Path, dict[str, Any]]] = []
     owned_runs: dict[Path, dict[str, Any]] = {}
 
     def record(kind: str, relative: str, metadata: os.stat_result, extra: str = "") -> None:
@@ -531,12 +544,12 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
                     _assert_no_pending_run_recovery(current_path)
                 owned_runs[current_path] = owned_run
                 lease_marker_paths.append(marker)
-        # A failed cleanup can remove the marker before writing sibling evidence.
+        # The sibling run has not yet been visited in this top-down walk.
         for name in names:
-            if name.endswith(".recovery.json") and (
-                owned_run is None or _nested_run_record(current_path / name, recovery=True)
-            ):
-                raise HousekeepingError(f"pending_run_recovery:{current_path / name}")
+            if name.endswith(".recovery.json"):
+                if owned_run is None:
+                    raise HousekeepingError(f"pending_run_recovery:{current_path / name}")
+                nested_recoveries.append((current_path / name, owned_run))
         safe_directories: list[str] = []
         for name in sorted(directories):
             child = current_path / name
@@ -624,6 +637,19 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
         _nested_run_record(marker) for marker in fixture_markers
     ):
         raise HousekeepingError(f"target_changed_during_snapshot:{absolute_root}")
+    for recovery, parent in nested_recoveries:
+        sibling = owned_runs.get(recovery.parent / recovery.name.removesuffix(".recovery.json"))
+        # Nested pytest data can include plain text with a recovery suffix.
+        # A missing sibling lease cannot establish that exception.
+        qa_text_fixture = (
+            sibling is not None
+            and sibling is not parent
+            and sibling["owner"] == parent["owner"] == "docwen.tools.qa"
+            and sibling["kind"] == parent["kind"] == "pytest-runtime"
+            and sibling["state"] == "retained-failure"
+        )
+        if _nested_run_record(recovery, recovery=True, qa_text_fixture=qa_text_fixture):
+            raise HousekeepingError(f"pending_run_recovery:{recovery}")
     return {
         "bytes": total_bytes,
         "files": file_count,
