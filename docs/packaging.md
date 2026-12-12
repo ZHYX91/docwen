@@ -48,6 +48,10 @@ Windows builds once from the verified source and locked toolchain. Both Windows 
 
 Windows 从已验证源码和锁定工具链构建一次。两个 Windows 构建入口均核对 `uv.lock` 与所选 Git 提交，正式构建在回执中记录锁文件 SHA-256，以及实际产物路径、大小与摘要。必需入口、资源与布局、路径安全、实包功能、候选来源和公开字节均须通过验证。
 
+The Windows workflow extracts `DocWen-windows-x64.zip` into a new leased directory after checking the archive against the production receipt. It checks the extracted files against the recorded inventory before each smoke test. The CLI checks proofreading and document fields. The two GUI runs check settings and document fields separately. After cleanup, the workflow rechecks the ZIP and pins its digest and the producer metadata digest in `windows-subjects.sha256` for attestation. Package-only runs perform the same tests and omit the producer metadata and attestation.
+
+Windows 工作流先按生产回执核对 `DocWen-windows-x64.zip`，再解压到本次新建并持有租约的目录。每次冒烟测试前都按生产清单核对解压文件。CLI 检查校对报告和公文域，两次 GUI 测试分别检查设置和公文域。清理完成后再次核对 ZIP，将其摘要和生产元数据摘要写入 `windows-subjects.sha256`，供签发构建证明使用。仅打包模式执行相同测试，省略生产元数据和构建证明。
+
 ## Release gates / 发布门禁
 
 The Linux production build runs once in the digest-pinned Ubuntu 24.04 container declared in the release workflow and produces both archives. `scripts/release/install_linux_build_dependencies.sh` installs system dependencies from one dated Ubuntu archive snapshot and ignores other package repositories. Update the container digest and archive snapshot deliberately, then repeat the build and both extracted-package checks. The host runner's preinstalled libraries are not production build inputs.

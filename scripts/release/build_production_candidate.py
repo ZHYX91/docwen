@@ -654,6 +654,7 @@ def _build(args: argparse.Namespace, roots: _BuildRoots) -> dict[str, Any]:
     resolved = {
         "schemaVersion": 1,
         "classification": "PRODUCTION_PAYLOAD_VERIFIED",
+        "version": manifest["product"]["version"],
         "source": {
             "commit": commit,
             "tree": tree,

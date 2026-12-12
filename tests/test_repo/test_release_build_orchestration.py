@@ -190,12 +190,16 @@ def test_release_workflow_builds_each_supported_package_once_and_runs_packaged_g
 
     windows_commands = _commands(windows)
     assert "scripts/release/build_production_candidate.py" in windows_commands
-    assert "--proofread-report-smoke" in windows_commands
-    assert "verify_packaged_gui.py" in windows_commands
-    assert "--settings-smoke" in windows_commands
+    assert "scripts/release/windows_candidate.py" in windows_commands
+    assert '"--directory", $output' in windows_commands
+    assert "$output/payload" not in windows_commands
+    assert 'if ($env:PACKAGE_ONLY -eq "true") { $smokeArguments += "--smoke-only" }' in windows_commands
+    attestation = next(
+        step for step in windows["steps"] if step.get("name") == "Attest Windows package and producer metadata"
+    )
+    assert attestation["with"] == {"subject-checksums": "${{ runner.temp }}/docwen-candidate/windows-subjects.sha256"}
     assert "build_msix.py" not in windows_commands
-    assert windows_commands.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 4
-    assert windows_commands.count("--gongwen-fields-smoke") == 2
+    assert windows_commands.count("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }") == 2
     assert '$env:PYTHONUTF8 = "1"' in windows_commands
     assert '$env:PYTHONIOENCODING = "utf-8"' in windows_commands
 

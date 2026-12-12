@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,18 +17,26 @@ if __package__ in {None, ""}:
 from scripts.release.publication_contract import (
     WORKFLOW,
     canonical_json,
+    checksum_bytes,
     file_identity,
     package_names,
+    parse_object,
     read_object,
     require,
 )
 from scripts.release.publication_download import atomic_record, pending_record, regular_file, require_record_filesystem
-from scripts.release.publication_http import GitHub
+from scripts.release.publication_http import GitHub, run_artifacts
 from scripts.release.publication_session import candidate_jobs, verify_provenance
 
 NAME = "windows-candidate.json"
+SUBJECTS = "windows-subjects.sha256"
 ARCHIVE = "DocWen-windows-x64.zip"
 SCHEMA = "docwen-windows-producer-v1"
+SMOKE_COMMANDS = (
+    ("verify_packaged_cli.py", "--proofread-report-smoke", "--gongwen-fields-smoke"),
+    ("verify_packaged_gui.py", "--settings-smoke"),
+    ("verify_packaged_gui.py", "--gongwen-fields-smoke"),
+)
 SOURCE_JOBS = {
     "Source identity",
     "source-checks",
@@ -65,9 +76,68 @@ def validate(record: dict[str, Any], *, repository: str, version: str, commit: s
     )
 
 
+def _smoke_archive(directory: Path, record: dict[str, Any]) -> None:
+    from scripts.release.build_production_candidate import PRODUCTION_OUTPUT_LEASE, canonical_bytes, capture_payload
+    from scripts.release.msix_candidate import extract_portable_archive
+    from tools.run_lease import managed_run
+
+    archive = directory / ARCHIVE
+    expected = record["assets"][ARCHIVE]
+    evidence = directory / "evidence"
+    receipt = evidence / "resolved-build-inputs.json"
+    inventory = evidence / "payload-manifest.json"
+    original = receipt.read_bytes()
+    resolved = parse_object(original)
+    manifest = inventory.read_bytes()
+    require(
+        not os.path.lexists(directory / PRODUCTION_OUTPUT_LEASE)
+        and resolved.get("schemaVersion") == 1
+        and resolved.get("classification") == "PRODUCTION_PAYLOAD_VERIFIED"
+        and resolved.get("version") == record["version"]
+        and resolved.get("source", {}).get("commit") == record["sourceCommit"]
+        and resolved.get("offlineZip") == {"name": ARCHIVE, **expected}
+        and resolved.get("payloadManifestSha256") == hashlib.sha256(manifest).hexdigest(),
+        "Windows production evidence mismatch",
+    )
+    with managed_run(
+        directory.parent, prefix="windows-smoke-", owner="docwen.release.windows", kind="portable-smoke"
+    ) as run:
+        binary_dir = run.root / "payload"
+        extract_portable_archive(archive, binary_dir, expected)
+        extracted = binary_dir.lstat()
+        for script, *flags in SMOKE_COMMANDS:
+            require(
+                binary_dir.resolve(strict=True) == binary_dir
+                and os.path.samestat(extracted, binary_dir.lstat())
+                and canonical_bytes({"schemaVersion": 1, "files": capture_payload(binary_dir)}) == manifest,
+                "Windows extracted payload mismatch",
+            )
+            subprocess.run(
+                [sys.executable, str(Path(__file__).with_name(script)), "--binary-dir", str(binary_dir), *flags],
+                check=True,
+            )
+    require(
+        not os.path.lexists(directory / PRODUCTION_OUTPUT_LEASE)
+        and receipt.read_bytes() == original
+        and inventory.read_bytes() == manifest,
+        "Windows build evidence changed",
+    )
+
+
 def create(
-    directory: Path, *, repository: str, version: str, commit: str, run_id: int, attempt: int, source_ref: str
+    directory: Path,
+    *,
+    repository: str,
+    version: str,
+    commit: str,
+    run_id: int,
+    attempt: int,
+    source_ref: str,
+    smoke_only: bool = False,
 ) -> dict[str, Any]:
+    require(not any(os.path.lexists(directory / name) for name in (NAME, SUBJECTS)), "Windows metadata already exists")
+    archive = directory / ARCHIVE
+    identity = archive.lstat()
     record = {
         "schema": SCHEMA,
         "repository": repository,
@@ -77,8 +147,19 @@ def create(
         "assets": {ARCHIVE: file_identity(directory / ARCHIVE)},
     }
     validate(record, repository=repository, version=version, commit=commit)
+    _smoke_archive(directory, record)
+    require(
+        os.path.samestat(identity, archive.lstat()) and file_identity(archive) == record["assets"][ARCHIVE],
+        "Windows archive changed during smoke",
+    )
+    if smoke_only:
+        return record
+    metadata = canonical_json(record)
     with (directory / NAME).open("xb") as stream:
-        stream.write(canonical_json(record))
+        stream.write(metadata)
+    subjects = {**record["assets"], NAME: {"sha256": hashlib.sha256(metadata).hexdigest()}}
+    with (directory / SUBJECTS).open("xb") as stream:
+        stream.write(checksum_bytes(subjects))
     return record
 
 
@@ -127,9 +208,7 @@ def fetch(
         )
     producer = next(job for job in jobs["jobs"] if job["name"] == "Build Windows packages")
     require(producer.get("run_attempt", attempt) == attempt, "Windows producer attempt mismatch")
-    listing = api.get(f"{prefix}/actions/runs/{run_id}/artifacts?per_page=100")
-    require(listing.get("total_count") == len(listing.get("artifacts", [])), "incomplete artifact listing")
-    metadata = _sibling(listing["artifacts"], f"docwen-windows-metadata-{run_id}-{attempt}", run_id)
+    metadata = _sibling(run_artifacts(api, run_id), f"docwen-windows-metadata-{run_id}-{attempt}", run_id)
     require(
         type(metadata.get("size_in_bytes")) is int and 0 < metadata["size_in_bytes"] <= 1024**2,
         "Windows metadata too large",
@@ -230,6 +309,7 @@ def main() -> None:
     for field in ("run-id", "attempt"):
         parser.add_argument("--" + field, type=int, required=True)
     parser.add_argument("--directory", type=Path, required=True)
+    parser.add_argument("--smoke-only", action="store_true")
     args = parser.parse_args()
     create(
         args.directory,
@@ -239,6 +319,7 @@ def main() -> None:
         run_id=args.run_id,
         attempt=args.attempt,
         source_ref=args.source_ref,
+        smoke_only=args.smoke_only,
     )
 
 

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 from scripts.release import build_production_candidate as production
+from scripts.release import windows_candidate
+from scripts.release.publication_contract import PublicationError
 
 pytestmark = pytest.mark.contract
 
@@ -159,6 +161,24 @@ def test_candidate_records_one_build_without_precomputed_output_hashes(
     assert result["payloadManifestSha256"] == production.sha256_file(payload_manifest_path)
     archive = output / result["offlineZip"]["name"]
     assert result["offlineZip"]["sha256"] == production.sha256_file(archive)
+    smoke_calls = []
+    monkeypatch.setattr(windows_candidate.subprocess, "run", lambda command, **_: smoke_calls.append(command))
+    options = {
+        "repository": "ZHYX91/docwen",
+        "commit": source_commit,
+        "version": manifest["product"]["version"],
+        "run_id": 1,
+        "attempt": 1,
+        "source_ref": "refs/heads/main",
+    }
+    if cleanup_failure is None:
+        record = windows_candidate.create(output, **options)
+        assert record["assets"][archive.name]["sha256"] == result["offlineZip"]["sha256"]
+        assert len(smoke_calls) == 3
+    else:
+        with pytest.raises(PublicationError, match="Windows production evidence mismatch"):
+            windows_candidate.create(output, **options)
+        assert not smoke_calls
     with zipfile.ZipFile(archive) as packaged:
         assert packaged.namelist() == ["DocWen.exe", "DocWenCLI.exe", "README.ja-JP.md", "README.md", "SOURCE_CODE.txt"]
         assert packaged.read("README.md").decode("utf-8") == "[日本語](README.ja-JP.md)\n"
