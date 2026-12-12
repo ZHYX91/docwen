@@ -50,6 +50,32 @@ def _projection(monkeypatch: pytest.MonkeyPatch, *, office_available: bool = Tru
     )
 
 
+@pytest.mark.parametrize("source", ["doc", "wps", "rtf", "odt"])
+def test_preconverted_documents_share_docx_ocr_constraints(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: str
+) -> None:
+    source_path = tmp_path / f"source.{source}"
+    source_path.write_bytes(b"admission handle fixture")
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    controller = _OptimizerController(_projection(monkeypatch))
+    service = ConversionService(controller, _Committer())
+    request = _request(
+        source_path,
+        staging,
+        capability_id=f"convert.{source}.to_markdown",
+        media_type=get_media_type(source),
+        options={"image_mode": "base64", "recognize_text": True, "ocr_placement": "image_md"},
+    )
+    request = replace(request, inputs=(replace(request.inputs[0], kind="document"),))
+    with pytest.raises(ConversionServiceError) as error:
+        service.plan(request)
+    assert error.value.code == "option_value_invalid"
+    assert not controller.prepared and not list(staging.iterdir())
+    valid = replace(request, options={**request.options, "ocr_placement": "main_md"})
+    assert service.plan(valid).effective_options["image_mode"] == "base64"
+
+
 @pytest.mark.parametrize("source", ["docx", "doc", "wps", "rtf", "odt"])
 @pytest.mark.parametrize("office_available", [False, True])
 def test_optimizer_and_plain_conversion_share_complete_chain_availability(

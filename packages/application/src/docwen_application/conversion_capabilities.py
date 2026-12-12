@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -49,6 +50,7 @@ from docwen_application.conversion_contracts import (
     XLSX_TO_MARKDOWN_CAPABILITY_ID,
     XPS_MEDIA_TYPE,
     XPS_TO_MARKDOWN_CAPABILITY_ID,
+    ConversionServiceError,
     InputShape,
     InputSlot,
     OutputShape,
@@ -448,6 +450,7 @@ class CapabilityBinding:
     optimization_id: str | None = None
 
     declared_inputs: InputShape | None = None
+    validate_options: Callable[[dict[str, Any]], None] | None = None
 
     @property
     def input_shape(self) -> InputShape:
@@ -465,6 +468,16 @@ class CapabilityBinding:
             max_items=1 if self.input_cardinality == "one" else None,
         )
         return InputShape(slots=(source,))
+
+
+def _validate_docx_export(options: dict[str, Any]) -> None:
+    if options.get("image_mode") == "base64" and options.get("ocr_placement") == "image_md":
+        raise ConversionServiceError(
+            "invalid_request",
+            "option_value_invalid",
+            "Base64 images require OCR text in the primary Markdown document.",
+            details={"option_key": "ocr_placement"},
+        )
 
 
 _RESOLVED_INPUTS = InputShape(
@@ -532,6 +545,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_DOCX_TO_MARKDOWN_OPTIONS,
+        validate_options=_validate_docx_export,
         limitations=_DOCUMENT_SEMANTICS_MACHINE_LIMITATIONS,
     ),
     CapabilityBinding(
