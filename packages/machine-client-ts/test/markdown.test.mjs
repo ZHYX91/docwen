@@ -257,3 +257,26 @@ test("Wiki image extensions use lowercase rather than Unicode case folding", asy
   }];
   assert.equal((await parse()).requests[0].kind, "wiki_embed");
 });
+
+for (const [literal, quoted] of [
+  ["甲.png", "%E7%94%B2.png"], ["A One.png", "A%20One.png"],
+  ["😀%20.png", "%F0%9F%98%80%20.png"], ["O'Brien&Co.png", "O%27Brien&Co.png"],
+]) {
+  for (const reference of [false, true]) {
+    test("literal destination agrees with Core URI quoting " + literal + (reference ? " reference" : " inline"), async () => {
+      const mark = reference ? "![x][a]" : "![x](<" + literal + ">)";
+      const text = reference ? mark + "\n\n[a]: <" + literal + ">" : mark;
+      const { report, parse } = await example([text]);
+      const offset = text.indexOf(literal);
+      report.requests = [{
+        id: "r1", segment_id: "s1", kind: "image", syntax: reference ? "full" : "inline",
+        token_sha256: sha256(mark), range: span(0, [...mark].length), target: quoted,
+        target_range: span(offset, offset + [...literal].length),
+        ...(reference && { definition_range: span(mark.length + 2, [...text].length) }),
+      }];
+      assert.equal((await parse()).requests[0].target, quoted);
+      report.requests[0].target = "other.png";
+      await assert.rejects(parse(), MarkdownError);
+    });
+  }
+}

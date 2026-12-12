@@ -193,7 +193,7 @@ function checkDestination(text: string, destination: Span, outer: Span, inline: 
 }
 
 // Check the claimed slices. Markdown destination escaping and entities belong to Core.
-function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, destination: Span): string {
+function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, destination: Span, checked: Set<number>): string {
   const token = text.slice(mark.start, mark.end);
   requireThat(!escaped(text, mark.start));
   if (item.syntax === "wiki") {
@@ -220,10 +220,17 @@ function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, 
     }
     if (item.syntax === "collapsed") requireThat(token.endsWith("][]"));
     if (item.syntax === "full") requireThat(token.includes("][") && !token.endsWith("][]"));
-    // Plain URI-safe spellings must already match. Never decode the authored Markdown a second time.
-    if (destination.end - destination.start <= 4096) {
-      const raw = text.slice(destination.start, destination.end);
-      if (/^[A-Za-z0-9._~:/?#@!$()*+,;=%-]+$/u.test(raw)) requireThat(raw === item.target);
+    // Uses of the same definition already have identical ranges and targets.
+    if (item.definition_range) {
+      if (checked.has(item.definition_range.start)) return token;
+      checked.add(item.definition_range.start);
+    }
+    // Mirror Core's URI quoting once for literal paths. Leave escapes and entities to Core.
+    const raw = text.slice(destination.start, destination.end);
+    if (!/\\|&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]+|[^\t\n\f <&#;]{1,32});/u.test(raw)) {
+      requireThat(raw.length <= 4096);
+      const quoted = encodeURI(raw).replaceAll("%25", "%").replaceAll("'", "%27");
+      requireThat(quoted === item.target);
     }
   }
   return token;
@@ -248,8 +255,9 @@ export async function parseMarkdownAnalysis(
     throw new MarkdownError("invalid_markdown_analysis");
   }
   const { report, ranges } = parsed;
+  const checked = new Set<number>();
   for (const [i, request] of report.requests.entries()) {
-    const token = validateToken(source.text, request, ranges[2 * i]!, ranges[2 * i + 1]!);
+    const token = validateToken(source.text, request, ranges[2 * i]!, ranges[2 * i + 1]!, checked);
     const hash = await sha256(encoder.encode(token));
     signal?.throwIfAborted();
     requireThat(hash === request.token_sha256, "markdown_source_mismatch");
