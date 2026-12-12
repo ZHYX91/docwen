@@ -210,6 +210,13 @@ class _BuildLease(OwnedRunLease):
             "production_build_lease_changed",
         )
 
+    def finish_work(self, *, keep: bool) -> None:
+        self.verify()
+        # Retained work must never be visible to automatic success cleanup.
+        self.save("retained-manual" if keep else "completed-success")
+        if not keep:
+            self.remove()
+
     def remove(self) -> None:
         with self.pin_root():
             self.verify()
@@ -688,12 +695,7 @@ def _build(args: argparse.Namespace, roots: _BuildRoots) -> dict[str, Any]:
     # Cleanup still gates publication, but can no longer discard the verified
     # archive and evidence if closing the work lease fails.
     roots.payload_complete = True
-    roots.work.verify()
-    roots.work.save("completed-success")
-    if getattr(args, "keep_work_root", False):
-        roots.work.save("retained-manual")
-    else:
-        roots.work.remove()
+    roots.work.finish_work(keep=getattr(args, "keep_work_root", False))
     roots.work = None
     roots.output.verify()
     roots.output.marker.unlink()

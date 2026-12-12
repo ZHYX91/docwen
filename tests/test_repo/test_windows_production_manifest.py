@@ -581,3 +581,18 @@ def test_incomplete_output_losing_marker_during_removal_records_original_identit
     assert record["knownOutcome"] == ("retained-interrupted" if interrupted else "retained-failure")
     assert record["executionError"]["type"] == type(error).__name__
     assert record["recordingError"]["message"] == "locked partial payload"
+
+
+def test_retained_build_never_advertises_reclaimable_success(tmp_path, monkeypatch):
+    work = production._BuildLease.create(tmp_path.resolve() / "kept", kind="production-build-work")
+    save = production._BuildLease.save
+    observed = []
+
+    def record(lease, state):
+        save(lease, state)
+        observed.append(json.loads(lease.marker.read_bytes())["state"])
+
+    monkeypatch.setattr(production._BuildLease, "save", record)
+    work.finish_work(keep=True)
+    assert observed == ["retained-manual"]
+    work.verify()
