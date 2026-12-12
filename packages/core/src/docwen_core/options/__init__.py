@@ -7,9 +7,34 @@ for their own public routes.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from docwen_core.text.heading_merge import DEFAULT_HEADING_MERGE_PUNCTUATION
+
+TABLE_MERGE_MODES = ("row", "col", "cell")
+
+
+def matches_option_enum(value: Any, choices: object) -> bool:
+    """Check JSON enum membership without allowing booleans as integers."""
+    return isinstance(choices, (list, tuple)) and any(
+        isinstance(value, bool) == isinstance(choice, bool) and value == choice for choice in choices
+    )
+
+
+def invalid_option_enums(options: Mapping[str, Any], schema: Mapping[str, Any]) -> list[str]:
+    """Check supplied values against the selected route's explicit top-level enums."""
+    properties = schema.get("properties")
+    if not isinstance(properties, Mapping):
+        return []
+    return sorted(
+        key
+        for key, value in options.items()
+        if isinstance(spec := properties.get(key), Mapping)
+        and "enum" in spec
+        and not matches_option_enum(value, spec["enum"])
+    )
+
 
 # ── Common options (shared across all converters) ────────────────────
 
