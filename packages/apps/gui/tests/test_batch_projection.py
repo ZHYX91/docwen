@@ -132,6 +132,7 @@ def test_inspector_tracks_input_ownership_across_selection_and_worker_drain(qtbo
     _add_synthetic(vm, paths)
     listing = widget._tabs["text"]
     listing.setCurrentIndex(listing.model().index(0, 0))
+    assert widget._details is not None
     button = widget._details.remove_button
     assert button.isEnabled()
 

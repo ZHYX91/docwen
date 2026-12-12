@@ -6,6 +6,7 @@ from io import BytesIO
 import pytest
 from docx import Document
 from PIL import Image
+from PIL.GifImagePlugin import GifImageFile
 
 from docwen_core.embedded_image import MAX_EMBEDDED_FRAMES, EmbeddedImageError, verify_embedded_image
 from docwen_core.links import DeclaredResourceResolver, _data_uri
@@ -27,6 +28,7 @@ def test_markdown_rasters_obey_docx_frame_boundary(tmp_path, frames):
     blue = Image.new("RGB", (2, 2), "blue")
     red.save(path, format="GIF", save_all=True, append_images=([blue, red] * 500)[: frames - 1])
     with Image.open(path) as image:
+        assert isinstance(image, GifImageFile)
         assert image.n_frames == frames
     payload = path.read_bytes()
     uri = "data:image/gif;base64," + b64encode(payload).decode("ascii")

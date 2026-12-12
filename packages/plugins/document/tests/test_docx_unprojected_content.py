@@ -75,7 +75,9 @@ def test_selected_content_loss_has_part_path_without_loading_object(tmp_path, mo
         etree.SubElement(wrapper, qn("w:r")).extend([deepcopy(obj), deepcopy(symbol)])
     if selected:
         alternate = _alternate([chunk, para._p], selected)
-        para._p.getparent().remove(para._p)
+        parent = para._p.getparent()
+        assert parent is not None
+        parent.remove(para._p)
         before._p.addnext(alternate)
     else:
         before._p.addnext(chunk)
@@ -135,7 +137,9 @@ def test_secondary_story_losses_only_follow_visible_selected_nodes(tmp_path, sto
     hidden.font.hidden = True
     hidden._r.extend([deepcopy(obj), deepcopy(symbol)])
     blocks = _alternate([OxmlElement("w:altChunk"), paragraph._p], "Choice")
-    paragraph._p.getparent().remove(paragraph._p)
+    parent = paragraph._p.getparent()
+    assert parent is not None
+    parent.remove(paragraph._p)
     if story == "textbox":
         drawing = etree.SubElement(anchor.add_run()._r, qn("w:drawing"))
         etree.SubElement(drawing, qn("w:txbxContent")).append(blocks)

@@ -30,10 +30,13 @@ class TestRuntimeRequestBinding:
     @pytest.mark.parametrize("source", ["doc", "odt"])
     def test_missing_docx_bridge_blocks_standard_execution_before_build(self, window, monkeypatch, source):
         projection = optimization_capability_projection()
-        document = next(group for group in projection["sources"] if group["id"] == "document")
+        sources = projection["sources"]
+        counts = projection["counts"]
+        assert isinstance(sources, list) and isinstance(counts, dict)
+        document = next(group for group in sources if group["id"] == "document")
         document["routes"] = [route for route in document["routes"] if route["target"] != "docx" or route["action"]]
-        projection["counts"]["routes"] -= 1
-        projection["counts"]["available_routes"] -= 1
+        counts["routes"] -= 1
+        counts["available_routes"] -= 1
         window._view_model._controller = SimpleNamespace(
             has_runtime=True,
             describe_runtime_capabilities=lambda: projection,

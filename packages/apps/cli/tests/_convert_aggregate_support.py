@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -19,10 +20,8 @@ from docwen_core.models import (
 )
 
 
-def _fake_args(extra: dict | None = None) -> object:
+def _fake_args(extra: dict | None = None) -> argparse.Namespace:
     """Build a minimal namespace for normalized aggregate commands."""
-    import argparse
-
     ns = argparse.Namespace()
     # Common args
     ns.action = ""
