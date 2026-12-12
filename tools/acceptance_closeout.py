@@ -200,10 +200,12 @@ def close_run(
     subject = _validate_subject(name=subject_name, sha256=subject_sha256, size=subject_bytes)
     requested_run = Path(os.path.abspath(run_root))
     run = requested_run.resolve(strict=True)
-    if (workspace / "acceptance") in run.parents and requested_run != run:
+    if requested_run != run or ".." in run_root.parts:
         raise AcceptanceCloseoutError(f"linked_acceptance_run:{requested_run}")
     root = run.lstat()
     boundary = _managed_boundary(run, workspace_root=workspace)
+    if not workspace_cleanup._chain_is_plain(requested_run, boundary=boundary):
+        raise AcceptanceCloseoutError(f"linked_acceptance_run:{requested_run}")
 
     marker = run / workspace_cleanup.LEASE_NAME
     try:

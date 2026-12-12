@@ -494,3 +494,24 @@ def test_replaced_claim_stops_before_apply_and_preserves_new_directory(tmp_path,
     with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="receipt_claim_changed"):
         _close_fixture(workspace, run)
     assert claim.is_dir() and run.is_dir()
+
+
+@pytest.mark.parametrize("area", ["temp", "build", "acceptance"])
+@pytest.mark.parametrize("alias", ["root", "ancestor"])
+def test_run_alias_cannot_select_another_terminal_lease(tmp_path, monkeypatch, area, alias):
+    workspace = _workspace(tmp_path)
+    other = _leased_run(workspace, state="retained-failure")
+    requested = workspace / area / "requested"
+    if alias == "ancestor":
+        requested /= other.name
+    resolve = Path.resolve
+
+    def redirect(path, strict=False):
+        return other if path == requested else resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", redirect)
+    monkeypatch.setattr(acceptance_closeout, "_read_input", lambda *a, **kw: pytest.fail("read another lease"))
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="linked_acceptance_run"):
+        _close_fixture(workspace, requested)
+    assert (other / "summary.log").read_bytes() == b"passed\n"
+    assert not list((workspace / "acceptance").glob("*.json"))
