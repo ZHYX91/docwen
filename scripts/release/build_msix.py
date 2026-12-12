@@ -35,7 +35,7 @@ from scripts.icon_pixels import unpremultiply_rgba  # noqa: E402 - standalone sc
 from scripts.release.msix_candidate import extract_candidate  # noqa: E402
 from scripts.release.publication_contract import PublicationError, canonical_json, file_identity  # noqa: E402
 from scripts.release.publication_download import atomic_record  # noqa: E402
-from tools.run_lease import lease_payload, managed_run, transition  # noqa: E402
+from tools.run_lease import OwnedRunLease, lease_payload, managed_run  # noqa: E402
 from tools.workspace_root import WorkspaceRootError, resolve_workspace_root  # noqa: E402
 
 _SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
@@ -442,32 +442,83 @@ def _safe_work_path(path: Path) -> Path:
     return resolved
 
 
-def _create_work_root(path: Path) -> Path:
-    resolved = _safe_work_path(path)
-    _require(not resolved.exists(), "msix_work_root_already_exists")
-    resolved.mkdir(parents=True)
-    lease = lease_payload(resolved, owner="docwen.release.msix", kind="msix-build-work")
-    (resolved / ".docwen-temp-lease.json").write_text(json.dumps(lease, indent=2) + "\n", encoding="utf-8")
-    return resolved
+def _create_work_root(path: Path) -> OwnedRunLease:
+    root = _safe_work_path(path)
+    _require(not root.exists(), "msix_work_root_already_exists")
+    root.mkdir(parents=True)
+    identity = root.lstat()
+    owner = "docwen.release.msix"
+    payload = lease_payload(root, owner=owner, kind="msix-build-work")
+    content = canonical_json(payload)
+    _require(
+        _safe_work_path(root) == root
+        and stat.S_ISDIR(identity.st_mode)
+        and identity.st_ino != 0
+        and os.path.samestat(identity, root.lstat()),
+        "msix_work_identity_changed",
+    )
+    with (root / ".docwen-temp-lease.json").open("xb") as stream:
+        marker_identity = os.fstat(stream.fileno())
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+    work = OwnedRunLease(root, identity, marker_identity, payload, owner, content)
+    _verify_work(work)
+    return work
 
 
-def _finish_work_root(work: Path, *, state: str) -> None:
-    _require(_safe_work_path(work) == work, "msix_work_identity_changed")
-    marker = work / ".docwen-temp-lease.json"
-    _require(not marker.is_symlink(), "msix_work_lease_link_forbidden")
-    lease = json.loads(marker.read_text(encoding="utf-8"))
-    transition(lease, root=work, owner="docwen.release.msix", state=state)
-    marker.write_text(json.dumps(lease, indent=2) + "\n", encoding="utf-8")
-    if state == "completed-success":
-        try:
-            shutil.rmtree(work)
-        except OSError as error:
-            transition(lease, root=work, owner="docwen.release.msix", state="retained-cleanup-failure")
+def _verify_work(work: OwnedRunLease, *, allow_missing_marker: bool = False) -> None:
+    _require(_safe_work_path(work.root) == work.root, "msix_work_identity_changed")
+    work.check_root()
+    try:
+        current = work.marker.lstat()
+    except FileNotFoundError:
+        if allow_missing_marker:
+            return
+        raise
+    _require(
+        stat.S_ISREG(current.st_mode)
+        and not getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        and current.st_nlink == 1
+        and current.st_ino != 0
+        and os.path.samestat(current, work.marker_identity)
+        and work.marker.read_bytes() == work.marker_content,
+        "msix_work_lease_changed",
+    )
+
+
+def _finish_work_root(work: OwnedRunLease, *, state: str) -> None:
+    try:
+        _verify_work(work)
+        work.save(state)
+        _verify_work(work)
+    except (OSError, ValueError, MsixBuildError) as error:
+        work.record_recovery(error, "terminal-recording", outcome=state, recording_error=error)
+        raise
+    if state != "completed-success":
+        return
+
+    # Only a partially completed rmtree can justify restoring a missing
+    # marker. Keep the original directory pinned throughout that recovery.
+    recorded = False
+    try:
+        with work.pin_root():
+            _verify_work(work)
             try:
-                marker.write_text(json.dumps(lease, indent=2) + "\n", encoding="utf-8")
-            except OSError as lease_error:
-                error.add_note(f"Could not record cleanup failure: {lease_error}")
-            raise
+                shutil.rmtree(work.root)
+            except (OSError, KeyboardInterrupt) as error:
+                try:
+                    _verify_work(work, allow_missing_marker=True)
+                    work.save("retained-cleanup-failure", restore_missing=True)
+                    _verify_work(work)
+                    recorded = True
+                except (OSError, ValueError, MsixBuildError) as secondary:
+                    work.report_secondary(error, secondary)
+                raise
+    except (OSError, ValueError, MsixBuildError, KeyboardInterrupt) as error:
+        if not recorded:
+            work.record_recovery(error, "cleanup-recording", outcome=state, recording_error=error)
+        raise
 
 
 def find_makeappx(explicit: Path | None = None) -> Path:
@@ -503,7 +554,7 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def write_resource_index(staging_root: Path, work: Path, makepri: Path) -> None:
+def write_resource_index(staging_root: Path, lease: OwnedRunLease, makepri: Path) -> None:
     """Index Shell icon qualifiers; loose qualified PNGs alone are insufficient.
 
     Keep the SDK-generated defaults but index only the Shell assets. Python
@@ -511,9 +562,11 @@ def write_resource_index(staging_root: Path, work: Path, makepri: Path) -> None:
     resources out of the single Store package.
     """
     _require(makepri.is_file(), "makepri_not_found")
+    work = lease.root
     config_path = work / "priconfig.xml"
 
     def run(arguments: list[str]) -> None:
+        _verify_work(lease)
         completed = subprocess.run(
             [str(makepri), *arguments],
             cwd=work,
@@ -527,6 +580,7 @@ def write_resource_index(staging_root: Path, work: Path, makepri: Path) -> None:
         _require(completed.returncode == 0, f"makepri_failed:{completed.stdout}:{completed.stderr}")
 
     run(["createconfig", "/cf", str(config_path), "/dq", "en-US", "/o"])
+    _verify_work(lease)
     tree = ElementTree.parse(config_path)
     root = tree.getroot()
     for packaging in root.findall("packaging"):
@@ -554,12 +608,9 @@ def write_resource_index(staging_root: Path, work: Path, makepri: Path) -> None:
         index.remove(indexer)
     ElementTree.SubElement(index, "indexer-config", {"type": "RESFILES", "qualifierDelimiter": "."})
     tree.write(config_path, encoding="utf-8", xml_declaration=True)
-    try:
-        run(
-            ["new", "/pr", str(staging_root), "/cf", str(config_path), "/of", str(staging_root / "resources.pri"), "/o"]
-        )
-    finally:
-        resource_list.unlink()
+    run(["new", "/pr", str(staging_root), "/cf", str(config_path), "/of", str(staging_root / "resources.pri"), "/o"])
+    _verify_work(lease)
+    resource_list.unlink()
     _require((staging_root / "resources.pri").is_file(), "makepri_output_missing")
 
 
@@ -604,12 +655,12 @@ def build_msix(
             not metadata_output.resolve().is_relative_to(work_root.resolve()),
             "msix_metadata_must_be_outside_work",
         )
-    safe_work_root = _create_work_root(work_root)
+    work = _create_work_root(work_root)
     try:
         result = _build_msix(
             payload_root=payload_root,
             output=output,
-            work=safe_work_root,
+            work=work,
             config=config,
             makeappx=makeappx,
             portable_zip=portable_zip,
@@ -618,8 +669,9 @@ def build_msix(
         if packaging_commit is not None:
             _require(re.fullmatch(r"[0-9a-f]{40}", packaging_commit) is not None, "msix_packaging_commit_invalid")
             result["packagingCommit"] = packaging_commit
+        _verify_work(work)
         _publish_msix(
-            built=safe_work_root / "built.msix",
+            built=work.root / "built.msix",
             output=output.resolve(),
             metadata=result,
             metadata_output=metadata_output.resolve() if metadata_output is not None else None,
@@ -627,13 +679,13 @@ def build_msix(
     except BaseException as error:
         try:
             _finish_work_root(
-                safe_work_root,
+                work,
                 state="retained-interrupted" if isinstance(error, KeyboardInterrupt) else "retained-failure",
             )
         except (OSError, ValueError, MsixBuildError) as lease_error:
             error.add_note(f"Could not record retained MSIX work: {lease_error}")
         raise
-    _finish_work_root(safe_work_root, state="completed-success")
+    _finish_work_root(work, state="completed-success")
     return result
 
 
@@ -641,7 +693,7 @@ def _build_msix(
     *,
     payload_root: Path | None,
     output: Path,
-    work: Path,
+    work: OwnedRunLease,
     config: Mapping[str, Any],
     makeappx: Path,
     portable_zip: Path | None,
@@ -650,21 +702,22 @@ def _build_msix(
     candidate = None
     if portable_zip is not None:
         assert candidate_receipt is not None
-        payload_root = work / "portable"
+        payload_root = work.root / "portable"
         candidate = extract_candidate(
             portable_zip, candidate_receipt, payload_root, version=str(config["sourceVersion"])
         )
     assert payload_root is not None
-    safe_work_root = work
-    staging_root = safe_work_root / "staging"
+    _verify_work(work)
+    staging_root = work.root / "staging"
     sanitized_pe_certificates = prepare_layout(payload_root.resolve(), staging_root, config)
 
     output = output.resolve()
-    _require(not output.exists() and not output.is_relative_to(work), "msix_output_must_be_new_outside_work")
+    _require(not output.exists() and not output.is_relative_to(work.root), "msix_output_must_be_new_outside_work")
     write_resource_index(staging_root, work, makeappx.with_name("makepri.exe"))
     _normalize_timestamps(staging_root, int(config["reproducibilityEpoch"]))
     output.parent.mkdir(parents=True, exist_ok=True)
-    built = work / "built.msix"
+    _verify_work(work)
+    built = work.root / "built.msix"
     completed = subprocess.run(
         [str(makeappx), "pack", "/d", str(staging_root), "/p", str(built)],
         check=False,
@@ -677,6 +730,7 @@ def _build_msix(
     if completed.returncode != 0:
         details = (completed.stdout + "\n" + completed.stderr).strip()
         raise MsixBuildError(f"makeappx_failed:{completed.returncode}:{details}")
+    _verify_work(work)
     _require(built.is_file(), "msix_output_missing")
     from scripts.release.msix_layout import verify_layout
 

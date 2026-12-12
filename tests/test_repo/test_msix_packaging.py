@@ -295,9 +295,10 @@ def test_shell_resource_index_contains_both_unplated_themes_and_start_sizes(tmp_
     except build_msix.MsixBuildError:
         pytest.skip("Windows SDK required for real PRI verification")
     config = build_msix.read_config(_CONFIG_PATH)
-    staging = tmp_path / "staging"
+    lease = build_msix._create_work_root(tmp_path / "pri-work")
+    staging = lease.root / "staging"
     build_msix.prepare_layout(_fake_payload(tmp_path / "payload"), staging, config)
-    build_msix.write_resource_index(staging, tmp_path, sdk / "makepri.exe")
+    build_msix.write_resource_index(staging, lease, sdk / "makepri.exe")
     dump = tmp_path / "pri.xml"
     subprocess.run(
         [str(sdk / "makepri.exe"), "dump", "/if", str(staging / "resources.pri"), "/of", str(dump), "/dt", "detailed"],
@@ -433,9 +434,10 @@ def test_pri_candidates_resolve_through_native_package_reader(tmp_path: Path) ->
         sdk = build_msix.find_makeappx().parent
     except build_msix.MsixBuildError:
         pytest.skip("Windows SDK required for native package resource lookup")
-    staging = tmp_path / "staging"
+    lease = build_msix._create_work_root(tmp_path / "pri-work")
+    staging = lease.root / "staging"
     build_msix.prepare_layout(_fake_payload(tmp_path / "payload"), staging, build_msix.read_config(_CONFIG_PATH))
-    build_msix.write_resource_index(staging, tmp_path, sdk / "makepri.exe")
+    build_msix.write_resource_index(staging, lease, sdk / "makepri.exe")
     package = tmp_path / "test.msix"
     subprocess.run(
         [str(sdk / "makeappx.exe"), "pack", "/d", str(staging), "/p", str(package)], check=True, capture_output=True
@@ -518,8 +520,8 @@ def test_msix_publication_owns_partial_files_until_package_and_metadata_commit(t
     build_calls = []
 
     def finished_build(**kwargs):
-        build_calls.append(kwargs["work"])
-        (kwargs["work"] / "built.msix").write_bytes(original_bytes)
+        build_calls.append(kwargs["work"].root)
+        (kwargs["work"].root / "built.msix").write_bytes(original_bytes)
         return {"bytes": len(original_bytes), "sha256": digest, "assetName": output.name}
 
     monkeypatch.setattr(build_msix, "_build_msix", finished_build)
@@ -621,3 +623,137 @@ def test_msix_requested_metadata_cannot_be_discarded_with_build_work(tmp_path):
             metadata_output=work / "receipt.json",
         )
     assert not work.exists()
+
+
+@pytest.mark.parametrize("phase", ["build-error", "before-publication", "after-publication"])
+@pytest.mark.parametrize("change", ["root", "marker", "content", "hardlink"])
+def test_msix_work_rejects_replacement_even_with_the_same_lease(tmp_path, monkeypatch, phase, change):
+    work = tmp_path / "work"
+    marker = work / ".docwen-temp-lease.json"
+    output = tmp_path / "final.msix"
+    original = tmp_path / "original"
+    publish = build_msix._publish_msix
+    expected = {}
+
+    def replace_work():
+        content = marker.read_bytes()
+        if change == "root":
+            work.rename(original)
+            work.mkdir()
+            # Even moving the original marker cannot authorize a new root.
+            (original / marker.name).rename(marker)
+        elif change == "marker":
+            marker.rename(original)
+            marker.write_bytes(content)
+        elif change == "content":
+            marker.write_bytes(content + b" ")
+        else:
+            os.link(marker, original)
+        expected["marker"] = marker.read_bytes()
+        (work / "foreign").write_bytes(b"new owner")
+
+    def build(**kwargs):
+        built = work / "built.msix"
+        built.write_bytes(b"verified")
+        result = file_identity(built)
+        if phase != "after-publication":
+            replace_work()
+        if phase == "build-error":
+            raise OSError("original build error")
+        return result
+
+    def publish_and_replace(**kwargs):
+        publish(**kwargs)
+        replace_work()
+
+    monkeypatch.setattr(build_msix, "_build_msix", build)
+    monkeypatch.setattr(build_msix, "_publish_msix", publish_and_replace)
+    error = OSError if phase == "build-error" else (build_msix.MsixBuildError, ValueError)
+    with pytest.raises(error, match="original build error" if phase == "build-error" else "changed"):
+        build_msix.build_msix(
+            payload_root=tmp_path / "payload",
+            output=output,
+            work_root=work,
+            config={},
+            makeappx=tmp_path / "unused.exe",
+        )
+    assert marker.read_bytes() == expected["marker"]
+    assert (work / "foreign").read_bytes() == b"new owner"
+    recovery = json.loads((tmp_path / "work.recovery.json").read_bytes())
+    if phase == "after-publication":
+        assert output.read_bytes() == b"verified"
+        assert recovery["knownOutcome"] == "completed-success"
+    else:
+        assert not output.exists()
+        assert recovery["knownOutcome"] == "retained-failure"
+
+
+@pytest.mark.parametrize("replace_marker", [False, True])
+def test_msix_partial_cleanup_preserves_publication_and_recovers_only_missing_marker(
+    tmp_path, monkeypatch, replace_marker
+):
+    work = tmp_path / "work"
+    marker = work / ".docwen-temp-lease.json"
+    output = tmp_path / "final.msix"
+    receipt = tmp_path / "final.json"
+    remove = build_msix.shutil.rmtree
+
+    def build(**kwargs):
+        built = work / "built.msix"
+        built.write_bytes(b"verified")
+        return file_identity(built)
+
+    def partial_cleanup(root, **kwargs):
+        if root != work:
+            return remove(root, **kwargs)
+        marker.unlink()
+        if replace_marker:
+            marker.write_bytes(b"another owner's lease")
+        raise PermissionError("injected cleanup failure")
+
+    monkeypatch.setattr(build_msix, "_build_msix", build)
+    monkeypatch.setattr(build_msix.shutil, "rmtree", partial_cleanup)
+    with pytest.raises(PermissionError, match="injected cleanup failure"):
+        build_msix.build_msix(
+            payload_root=tmp_path / "payload",
+            output=output,
+            metadata_output=receipt,
+            work_root=work,
+            config={},
+            makeappx=tmp_path / "unused.exe",
+        )
+    assert output.read_bytes() == b"verified"
+    assert json.loads(receipt.read_bytes()) == file_identity(output)
+    if replace_marker:
+        assert marker.read_bytes() == b"another owner's lease"
+        recovery = json.loads((tmp_path / "work.recovery.json").read_bytes())
+        assert recovery["knownOutcome"] == "completed-success"
+    else:
+        lease = json.loads(marker.read_bytes())
+        assert lease["state"] == "retained-cleanup-failure"
+        assert lease["outcome"] == "completed-success"
+
+
+def test_msix_resource_index_does_not_unlink_another_runs_list(tmp_path, monkeypatch):
+    lease = build_msix._create_work_root(tmp_path / "work")
+    staging = lease.root / "staging"
+    staging.mkdir()
+    makepri = tmp_path / "makepri.exe"
+    makepri.touch()
+    resource_list = staging / "docwen-shell.resfiles"
+
+    def simulate_sdk(args, **kwargs):
+        if args[1] == "createconfig":
+            (lease.root / "priconfig.xml").write_bytes(b"<config><index/></config>")
+        else:
+            assert args[1] == "new"
+            lease.root.rename(tmp_path / "original")
+            staging.mkdir(parents=True)
+            lease.marker.write_bytes(lease.marker_content)
+            resource_list.write_bytes(b"another run")
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(subprocess, "run", simulate_sdk)
+    with pytest.raises(ValueError, match="identity_changed"):
+        build_msix.write_resource_index(staging, lease, makepri)
+    assert resource_list.read_bytes() == b"another run"
