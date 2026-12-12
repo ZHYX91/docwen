@@ -514,16 +514,17 @@ class DocxSemanticsV3Session:
             raise DocxSemanticsV3Error("semantic session must be finalized before package proof")
         package_path = Path(path)
         try:
-            from docx import Document
             from docx.opc.exceptions import OpcError
+
+            from docwen_core.docx_reader import load_docx_document as Document
 
             reopened = Document(str(package_path))
             self._caption_inventory.prove(reopened)
             recovery = DocxSemanticsV3Recovery.load(package_path, reopened)
         except DocxSemanticsV3Error:
             raise
-        except (BadZipFile, KeyError, OSError, OpcError, etree.XMLSyntaxError) as exc:
-            raise DocxSemanticsV3Error("failed to reopen the v3 semantic package projection") from exc
+        except (BadZipFile, KeyError, OSError, OpcError, ValueError, etree.XMLSyntaxError) as exc:
+            raise DocxSemanticsV3Error(f"failed to reopen the v3 semantic package projection: {exc}") from exc
         expected_targets = tuple(
             sorted((binding.identity for binding in self._targets), key=lambda item: (item.kind, item.source_id))
         )

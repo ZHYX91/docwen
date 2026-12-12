@@ -14,6 +14,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Mm
 from lxml import etree
+from tests.support.opc import vary_relationship_case
 
 from docwen_core.models.clipboard_document import (
     ClipboardDocument,
@@ -102,12 +103,17 @@ def _convert(context, route: str):
 
 
 @pytest.mark.parametrize("route", ["ordinary", "resolved", "clipboard"])
-def test_filled_artifact_retains_anchor_section_and_all_header_footer_stories(tmp_path: Path, route: str) -> None:
+@pytest.mark.parametrize("varied_case", [False, True])
+def test_filled_artifact_retains_anchor_section_and_all_header_footer_stories(
+    tmp_path: Path, route: str, varied_case: bool
+) -> None:
     document = _section_template()
     template = tmp_path / "sections.docx"
     document.save(str(template))
-    original = template.read_bytes()
     expected_sections = [_xml(section._sectPr) for section in Document(str(template)).sections]
+    if varied_case:
+        vary_relationship_case(template)
+    original = template.read_bytes()
     context, _workspace = _request(tmp_path, route, template)
 
     result = _convert(context, route)

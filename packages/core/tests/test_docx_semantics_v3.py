@@ -12,9 +12,11 @@ import lxml.etree as etree
 import pytest
 from docx import Document
 from docx.oxml.ns import qn
+from tests.support.opc import vary_relationship_case
 
 from docwen_core._docx_semantics_v3_package import reference_occurrence_map_xml
 from docwen_core.docx_bookmarks import build_docx_bookmark_inventory
+from docwen_core.docx_reader import load_docx_document
 from docwen_core.docx_semantics_v3 import (
     ANCHOR_TAG_PREFIX,
     REFERENCE_OCCURRENCE_MAP_NAMESPACE,
@@ -58,7 +60,8 @@ def test_frozen_v3_identity_preimages_are_exact() -> None:
     assert soft.tag == f"docwen-soft-ref-v1:{soft_digest[:32]}"
 
 
-def test_heading_anchor_references_and_citation_round_trip_headlessly(tmp_path: Path) -> None:
+@pytest.mark.parametrize("root_case", [False, True])
+def test_heading_anchor_references_and_citation_round_trip_headlessly(tmp_path: Path, root_case: bool) -> None:
     source = """# Intro ^intro
 
 # Other
@@ -109,6 +112,9 @@ See [[Page#^raw]], ![[Page#^raw]], @[[#^intro]], @[[#Other|Alias]], and @fig-leg
     output = tmp_path / "v3-roundtrip.docx"
     document.save(str(output))
     session.write_package(output)
+    if root_case:
+        vary_relationship_case(output, root_only=True)
+    before = output.read_bytes()
     proven = session.prove_package(output)
 
     target = derive_target_identity_v3("heading", "intro")
@@ -130,7 +136,7 @@ See [[Page#^raw]], ![[Page#^raw]], @[[#^intro]], @[[#Other|Alias]], and @fig-leg
     assert 'bookmark_name="' + target.bookmark_name + '"' in semantic_xml
     assert 'authored_token="@[[#Other|Alias]]"' in soft_xml
 
-    loaded = Document(str(output))
+    loaded = load_docx_document(output)
     recovery = DocxSemanticsV3Recovery.load(output, loaded)
     body = recovery.logical_body_elements(loaded)
     paragraphs = [item for item in body if item.tag == qn("w:p")]
@@ -151,6 +157,7 @@ See [[Page#^raw]], ![[Page#^raw]], @[[#^intro]], @[[#Other|Alias]], and @fig-leg
     assert not inventory.starts_named(anchor.tag)
     assert all((item.name or "") != "raw" for item in inventory.starts)
     assert "SEQ " not in document_xml
+    assert output.read_bytes() == before
 
 
 def test_soft_reference_tampering_fails_closed(tmp_path: Path) -> None:

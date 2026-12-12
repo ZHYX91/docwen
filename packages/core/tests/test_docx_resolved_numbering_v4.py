@@ -9,6 +9,7 @@ import lxml.etree as etree
 import pytest
 from docx import Document
 from docx.oxml.ns import qn
+from tests.support.opc import vary_relationship_case
 
 from docwen_core.docx_numbering_occurrence import NUMBERING_OCCURRENCE_MAP_NAMESPACE
 from docwen_core.docx_resolved_numbering import (
@@ -21,7 +22,8 @@ from ._docx_resolved_numbering_support import _caption_bindings, _mutate_zip_mem
 pytestmark = pytest.mark.unit
 
 
-def test_session_writes_heading_ref_and_disabled_idless_occurrence(tmp_path: Path) -> None:
+@pytest.mark.parametrize("root_case", [False, True])
+def test_session_writes_heading_ref_and_disabled_idless_occurrence(tmp_path: Path, root_case: bool) -> None:
     document = Document()
     bindings = _caption_bindings(document)
     session = ResolvedNumberingDocxSession(
@@ -59,6 +61,9 @@ def test_session_writes_heading_ref_and_disabled_idless_occurrence(tmp_path: Pat
     output = tmp_path / "resolved.docx"
     document.save(str(output))
     session.write_package(output)
+    if root_case:
+        vary_relationship_case(output, root_only=True)
+    before = output.read_bytes()
     session.prove_package(output)
 
     assert heading.text == "2.3 标题"
@@ -82,6 +87,7 @@ def test_session_writes_heading_ref_and_disabled_idless_occurrence(tmp_path: Pat
     assert any(value and " REF " in value and r"\n \h" in value for value in instructions)
     assert "1" in [item.text for item in document_xml.iter(qn("w:t"))]
     assert " 标题" in [item.text for item in document_xml.iter(qn("w:t"))]
+    assert output.read_bytes() == before
 
 
 def test_session_rejects_incomplete_bindings_before_package_mutation(tmp_path: Path) -> None:

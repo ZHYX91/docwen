@@ -178,12 +178,12 @@ class DocxValidator:
             )
 
         try:
-            from docx import Document
+            from docwen_core.docx_reader import load_docx_document as Document
 
             context.cancellation.check()
             context.progress.report_progress(0.0, "Loading DOCX document")
 
-            doc = Document(input_path)
+            doc = Document(input_path, cancel_check=context.cancellation.check)
             paragraphs = list(_iter_main_story_paragraphs(doc, context.cancellation.check))
             context.logger.info(f"Loaded DOCX with {len(paragraphs)} main-story paragraphs")
 
