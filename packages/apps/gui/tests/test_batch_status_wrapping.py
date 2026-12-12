@@ -150,7 +150,7 @@ def test_large_public_batch_resizes_without_recursive_layout(qapp, qtbot, tmp_pa
         view = widget._tabs["text"]
         assert view.model().rowCount() == len(sources)
         for row in (0, 249, 499):
-            index = view.model().index(row)
+            index = view.model().index(row, 0)
             assert _t("components.file_drop.status.failed") in index.data(Qt.ItemDataRole.AccessibleTextRole)
             assert view.visualRect(index).width() == view.viewport().width()
         listing = widget.inspector

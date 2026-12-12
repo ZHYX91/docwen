@@ -600,9 +600,10 @@ class TestSixTabs:
         widget.show()
         qapp.processEvents()
         assert listing.verticalScrollBar().maximum() > 0
-        assert all(listing.indexWidget(listing.model().index(i)) is None for i in range(len(paths)))
+        assert all(listing.indexWidget(listing.model().index(i, 0)) is None for i in range(len(paths)))
         assert len(widget.findChildren(BatchEntryItemWidget)) == 1
         assert widget.select_file(paths[-1])
+        assert widget._details is not None
         assert widget._details._entry.file_path == paths[-1]
 
 

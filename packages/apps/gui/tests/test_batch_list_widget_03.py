@@ -68,7 +68,7 @@ class TestFilter:
         try:
             vm.activate_tab("document")
             list_widget = widget._tabs["document"]
-            list_widget.setCurrentIndex(list_widget.model().index(0))
+            list_widget.setCurrentIndex(list_widget.model().index(0, 0))
             assert widget.get_current_file() == pending
 
             vm.set_status_filter("failed")
@@ -113,7 +113,7 @@ class TestFilter:
         try:
             vm.activate_tab("document")
             list_widget = widget._tabs["document"]
-            list_widget.setCurrentIndex(list_widget.model().index(0))
+            list_widget.setCurrentIndex(list_widget.model().index(0, 0))
 
             vm.set_status_filter("failed")
             widget._update_reorder_buttons()
@@ -139,7 +139,7 @@ class TestSortWidget:
             vm.refresh_admission(FileRef(path=first, format="docx", category="document", size_bytes=63))
             rows = widget._tabs["document"]
             assert vm.get_files_for_category("document") == [second, first]
-            assert [rows.model().index(i).data(Qt.ItemDataRole.UserRole) for i in range(2)] == [second, first]
+            assert [rows.model().index(i, 0).data(Qt.ItemDataRole.UserRole) for i in range(2)] == [second, first]
             assert widget.get_current_file() == first
         finally:
             widget.deleteLater()
@@ -164,7 +164,7 @@ class TestSortWidget:
             vm.set_sort_state("name", False)
             assert _t("components.file_drop.batch_list.sort_name") in widget.sort_button.text()
 
-            list_widget.setCurrentIndex(list_widget.model().index(0))
+            list_widget.setCurrentIndex(list_widget.model().index(0, 0))
             assert widget._move_current_item_down() is True
 
             assert vm.sort_key == "custom"
@@ -185,7 +185,7 @@ class TestMoveReorder:
         # Current tab is text (after adding, first tab got focus)
         list_widget = populated_widget._tabs[populated_widget._vm.current_category]
         if list_widget.model().rowCount() >= 2:
-            list_widget.setCurrentIndex(list_widget.model().index(0))
+            list_widget.setCurrentIndex(list_widget.model().index(0, 0))
             populated_widget._update_reorder_buttons()
             assert not populated_widget.move_up_button.isEnabled()
             assert populated_widget.move_down_button.isEnabled() or list_widget.model().rowCount() <= 1
@@ -194,7 +194,7 @@ class TestMoveReorder:
         list_widget = populated_widget._tabs[populated_widget._vm.current_category]
         count = list_widget.model().rowCount()
         if count >= 2:
-            list_widget.setCurrentIndex(list_widget.model().index(count - 1))
+            list_widget.setCurrentIndex(list_widget.model().index(count - 1, 0))
             populated_widget._update_reorder_buttons()
             assert populated_widget.move_up_button.isEnabled()
             assert not populated_widget.move_down_button.isEnabled()
@@ -218,7 +218,7 @@ class TestMoveReorder:
         assert widget.get_current_file() == paths[row]
         assert widget._details.status_button.text() == str(expected + 1)
         for index, path in enumerate(vm.get_files_for_category("document")):
-            item = view.model().index(index)
+            item = view.model().index(index, 0)
             assert item.data(Qt.ItemDataRole.UserRole) == path
             assert item.data(Qt.ItemDataRole.AccessibleTextRole).startswith(f"{index + 1}. ")
 
@@ -241,7 +241,7 @@ class TestSelection:
         selections: list[str | None] = []
         widget.selection_changed.connect(selections.append)
 
-        widget._tabs["document"].setCurrentIndex(widget._tabs["document"].model().index(1))
+        widget._tabs["document"].setCurrentIndex(widget._tabs["document"].model().index(1, 0))
 
         assert widget.get_current_file() == second
         assert selections and selections[-1] == second
@@ -380,7 +380,7 @@ def test_reorder_retains_inspector_and_focus(qapp, qtbot, operation):
     assert widget._details is first_card
     assert first_card._entry.file_path == paths[0]
     assert widget.get_current_file() == paths[0]
-    assert [listing.model().index(index).data(Qt.ItemDataRole.UserRole) for index in range(3)] == expected
+    assert [listing.model().index(index, 0).data(Qt.ItemDataRole.UserRole) for index in range(3)] == expected
     assert first_card.status_button.text() == str(expected.index(paths[0]) + 1)
     assert listing.hasFocus()
     vm.set_file_status(paths[0], "failed", error_message="reset me")
@@ -395,5 +395,5 @@ def test_reorder_retains_inspector_and_focus(qapp, qtbot, operation):
     qapp.processEvents()
     assert vm.get_file_entry(paths[0]) is None
     assert [
-        listing.model().index(index).data(Qt.ItemDataRole.UserRole) for index in range(listing.model().rowCount())
+        listing.model().index(index, 0).data(Qt.ItemDataRole.UserRole) for index in range(listing.model().rowCount())
     ] == [path for path in expected if path != paths[0]]
