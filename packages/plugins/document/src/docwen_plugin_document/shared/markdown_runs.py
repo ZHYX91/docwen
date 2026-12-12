@@ -616,6 +616,7 @@ def _render_paragraph_run_segments(
     style_detector_config: StyleDetectorConfig | None = None,
     split_page_breaks: bool,
     math_renderer: Callable[[Any], str | None] | None = None,
+    observe_inline: Callable[[str, Any, str], None] | None = None,
     image_renderer: Callable[[Any], str] | None = None,
     root_element: Any | None = None,
     line_break_text: str = "\n",
@@ -652,6 +653,8 @@ def _render_paragraph_run_segments(
     def _handle_break(child: Any) -> None:
         if text_transform is not None:
             text_transform("\n")  # advance source coordinates; native breaks remain structural
+        if observe_inline:
+            observe_inline("break", child, "")
         break_type = child.get(f"{{{NS_W}}}type")
         if split_page_breaks and break_type == "page":
             segments.append([])
@@ -681,6 +684,8 @@ def _render_paragraph_run_segments(
         destination = (
             f"<{literal_target}>" if any(char.isspace() or char in "()<>\\" for char in url) else literal_target
         )
+        if observe_inline and url:
+            observe_inline("link", child if child is not None else field[1][0] if field else element, url)
         outer_segments = segments
         segments = [[]]
         try:
@@ -692,6 +697,8 @@ def _render_paragraph_run_segments(
             hyperlink_segments = segments
         finally:
             segments = outer_segments
+        if observe_inline and url:
+            observe_inline("end_link", child, url)
         for index, parts in enumerate(hyperlink_segments):
             label = []
             for part in parts:
@@ -792,7 +799,11 @@ def _render_paragraph_run_segments(
                 _process_children(child, allow_field_links=allow_field_links and field_depth == 0)
             elif tag in ("del", "moveFrom"):
                 pass  # skip tracked deletions
+            elif tag in ("bookmarkStart", "bookmarkEnd") and observe_inline:
+                observe_inline(tag, child, "")
             elif tag in ("oMath", "oMathPara"):
+                if observe_inline:
+                    observe_inline("formula", child, "".join(child.itertext()))
                 if math_renderer is not None:
                     _append_math(math_renderer(child) or "")
                 else:
@@ -822,6 +833,8 @@ def _render_paragraph_run_segments(
                         break
 
     def _append_run_text(run: Any, text: str) -> None:
+        if observe_inline:
+            observe_inline("text", run, text)
         if text_transform is not None:
             text = text_transform(text)
         if not text:
@@ -909,6 +922,8 @@ def _render_paragraph_run_segments(
                 _append(_ResourceLessImagePart() if image == RESOURCELESS_IMAGE_CARRIER else image)
             elif tag == "tab":
                 _flush_text()
+                if observe_inline:
+                    observe_inline("text", run, "\t")
                 _parts().append(text_transform("\t") if text_transform is not None else "\t")
             elif tag == "noBreakHyphen":
                 text_parts.append("\u2011")
@@ -942,6 +957,7 @@ def render_paragraph_runs(
     syntax_config: DocxMarkdownSyntaxConfig,
     style_detector_config: StyleDetectorConfig | None = None,
     math_renderer: Callable[[Any], str | None] | None = None,
+    observe_inline: Callable[[str, Any, str], None] | None = None,
     image_renderer: Callable[[Any], str] | None = None,
     reference_spans: dict[Any, tuple[Any, str]] | None = None,
     literal_text: bool = False,
@@ -978,6 +994,7 @@ def render_paragraph_runs(
         split_page_breaks=False,
         math_renderer=math_renderer,
         image_renderer=image_renderer,
+        observe_inline=observe_inline,
         reference_spans=reference_spans,
         literal_text=literal_text,
         escape_literal_text=escape_literal_text,

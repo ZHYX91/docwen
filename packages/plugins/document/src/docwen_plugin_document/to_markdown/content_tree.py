@@ -1,0 +1,350 @@
+"""Read visible DOCX content once into ordered blocks with native source addresses."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, cast
+
+from docx.oxml.ns import qn
+
+from docwen_core.docx_parsing.document_semantics import extract_semantic_table_metadata
+from docwen_core.docx_parsing.format_features import detect_paragraph_style_type
+from docwen_core.docx_parsing.list_processing import detect_list_item
+from docwen_core.docx_parsing.table_extraction import docx_table_layout
+from docwen_core.models.semantic_document import (
+    SemanticBlock,
+    SemanticBookmark,
+    SemanticBreak,
+    SemanticDocument,
+    SemanticDocxSource,
+    SemanticFormula,
+    SemanticImage,
+    SemanticInline,
+    SemanticLink,
+    SemanticList,
+    SemanticListItem,
+    SemanticParagraph,
+    SemanticQuote,
+    SemanticRaw,
+    SemanticRepeatHeader,
+    SemanticTable,
+    SemanticTableCell,
+    SemanticTableCellRole,
+    SemanticText,
+)
+from docwen_plugin_document.shared.markdown_runs import render_paragraph_runs
+
+
+def block_children(elements: Iterable[Any]) -> Iterator[Any]:
+    for element in elements:
+        if element.tag in (qn("w:sdt"), qn("w:sdtContent"), qn("w:customXml"), qn("w:ins"), qn("w:moveTo")):
+            yield from block_children(element)
+        elif element.tag in (qn("w:p"), qn("w:tbl")):
+            yield element
+
+
+def visible_pictures(element: Any) -> Iterator[Any]:
+    """Resolve alternate representations before extraction; textboxes have a separate owner."""
+    if element.tag in (qn("a:blip"), "{urn:schemas-microsoft-com:vml}imagedata"):
+        yield element
+    elif element.tag == qn("w:txbxContent"):
+        return
+    elif element.tag.endswith("}AlternateContent"):
+        for branch in element:
+            nodes = tuple(visible_pictures(branch))
+            if nodes:
+                yield from nodes
+                return
+    else:
+        for child in element:
+            yield from visible_pictures(child)
+
+
+def leaves(blocks: tuple[SemanticBlock, ...]) -> Iterator[SemanticParagraph | SemanticRaw | SemanticTable]:
+    for block in blocks:
+        if isinstance(block, SemanticQuote):
+            yield from leaves(block.blocks)
+        elif isinstance(block, SemanticList):
+            for item in block.items:
+                yield from leaves(item.blocks)
+        else:
+            yield block
+
+
+def images(block: SemanticBlock, path: tuple[str, ...] = ()) -> Iterator[tuple[SemanticImage, tuple[str, ...]]]:
+    def inline_images(inlines: tuple[SemanticInline, ...]) -> Iterator[SemanticImage]:
+        for inline in inlines:
+            if isinstance(inline, SemanticImage):
+                yield inline
+            elif isinstance(inline, SemanticLink):
+                yield from inline_images(inline.inlines)
+
+    if isinstance(block, SemanticParagraph):
+        for item in inline_images(block.inlines):
+            yield item, path
+    elif isinstance(block, SemanticTable):
+        for cell in block.cells:
+            for child in leaves(cell.blocks):
+                yield from images(child, (*path, f"R{cell.row + 1}C{cell.column + 1}"))
+
+
+@dataclass
+class _OpenList:
+    number: str
+    level: int
+    kind: str
+    items: list[list[SemanticBlock]] = field(default_factory=list)
+
+    def freeze(self, numbering: Any) -> SemanticList:
+        definition = numbering.lookup(self.number, self.level)
+        return SemanticList(
+            tuple(SemanticListItem(tuple(item)) for item in self.items),
+            ordered=self.kind == "ordered",
+            start=definition.start if definition else 1,
+            level=self.level,
+            numbering_id=self.number,
+        )
+
+
+class DocxContent:
+    """The native binding is only for specialist OOXML formatting and recovery."""
+
+    def __init__(
+        self,
+        path: str,
+        doc: Any,
+        paragraphs: dict[int, Any],
+        numbering: Any,
+        converter: Any,
+        picture: Callable[[Any, Any, int, SemanticDocxSource], SemanticImage],
+        check: Callable[[], None],
+    ):
+        with Path(path).open("rb") as stream:
+            self.digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        self.part_uri = str(doc.part.partname)
+        self.paragraphs = paragraphs
+        self.numbering = numbering
+        self.converter = converter
+        self.picture = picture
+        self.check = check
+        self.occurrence = 0
+        self._paths: dict[Any, tuple[int, ...]] = {doc.element: ()}
+        self._native: dict[int, Any] = {}
+        self._order = 0
+        self._bookmarks: dict[str, str] = {}
+
+    def source(self, node: Any, rel: str | None = None) -> SemanticDocxSource:
+        trail = []
+        ancestor = node
+        while ancestor not in self._paths:
+            trail.append(ancestor)
+            ancestor = ancestor.getparent()
+            if ancestor is None:
+                raise ValueError("DOCX content detached from its source part")
+        for descendant in reversed(trail):
+            prefix = self._paths[ancestor]
+            for position, child in enumerate(ancestor):
+                self._paths[child] = (*prefix, position)
+            ancestor = descendant
+        self._order += 1
+        return SemanticDocxSource("document", self.digest, self.part_uri, self._paths[node], self._order, rel)
+
+    def native(self, block: SemanticBlock | SemanticTableCell) -> Any:
+        return self._native[id(block)]
+
+    def read(self, elements: Iterable[Any]) -> SemanticDocument:
+        from docwen_core.models.semantic_document import index_semantic_document
+
+        document = SemanticDocument(self._blocks(elements))
+        self.index = index_semantic_document(document)
+        return document
+
+    def _blocks(self, elements: Iterable[Any], depth: int = 0) -> tuple[SemanticBlock, ...]:
+        blocks: list[SemanticBlock] = []
+        stack: list[_OpenList] = []
+
+        def flush() -> None:
+            nested = stack.pop().freeze(self.numbering)
+            if stack:
+                stack[-1].items[-1].append(nested)
+            else:
+                blocks.append(nested)
+
+        for node in block_children(elements):
+            self.check()
+            key = None
+            block: SemanticBlock
+            if node.tag == qn("w:tbl"):
+                block = self._table(node, depth)
+                continuation = self.converter._table_has_extra_list_indent(node)
+            else:
+                para = self.paragraphs[id(node)]
+                number, level, kind = detect_list_item(para, self.numbering)
+                if number and kind and level is not None:
+                    key = (number, level, kind)
+                continuation = self.converter._is_list_continuation_paragraph(para)
+                authored = self.converter._semantic_v3_recovery.render_fenced_source(node)
+                block = (
+                    SemanticRaw(authored, "fence", self.source(node))
+                    if authored is not None
+                    else self._paragraph(node, para)
+                )
+            self._native[id(block)] = node
+            owners = self.converter._semantic_v3_recovery.ordinary_anchor_groups(node)
+            kinds = [g.anchor.block_kind for g in owners]
+            quote_depth = sum(kind in {"block_quote", "callout"} for kind in kinds)
+            if isinstance(block, SemanticParagraph):
+                style, depth_value = detect_paragraph_style_type(
+                    para, config=self.converter._request_policy.style_detector
+                )
+                if style == "quote":
+                    quote_depth = max(quote_depth, depth_value if isinstance(depth_value, int) else 1)
+            if (
+                key
+                and quote_depth
+                and "list" in kinds
+                and kinds.index("list")
+                < next((i for i, x in enumerate(kinds) if x in {"block_quote", "callout"}), len(kinds))
+            ):
+                number, level, kind = key
+                definition = self.numbering.lookup(number, level)
+                block = SemanticList(
+                    (SemanticListItem((block,)),),
+                    kind == "ordered",
+                    definition.start if definition else 1,
+                    level,
+                    number,
+                )
+                key = None
+            for _ in range(quote_depth):
+                block = SemanticQuote((block,))
+            if key is not None:
+                number, level, kind = key
+                while stack and (
+                    stack[-1].level > level
+                    or (stack[-1].level == level and (stack[-1].number != number or stack[-1].kind != kind))
+                ):
+                    flush()
+                if not stack or stack[-1].level < level:
+                    stack.append(_OpenList(number, level, kind))
+                stack[-1].items.append([block])
+            elif stack and continuation:
+                stack[-1].items[-1].append(block)
+            else:
+                while stack:
+                    flush()
+                blocks.append(block)
+        while stack:
+            flush()
+        return tuple(blocks)
+
+    def _paragraph(self, node: Any, para: Any) -> SemanticParagraph:
+        source = self.source(node)
+        inlines: list[SemanticInline] = []
+        links: list[tuple[int, str, SemanticDocxSource]] = []
+
+        def observe(kind: str, element: Any, value: str) -> None:
+            if kind == "end_link":
+                start, target, origin = links.pop()
+                if len(inlines) > start and not links:
+                    label = tuple(inlines[start:])
+                    del inlines[start:]
+                    inlines.append(
+                        SemanticLink(
+                            "anchor" if target.startswith("#") else "external" if ":" in target else "host",
+                            target,
+                            label,
+                            origin,
+                        )
+                    )
+                return
+            origin = self.source(element, element.get(qn("r:id")))
+            if kind == "link":
+                links.append((len(inlines), value, origin))
+            elif kind == "text":
+                props = element.find(qn("w:rPr"))
+
+                def enabled(name: str) -> bool:
+                    prop = props.find(qn(name)) if props is not None else None
+                    return prop is not None and prop.get(qn("w:val")) not in {"0", "false", "off"}
+
+                style = props.find(qn("w:rStyle")) if props is not None else None
+                inlines.append(
+                    SemanticText(
+                        value,
+                        style.get(qn("w:val")) if style is not None else None,
+                        enabled("w:b"),
+                        enabled("w:i"),
+                        origin,
+                    )
+                )
+            elif kind == "break":
+                inlines.append(SemanticBreak(origin))
+            elif kind == "formula":
+                inlines.append(SemanticFormula(value, origin))
+            elif kind in {"bookmarkStart", "bookmarkEnd"}:
+                key = element.get(qn("w:id"), "")
+                if kind == "bookmarkStart":
+                    self._bookmarks[key] = element.get(qn("w:name"), "")
+                if name := self._bookmarks.get(key):
+                    inlines.append(SemanticBookmark(name, "start" if kind == "bookmarkStart" else "end", origin))
+
+        def drawing(element: Any) -> str:
+            selected = [element] if element.tag == qn("w:sdt") else list(visible_pictures(element))
+            for item in selected:
+                rel = item.get(qn("r:embed")) or item.get(qn("r:link")) or item.get(qn("r:id"))
+                self.occurrence += 1
+                inlines.append(self.picture(node, item, self.occurrence, self.source(item, rel)))
+            # The shared run visitor uses nonempty selections to skip a fallback
+            # branch. This value never enters a rendered document.
+            return "\ufffc" if selected else ""
+
+        render_paragraph_runs(
+            para,
+            preserve_formatting=False,
+            escape_literal_text=False,
+            syntax_config=self.converter._syntax_for_rendering(),
+            navigation=self.converter._heading_navigation,
+            observe_inline=observe,
+            image_renderer=drawing,
+        )
+        return SemanticParagraph(
+            tuple(inlines),
+            self.converter._semantic_v3_recovery.heading_level(node)
+            or self.converter._get_outline_level(node, paragraph=para)
+            or self.converter._heading_level_from_style(para.style.name if para.style else ""),
+            para.style.name if para.style else None,
+            source,
+        )
+
+    def _table(self, node: Any, depth: int) -> SemanticTable:
+        if depth > 16:
+            raise ValueError("DOCX table nesting exceeds 16 levels")
+        source = self.source(node)
+        metadata = extract_semantic_table_metadata(
+            node, default_first_row=False, verified_roles=self.converter._table_role_overrides.get(node)
+        )
+        geometry = docx_table_layout(node, check_cancelled=self.check)
+        cells = []
+        for anchor in geometry.anchors_for_headers(metadata.header_columns):
+            row, col, cell, width = anchor.row, anchor.column, anchor.element, anchor.column_span
+            role: SemanticTableCellRole = "data"
+            if row < metadata.header_rows:
+                role = "corner_header" if col < metadata.header_columns else "column_header"
+            elif col < metadata.header_columns:
+                role = "row_header"
+            origin = self.source(cell) if cell is not None else None
+            blocks = self._blocks(cell, depth + 1) if cell is not None else ()
+            item = SemanticTableCell(row, col, blocks, role, anchor.row_span, width, origin)
+            self._native[id(item)] = cell
+            cells.append(item)
+        return SemanticTable(
+            geometry.row_count,
+            geometry.column_count,
+            tuple(cells),
+            cast(SemanticRepeatHeader, metadata.repeat_header),
+            source=source,
+        )
