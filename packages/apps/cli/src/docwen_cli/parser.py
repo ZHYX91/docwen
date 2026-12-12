@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from docwen_cli.i18n import cli_t
+from docwen_cli.i18n import cli_t, get_cli_locale
 from docwen_core.version import PRODUCT_VERSION
 
 # Available locale codes when the runtime locale registry is unavailable.
@@ -29,6 +29,7 @@ _AVAILABLE_LOCALES: list[str] = [
 ]
 
 _common_parser: argparse.ArgumentParser | None = None
+_common_locale: str | None = None
 _common_defaults_parser: argparse.ArgumentParser | None = None
 
 _COMMON_DEFAULTS: dict[str, object] = {
@@ -91,11 +92,10 @@ def get_common_parser() -> argparse.ArgumentParser:
     so that ``--json``, ``--quiet``, ``--verbose`` etc. are available
     regardless of which command or sub-command is invoked.
     """
-    global _common_parser
-    if _common_parser is not None:
-        # The CLI entry point can be called again with another language.
-        _common_parser._option_string_actions["--lang"].help = cli_t("cli.help.lang")
+    global _common_parser, _common_locale
+    if _common_parser is not None and _common_locale == get_cli_locale():
         return _common_parser
+    _common_locale = get_cli_locale()
 
     codes = get_available_locale_codes()
     # A common option is registered at the root and at each nested command so
@@ -112,7 +112,7 @@ def get_common_parser() -> argparse.ArgumentParser:
         "--version",
         action="version",
         version=f"DocWen {PRODUCT_VERSION} (CLI protocol 3)",
-        help="Show the DocWen product and CLI protocol versions.",
+        help=cli_t("cli.help.version"),
     )
     _common_parser.add_argument(
         "--lang",
@@ -122,25 +122,25 @@ def get_common_parser() -> argparse.ArgumentParser:
     _common_parser.add_argument(
         "--json",
         action="store_true",
-        help="Produce one protocol 3 JSON document.",
+        help=cli_t("cli.help.json"),
     )
     verbosity = _common_parser.add_mutually_exclusive_group()
     verbosity.add_argument(
         "--quiet",
         "-q",
         action="store_true",
-        help="Minimal output — suppress progress messages.",
+        help=cli_t("cli.help.quiet"),
     )
     verbosity.add_argument(
         "--verbose",
         "-v",
         action="store_true",
-        help="Verbose output — show per-file progress.",
+        help=cli_t("cli.help.verbose"),
     )
     _common_parser.add_argument(
         "--timing",
         action="store_true",
-        help="Include per-file timing info in JSON output.",
+        help=cli_t("cli.help.timing"),
     )
     return _common_parser
 

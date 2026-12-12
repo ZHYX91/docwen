@@ -150,6 +150,24 @@ example = "Exemple"
 
 # CLI帮助文本
 [cli.help]
+timeout = "Délai total en secondes (1-1800, par défaut : {seconds})."
+detected_format = "Utiliser le format détecté avec une grande fiabilité si l’extension ne correspond pas au contenu."
+overwrite = "Remplacer un fichier de sortie. Les dossiers de résultats ne peuvent pas être écrasés."
+dry_run = "Vérifier sans créer de fichier."
+proofread = "Relire le DOCX temporaire avant livraison. Formats cibles : {targets}."
+checks = "Choisir les vérifications pour --proofread. Par défaut, utiliser la configuration."
+tables = "Détecter les tableaux par OCR. --no-recognize-tables conserve le texte brut."
+output_file = "Chemin de sortie d’un seul fichier hors Markdown."
+output_dir = "Dossier parent requis pour Markdown ou plusieurs fichiers de sortie."
+scheme = "Numérotation pour --operation add (par défaut : hierarchical_standard)."
+operation = "Ajouter ou supprimer la numérotation des titres."
+version = "Afficher les versions de DocWen et du protocole CLI."
+json = "Produire un document JSON du protocole 3."
+verbose = "Afficher la progression par fichier."
+quiet = "Réduire la sortie et masquer la progression."
+timing = "Inclure la durée par fichier dans le JSON."
+jobs = "Tâches parallèles (1-32, par défaut : 1)."
+continue_on_error = "Continuer avec les autres fichiers après une erreur."
 lang = "Choisit la langue des messages traduits de la CLI et des résultats des tâches compatibles. Ne traduit pas le texte du document. En mode auto, l’OCR utilise aussi ce choix pour sélectionner le modèle de reconnaissance."
 doctor_output_dir = "Vérifier si le dossier de sortie permet un enregistrement sûr"
 settings = "Gestion des paramètres"
@@ -195,6 +213,17 @@ invoice_cn = "Facture chinoise"
 
 # CLI消息
 [cli.messages]
+program_interrupted = "Interruption par l’utilisateur"
+format = "Format"
+category = "Catégorie détectée"
+workflow = "Catégorie du flux de travail"
+admission = "Décision d’admission"
+candidates = "Itinéraires possibles dans l’ordre"
+fallback = "Catégorie de repli"
+routing = "L’itinéraire est choisi à l’exécution."
+target = "Sortie cible"
+options = "Options actives"
+action_hint = "Utilisez {inspect} pour les opérations prises en charge et {list} pour les optimisations."
 error_aggregate_need_two = "Au moins deux fichiers correspondants sont requis ({count} trouvé(s))."
 error_no_valid_files = "Erreur : Aucun fichier valide"
 error_file_not_found = "Erreur : Fichier non trouvé"
@@ -213,9 +242,31 @@ invalid_tab = "Onglet de paramètres inconnu : {tab}"
 
 # CLI 结果消息
 [cli.result]
+success = "Conversion réussie"
+failed = "Échec de la conversion"
+retained = "Conservé"
+warning = "Avertissement"
+summary = "Fichiers : {total}  |  Réussites : {success}  |  Échecs : {failed}"
+previous_failure = "Non démarré en raison d’un échec précédent dans le lot."
+timeout = "Non démarré car le délai du lot a expiré."
+interrupted = "Non démarré car le lot a été interrompu."
+unconfirmed = "Annulation demandée. Fin de tâche non confirmée dans le délai imparti."
+placement = "{placed} fichiers sur {total} enregistrés dans {directory}"
 
 # CLI 操作描述
 [cli.actions]
+convert = "Convertir un fichier vers la destination indiquée."
+validate = "Vérifier des fichiers DOCX, Markdown ou Word anciens sans les modifier."
+number = "Normaliser la numérotation."
+merge = "Fusionner plusieurs fichiers."
+pdf = "Fusionner des fichiers PDF."
+tables = "Fusionner des feuilles de calcul."
+images = "Fusionner des images dans un fichier TIFF."
+split = "Fractionner un fichier."
+split_pdf = "Séparer les pages PDF sélectionnées."
+batch = "Traiter des fichiers par lot."
+batch_convert = "Convertir plusieurs fichiers vers un même dossier."
+batch_validate = "Vérifier plusieurs fichiers DOCX, Markdown ou Word anciens."
 
 # CLI 序号方案名称
 [cli.numbering_schemes]

@@ -77,6 +77,24 @@ example = "範例"
 
 # CLI帮助文本
 [cli.help]
+timeout = "總時限（秒，1-1800，預設 {seconds}）"
+detected_format = "副檔名與內容不符時，允許依高可信度偵測出的格式處理。"
+overwrite = "允許取代單一輸出檔案，無法覆寫結果目錄。"
+dry_run = "僅檢查，不產生輸出。"
+proofread = "交付前校對暫存 DOCX。目標格式為 {targets}。"
+checks = "選擇 --proofread 校對項目，省略時使用設定中的預設值。"
+tables = "使用 OCR 辨識表格結構，--no-recognize-tables 僅保留純文字。"
+output_file = "指定單一非 Markdown 結果的完整檔案路徑。"
+output_dir = "輸出父目錄。Markdown 或多檔案結果必填。"
+scheme = "--operation add 的編號方案（預設 hierarchical_standard）。"
+operation = "新增或移除標題編號。"
+version = "顯示 DocWen 和 CLI 通訊協定版本。"
+json = "輸出一份通訊協定 3 JSON 文件。"
+verbose = "顯示每個檔案的進度。"
+quiet = "精簡輸出，隱藏進度。"
+timing = "在 JSON 中包含每個檔案的耗時。"
+jobs = "並行工作數（1-32，預設 1）。"
+continue_on_error = "發生錯誤後繼續處理其他檔案。"
 lang = "選擇已提供翻譯的命令列提示及支援此選項之任務的輸出語言；不會翻譯文件本文。OCR 設為 auto 時，也依此語言選擇辨識模型。"
 doctor_output_dir = "檢查指定輸出資料夾是否支援安全儲存"
 settings = "設定管理"
@@ -122,6 +140,17 @@ invoice_cn = "中文發票"
 
 # CLI消息
 [cli.messages]
+program_interrupted = "使用者已中斷程式"
+format = "格式"
+category = "偵測類別"
+workflow = "工作流程類別"
+admission = "准入決定"
+candidates = "路由候選（依序）"
+fallback = "備援類別"
+routing = "路由解析: 執行時決定"
+target = "目標輸出"
+options = "生效選項"
+action_hint = "使用 {inspect} 檢視檔案支援的操作，使用 {list} 檢視最佳化方案。"
 error_aggregate_need_two = "至少需要兩個相符的檔案（目前找到 {count} 個）。"
 error_no_valid_files = "錯誤: 沒有有效文件"
 error_file_not_found = "錯誤: 未找到有效文件"
@@ -140,9 +169,31 @@ invalid_tab = "未知設定頁：{tab}"
 
 # CLI 结果消息
 [cli.result]
+success = "轉換成功"
+failed = "轉換失敗"
+retained = "已保留"
+warning = "警告"
+summary = "總計: {total} 個檔案  |  成功: {success}  |  失敗: {failed}"
+previous_failure = "批次中已有檔案處理失敗，未啟動此工作。"
+timeout = "批次處理已逾時，未啟動此工作。"
+interrupted = "批次處理已中斷，未啟動此工作。"
+unconfirmed = "已要求取消，等待逾時，無法確認工作是否結束。"
+placement = "已儲存 {placed}/{total} 個檔案至 {directory}"
 
 # CLI 操作描述
 [cli.actions]
+convert = "轉換單一檔案並指定輸出位置。"
+validate = "校對 DOCX、Markdown 或舊版 Word 檔案，保留原文。"
+number = "調整文件編號。"
+merge = "合併多個檔案。"
+pdf = "合併 PDF 檔案。"
+tables = "合併試算表。"
+images = "將圖片合併為 TIFF。"
+split = "分割檔案。"
+split_pdf = "分割選取的 PDF 頁面。"
+batch = "批次處理多個檔案。"
+batch_convert = "將多個檔案轉換至同一目錄。"
+batch_validate = "批次校對 DOCX、Markdown 或舊版 Word 檔案。"
 
 # CLI 序号方案名称
 [cli.numbering_schemes]

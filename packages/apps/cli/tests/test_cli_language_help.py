@@ -94,7 +94,10 @@ def test_cached_parent_help_follows_repeated_entry_point_language_changes(capsys
     for locale in ("en_US", "zh_CN", "ar_SA", "en_US"):
         assert main(["convert", "--lang", locale, "--help"]) == 0
         output = capsys.readouterr().out
-        assert " ".join(_catalog_help(locale).split()) in " ".join(output.split())
+        normalized = " ".join(output.split())
+        assert " ".join(_catalog_help(locale).split()) in normalized
+        for key in ("json", "timeout", "detected_format", "overwrite", "dry_run"):
+            assert " ".join(i18n.cli_t(f"cli.help.{key}", seconds=600).split()) in normalized
 
 
 @pytest.mark.parametrize("locale", get_available_locale_codes())
@@ -109,3 +112,27 @@ def test_language_option_reaches_supported_tasks_and_only_influences_auto_ocr(lo
 
     assert resolve_ocr_language("auto", aware["locale"]) == LOCALE_TO_OCR_LANGUAGE.get(locale, "chinese")
     assert resolve_ocr_language("english", aware["locale"]) == "english"
+
+
+@pytest.mark.parametrize("locale", get_available_locale_codes())
+def test_batch_help_and_stop_messages_follow_locale(locale, capsys):
+    from docwen_application.execution_outcomes import stopped_result
+    from docwen_cli.presenters.text_presenter import TextPresenter
+
+    with (ROOT / "i18n" / "locales" / f"{locale}.toml").open("rb") as stream:
+        catalog = tomllib.load(stream)["cli"]
+    assert main(["batch", "convert", "--lang", locale, "--help"]) == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    for key in ("jobs", "continue_on_error", "timeout", "detected_format", "overwrite", "dry_run"):
+        assert " ".join(catalog["help"][key].format(seconds=1800).split()) in help_text
+    results = [
+        stopped_result("before", reason="previous_failure"),
+        stopped_result("expired", reason="timeout"),
+        stopped_result("waiting", reason="interrupted"),
+        stopped_result("active", reason="interrupted", unconfirmed=True),
+    ]
+    TextPresenter().present_batch(results)
+    output = capsys.readouterr()
+    assert catalog["result"]["summary"].format(total=4, success=0, failed=4) in output.out
+    for key in ("previous_failure", "timeout", "interrupted", "unconfirmed"):
+        assert catalog["result"][key] in output.err

@@ -77,6 +77,24 @@ example = "例"
 
 # CLI帮助文本
 [cli.help]
+timeout = "全体の制限時間（秒、1-1800、既定値 {seconds}）。"
+detected_format = "拡張子と内容が異なる場合、信頼度の高い検出形式を使用します。"
+overwrite = "出力ファイルを置換します。結果フォルダーは上書きできません。"
+dry_run = "出力を作成せずに検証します。"
+proofread = "出力前に一時 DOCX を校正します。対象形式: {targets}。"
+checks = "--proofread の校正項目を選択します。省略時は設定値を使用します。"
+tables = "OCR で表構造を認識します。--no-recognize-tables ではテキストのみを保持します。"
+output_file = "Markdown 以外の単一出力ファイルのパス。"
+output_dir = "Markdown または複数ファイルの出力に必要な親フォルダー。"
+scheme = "--operation add の番号形式（既定値 hierarchical_standard）。"
+operation = "見出し番号を追加または削除します。"
+version = "DocWen と CLI プロトコルのバージョンを表示します。"
+json = "プロトコル 3 の JSON 文書を 1 件出力します。"
+verbose = "ファイルごとの進捗を表示します。"
+quiet = "出力を最小限にし、進捗を非表示にします。"
+timing = "各ファイルの処理時間を JSON に含めます。"
+jobs = "並列処理数（1-32、既定値 1）。"
+continue_on_error = "エラー後も残りのファイルを処理します。"
 lang = "翻訳済みの CLI メッセージと、対応する処理の出力に使う言語を選びます。文書本文は翻訳しません。OCR が auto の場合は、この言語を基に認識モデルも選びます。"
 doctor_output_dir = "選択した出力フォルダーに安全に保存できるか確認"
 settings = "設定を管理"
@@ -122,6 +140,17 @@ invoice_cn = "中国の請求書"
 
 # CLI消息
 [cli.messages]
+program_interrupted = "ユーザーが処理を中断しました"
+format = "形式"
+category = "検出した分類"
+workflow = "ワークフロー分類"
+admission = "受け入れ判定"
+candidates = "経路候補（順番）"
+fallback = "代替分類"
+routing = "実行時に経路を決定します。"
+target = "出力先形式"
+options = "有効なオプション"
+action_hint = "対応操作は {inspect}、最適化は {list} で確認できます。"
 error_aggregate_need_two = "一致するファイルが少なくとも2つ必要です（検出: {count}）。"
 error_no_valid_files = "エラー：有効なファイルがありません"
 error_file_not_found = "エラー：有効なファイルが見つかりません"
@@ -140,9 +169,31 @@ invalid_tab = "不明な設定タブ: {tab}"
 
 # CLI 结果消息
 [cli.result]
+success = "変換が完了しました"
+failed = "変換に失敗しました"
+retained = "保存済み"
+warning = "警告"
+summary = "ファイル数: {total}  |  成功: {success}  |  失敗: {failed}"
+previous_failure = "前の処理が失敗したため開始しませんでした。"
+timeout = "バッチの制限時間を過ぎたため開始しませんでした。"
+interrupted = "バッチが中断されたため開始しませんでした。"
+unconfirmed = "キャンセルを要求しましたが、待機時間内に終了を確認できませんでした。"
+placement = "{total} 件中 {placed} 件を {directory} に保存しました"
 
 # CLI 操作描述
 [cli.actions]
+convert = "1 ファイルを指定先に変換します。"
+validate = "DOCX、Markdown、旧形式の Word を変更せずに校正します。"
+number = "文書の番号を整えます。"
+merge = "複数のファイルを結合します。"
+pdf = "PDF ファイルを結合します。"
+tables = "表を結合します。"
+images = "画像を TIFF に結合します。"
+split = "ファイルを分割します。"
+split_pdf = "選択した PDF ページを分割します。"
+batch = "複数のファイルを一括処理します。"
+batch_convert = "複数のファイルを同じフォルダーに変換します。"
+batch_validate = "DOCX、Markdown、旧形式の Word を一括校正します。"
 
 # CLI 序号方案名称
 [cli.numbering_schemes]

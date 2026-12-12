@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from docwen_application.execution_outcomes import stopped_result
+from docwen_cli import i18n
 from docwen_cli.commands.convert import _batch_exit_code
 from docwen_cli.presenters.json_presenter import JsonPresenter
 from docwen_cli.presenters.text_presenter import TextPresenter
@@ -19,9 +20,17 @@ from docwen_runtime.output.finalizer import OutputFinalizer
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture
+def french_locale():
+    previous = i18n.get_cli_locale()
+    i18n.init_cli_locale("fr_FR")
+    yield
+    i18n.init_cli_locale(previous)
+
+
 @pytest.mark.parametrize("batch", [True, False])
 def test_failed_placement_lists_committed_files_only(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], batch: bool
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], batch: bool, french_locale
 ) -> None:
     output = tmp_path / "output"
     output.mkdir()
@@ -53,7 +62,8 @@ def test_failed_placement_lists_committed_files_only(
     assert [item["path"] for item in data["artifacts"]] == [str(path) for path in paths]
     for path in paths:
         assert path.read_bytes() == b"new"
-        assert str(path) in captured.err
+        assert f"Conservé → {path}" in captured.err
+    assert "2 fichiers sur 4 enregistrés" in captured.err
     assert "existing.txt" not in captured.err and "missing.txt" not in captured.err
 
 
@@ -84,3 +94,29 @@ def test_interrupted_batch_distinguishes_unstarted_and_unconfirmed_work(capsys: 
     assert running["error"]["details"] == "CLI_CANCELLATION_UNCONFIRMED"
     assert waiting["error"]["details"] == "CLI_NOT_STARTED"
     assert running["error"]["code"] == waiting["error"]["code"] == "operation_cancelled"
+
+
+def test_localized_conversion_progress_and_dry_run(tmp_path, monkeypatch, capsys, french_locale):
+    from tests.support.cli import make_controller_mock_with_cancellation
+
+    from docwen_cli.commands import convert
+    from docwen_core.models.result import ConversionResult
+
+    from ._cli_contract_support import _make_execution_args
+    from .capability_fixtures import bundled_available_runtime_catalog
+
+    source = tmp_path / "source.md"
+    source.write_text("# example", encoding="utf-8")
+    controller = make_controller_mock_with_cancellation()
+    controller.has_runtime = True
+    controller.execute_single.return_value = ConversionResult(task_id="ok", success=True)
+    catalog = bundled_available_runtime_catalog()
+    monkeypatch.setattr(convert, "runtime_route_catalog", lambda _controller: catalog)
+    args = _make_execution_args(files=[str(source)], to="docx", dry_run=True)
+    assert convert.execute_convert(args, controller) == 0
+    assert "Sortie cible: docx" in capsys.readouterr().out
+    args.dry_run = False
+    assert convert.execute_convert(args, controller) == 0
+    output = capsys.readouterr()
+    assert "Conversion réussie" in output.out
+    assert i18n.cli_t("info_area.task_state_success") in output.err

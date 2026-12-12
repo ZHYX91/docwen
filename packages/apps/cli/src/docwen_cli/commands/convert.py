@@ -223,7 +223,7 @@ def execute_convert(
 
     if admission_messages and not getattr(args, "quiet", False) and not getattr(args, "json", False):
         for file, message in admission_messages:
-            print(f"WARNING: {file}: {message}", file=sys.stderr)
+            print(f"{cli_t('cli.result.warning')}: {file}: {message}", file=sys.stderr)
 
     explicit_batch = bool(getattr(args, "batch", False))
     is_batch = len(files) > 1 or explicit_batch
@@ -399,7 +399,7 @@ def execute_convert(
                 execution_request.public_command(args), "用户中断", error_code="operation_cancelled"
             )
         else:
-            print("错误: 用户中断", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {cli_t('cli.messages.program_interrupted')}", file=sys.stderr)
         return int(ExitCode.CANCELLED)
     finally:
         deadline.close()
@@ -507,7 +507,7 @@ def _execute_single(
                 error_code="invalid_input",
             )
         else:
-            print(f"错误: {exc}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {exc}", file=sys.stderr)
         return int(ExitCode.INVALID_INPUT)
     except DocWenError as exc:
         error_code = getattr(exc, "error_type", "conversion_failed")
@@ -526,12 +526,12 @@ def _execute_single(
         else:
             msg = str(exc)
             if request_action:
-                msg += (
-                    f"\n提示: 当前 source/target/action 组合 '{request_action}' 无匹配插件支持。"
-                    " 请运行 `docwen resources list optimizations` 查看可用动作，"
-                    "或运行 `docwen inspect <file>` 查看文件支持的操作。"
+                msg += "\n" + cli_t(
+                    "cli.messages.action_hint",
+                    inspect="docwen inspect <file>",
+                    list="docwen resources list optimizations",
                 )
-            print(f"错误: {msg}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {msg}", file=sys.stderr)
         return int(exit_code_from_error_code(str(error_code)))
     except Exception as exc:
         error_code = str(getattr(exc, "code", "conversion_failed"))
@@ -542,7 +542,7 @@ def _execute_single(
             _add_json_warnings(presenter, [inspection])
             presenter.present_error(execution_request.public_command(args), str(exc), error_code=error_code)
         else:
-            print(f"错误: {exc}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {exc}", file=sys.stderr)
         return int(exit_code_from_error_code(error_code))
     finally:
         deadline.release(request, reservation)
@@ -571,7 +571,7 @@ def _execute_single(
         presenter.present_single(result)
 
     if progress_cb:
-        progress_cb("完成")
+        progress_cb(cli_t("info_area.task_state_success"))
 
     return (
         int(ExitCode.OK)
@@ -687,7 +687,7 @@ def _execute_batch(
         args, files, results, inspections, interrupted=batch.interrupted, timed_out=batch.timed_out
     )
     if progress_cb:
-        progress_cb("完成")
+        progress_cb(cli_t("info_area.task_state_success"))
 
     return exit_code
 
@@ -878,12 +878,12 @@ def _execute_aggregate(
         else:
             msg = str(exc)
             if action:
-                msg += (
-                    f"\n提示: 当前 source/target/action 组合 '{action}' 无匹配插件支持。"
-                    " 请运行 `docwen resources list optimizations` 查看可用动作，"
-                    "或运行 `docwen inspect <file>` 查看文件支持的操作。"
+                msg += "\n" + cli_t(
+                    "cli.messages.action_hint",
+                    inspect="docwen inspect <file>",
+                    list="docwen resources list optimizations",
                 )
-            print(f"错误: {msg}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {msg}", file=sys.stderr)
         return int(exit_code_from_error_code(str(error_code)))
     except Exception as exc:
         error_code = str(getattr(exc, "code", "conversion_failed"))
@@ -894,7 +894,7 @@ def _execute_aggregate(
             _add_json_warnings(presenter, [_inspection_for(path, inspections) for path in files])
             presenter.present_error(execution_request.public_command(args), str(exc), error_code=error_code)
         else:
-            print(f"错误: {exc}", file=sys.stderr)
+            print(f"{cli_t('cli.messages.error_prefix')}: {exc}", file=sys.stderr)
         return int(exit_code_from_error_code(error_code))
     finally:
         deadline.release(request, reservation)
@@ -923,7 +923,7 @@ def _execute_aggregate(
         presenter.present_single(result)
 
     if progress_cb:
-        progress_cb("完成")
+        progress_cb(cli_t("info_area.task_state_success"))
 
     return (
         int(ExitCode.OK)
@@ -996,21 +996,21 @@ def _execute_dry_run(
             },
             success=True,
         )
-    else:
-        print(f"格式: {inspection.detected_format}")
-        print(f"检测类别: {inspection.detected_category}")
-        print(f"工作流类别: {inspection.workflow_category}")
-        print(f"准入决定: {inspection.decision.value}")
+    elif not getattr(args, "quiet", False):
+        print(f"{cli_t('cli.messages.format')}: {inspection.detected_format}")
+        print(f"{cli_t('cli.messages.category')}: {inspection.detected_category}")
+        print(f"{cli_t('cli.messages.workflow')}: {inspection.workflow_category}")
+        print(f"{cli_t('cli.messages.admission')}: {inspection.decision.value}")
         if inspection.warning_message:
-            print(f"WARNING: {render_file_inspection_warning(inspection)}", file=sys.stderr)
-        print(f"路由候选（按顺序）: {' -> '.join(source_candidates) or '无'}")
+            print(f"{cli_t('cli.result.warning')}: {render_file_inspection_warning(inspection)}", file=sys.stderr)
+        print(f"{cli_t('cli.messages.candidates')}: {' -> '.join(source_candidates) or '—'}")
         if category_fallback:
-            print(f"类别回退: {category_fallback}")
-        print("路由解析: 执行时由 runtime 确定")
-        print(f"目标输出: {request_target}")
+            print(f"{cli_t('cli.messages.fallback')}: {category_fallback}")
+        print(cli_t("cli.messages.routing"))
+        print(f"{cli_t('cli.messages.target')}: {request_target}")
         effective = execution_request.redacted_options(effective_options)
         if effective:
-            print("有效选项:", effective)
+            print(f"{cli_t('cli.messages.options')}:", effective)
 
     return int(ExitCode.OK)
 

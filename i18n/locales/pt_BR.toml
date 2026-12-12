@@ -153,6 +153,24 @@ example = "Exemplo"
 
 # CLI帮助文本
 [cli.help]
+timeout = "Tempo total em segundos (1-1800, padrão: {seconds})."
+detected_format = "Usar o formato detectado com alta confiança quando a extensão divergir do conteúdo."
+overwrite = "Substituir um arquivo de saída. Pastas de resultados não podem ser sobrescritas."
+dry_run = "Validar sem gerar arquivos."
+proofread = "Revisar o DOCX temporário antes da entrega. Destinos: {targets}."
+checks = "Escolher verificações para --proofread. Por padrão, usar as configuradas."
+tables = "Reconhecer tabelas com OCR. --no-recognize-tables mantém apenas texto."
+output_file = "Caminho de saída para um único arquivo que não seja Markdown."
+output_dir = "Diretório pai obrigatório para Markdown ou vários arquivos de saída."
+scheme = "Esquema para --operation add (padrão: hierarchical_standard)."
+operation = "Adicionar ou remover a numeração dos títulos."
+version = "Mostrar versões do DocWen e do protocolo CLI."
+json = "Gerar um documento JSON do protocolo 3."
+verbose = "Mostrar progresso por arquivo."
+quiet = "Reduzir a saída e ocultar o progresso."
+timing = "Incluir o tempo por arquivo no JSON."
+jobs = "Tarefas simultâneas (1-32, padrão: 1)."
+continue_on_error = "Continuar com os demais arquivos após erros."
 lang = "Escolhe o idioma das mensagens traduzidas da CLI e da saída das tarefas compatíveis. Não traduz o texto do documento. O OCR no modo auto também usa essa escolha para selecionar o modelo de reconhecimento."
 doctor_output_dir = "Verificar se a pasta de saída selecionada permite salvar com segurança"
 settings = "Gerenciar configurações"
@@ -198,6 +216,17 @@ invoice_cn = "Fatura chinesa"
 
 # CLI消息
 [cli.messages]
+program_interrupted = "Interrompido pelo usuário"
+format = "Formato"
+category = "Categoria detectada"
+workflow = "Categoria do fluxo de trabalho"
+admission = "Decisão de admissão"
+candidates = "Rotas candidatas em ordem"
+fallback = "Categoria alternativa"
+routing = "A rota é escolhida em tempo de execução."
+target = "Saída de destino"
+options = "Opções efetivas"
+action_hint = "Use {inspect} para operações compatíveis e {list} para otimizações."
 error_aggregate_need_two = "São necessários pelo menos dois arquivos correspondentes (encontrados: {count})."
 error_no_valid_files = "Erro: Nenhum arquivo válido"
 error_file_not_found = "Erro: Arquivo não encontrado"
@@ -216,9 +245,31 @@ invalid_tab = "Aba de configurações desconhecida: {tab}"
 
 # CLI 结果消息
 [cli.result]
+success = "Conversão concluída"
+failed = "Falha na conversão"
+retained = "Mantido"
+warning = "Aviso"
+summary = "Arquivos: {total}  |  Sucessos: {success}  |  Falhas: {failed}"
+previous_failure = "Não iniciado porque um item anterior do lote falhou."
+timeout = "Não iniciado porque o tempo do lote se esgotou."
+interrupted = "Não iniciado porque o lote foi interrompido."
+unconfirmed = "Cancelamento solicitado. O término não foi confirmado dentro do prazo."
+placement = "{placed} de {total} arquivos salvos em {directory}"
 
 # CLI 操作描述
 [cli.actions]
+convert = "Converter um arquivo para o destino indicado."
+validate = "Verificar arquivos DOCX, Markdown ou Word antigos sem alterá-los."
+number = "Normalizar a numeração."
+merge = "Mesclar vários arquivos."
+pdf = "Mesclar arquivos PDF."
+tables = "Mesclar planilhas."
+images = "Mesclar imagens em um arquivo TIFF."
+split = "Dividir um arquivo."
+split_pdf = "Separar páginas PDF selecionadas."
+batch = "Processar arquivos em lote."
+batch_convert = "Converter vários arquivos para uma pasta."
+batch_validate = "Verificar vários arquivos DOCX, Markdown ou Word antigos."
 
 # CLI 序号方案名称
 [cli.numbering_schemes]

@@ -154,6 +154,24 @@ example = "Example"
 
 # CLI帮助文本
 [cli.help]
+timeout = "Total deadline in seconds (1-1800, default: {seconds})."
+detected_format = "Use the format detected with high confidence when content conflicts with the filename extension."
+overwrite = "Replace an individual output file. Result directories cannot be overwritten."
+dry_run = "Validate without creating output."
+proofread = "Proofread the private DOCX before delivery. Targets: {targets}."
+checks = "Select checks for --proofread. Defaults to the configured checks."
+tables = "Recognize table structure with OCR. --no-recognize-tables keeps plain text."
+output_file = "Exact output path for one non-Markdown file."
+output_dir = "Parent directory required for Markdown or multiple output files."
+scheme = "Numbering scheme for --operation add (default: hierarchical_standard)."
+operation = "Add or remove heading numbering."
+version = "Show DocWen and CLI protocol versions."
+json = "Produce one protocol 3 JSON document."
+verbose = "Show per-file progress."
+quiet = "Minimize output and hide progress."
+timing = "Include per-file timing in JSON output."
+jobs = "Parallel jobs (1-32, default: 1)."
+continue_on_error = "Continue processing other files after errors."
 lang = "Choose the language for translated CLI messages and supported task output. Does not translate document text. OCR in auto mode also uses this choice to select a recognition model."
 doctor_output_dir = "Check whether the selected output folder supports safe saving"
 settings = "Settings management"
@@ -199,6 +217,17 @@ invoice_cn = "Chinese Invoice"
 
 # CLI消息
 [cli.messages]
+program_interrupted = "Program interrupted by user"
+format = "Format"
+category = "Detected category"
+workflow = "Workflow category"
+admission = "Admission decision"
+candidates = "Route candidates in order"
+fallback = "Fallback category"
+routing = "The route is chosen at runtime."
+target = "Target output"
+options = "Effective options"
+action_hint = "Use {inspect} for supported operations and {list} for optimizations."
 error_aggregate_need_two = "At least two matching files are required (found: {count})."
 error_no_valid_files = "Error: No valid files"
 error_file_not_found = "Error: No valid files found"
@@ -217,9 +246,31 @@ invalid_tab = "Unknown settings tab: {tab}"
 
 # CLI 结果消息
 [cli.result]
+success = "Conversion succeeded"
+failed = "Conversion failed"
+retained = "Retained"
+warning = "Warning"
+summary = "Files: {total}  |  Succeeded: {success}  |  Failed: {failed}"
+previous_failure = "Not started because an earlier batch item failed."
+timeout = "Not started because the batch deadline expired."
+interrupted = "Not started because the batch was interrupted."
+unconfirmed = "Cancellation requested. The wait expired before completion could be confirmed."
+placement = "Saved {placed} of {total} files to {directory}"
 
 # CLI 操作描述
 [cli.actions]
+convert = "Convert one file to an explicit destination."
+validate = "Check DOCX, Markdown or legacy Word files without modifying them."
+number = "Normalize document numbering."
+merge = "Merge multiple inputs into one output."
+pdf = "Merge PDF files."
+tables = "Merge spreadsheet tables."
+images = "Merge images into a TIFF file."
+split = "Split a file into multiple outputs."
+split_pdf = "Split selected PDF pages."
+batch = "Process multiple files in a batch."
+batch_convert = "Convert multiple files to one directory."
+batch_validate = "Check multiple DOCX, Markdown or legacy Word files."
 
 # CLI 序号方案名称
 [cli.numbering_schemes]

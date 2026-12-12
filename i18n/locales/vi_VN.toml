@@ -154,6 +154,24 @@ example = "Ví dụ"
 
 # CLI帮助文本
 [cli.help]
+timeout = "Thời hạn tổng cộng tính bằng giây (1-1800, mặc định: {seconds})."
+detected_format = "Dùng định dạng có độ tin cậy cao khi nội dung khác phần mở rộng."
+overwrite = "Thay thế từng tệp đầu ra. Không thể ghi đè thư mục kết quả."
+dry_run = "Kiểm tra mà không tạo đầu ra."
+proofread = "Soát lỗi DOCX tạm trước khi xuất. Định dạng đích: {targets}."
+checks = "Chọn mục kiểm tra cho --proofread. Mặc định dùng cấu hình hiện tại."
+tables = "Nhận dạng cấu trúc bảng bằng OCR. --no-recognize-tables chỉ giữ văn bản thuần."
+output_file = "Đường dẫn đầu ra cho một tệp không phải Markdown."
+output_dir = "Thư mục mẹ bắt buộc khi xuất Markdown hoặc nhiều tệp."
+scheme = "Kiểu đánh số cho --operation add (mặc định: hierarchical_standard)."
+operation = "Thêm hoặc xóa số thứ tự tiêu đề."
+version = "Hiển thị phiên bản DocWen và giao thức CLI."
+json = "Xuất một tài liệu JSON theo giao thức 3."
+verbose = "Hiển thị tiến độ từng tệp."
+quiet = "Giảm đầu ra và ẩn tiến độ."
+timing = "Đưa thời gian xử lý từng tệp vào JSON."
+jobs = "Số tác vụ song song (1-32, mặc định: 1)."
+continue_on_error = "Tiếp tục xử lý các tệp khác sau lỗi."
 lang = "Chọn ngôn ngữ cho các thông báo CLI đã được dịch và đầu ra của những tác vụ có hỗ trợ. Không dịch nội dung tài liệu. Khi ở chế độ auto, OCR cũng dùng lựa chọn này để chọn mô hình nhận dạng."
 doctor_output_dir = "Kiểm tra thư mục đầu ra đã chọn có hỗ trợ lưu an toàn không"
 settings = "Quản lý cài đặt"
@@ -199,6 +217,17 @@ invoice_cn = "Hóa đơn Trung Quốc"
 
 # CLI消息
 [cli.messages]
+program_interrupted = "Người dùng đã ngắt chương trình"
+format = "Định dạng"
+category = "Loại phát hiện"
+workflow = "Loại quy trình"
+admission = "Quyết định tiếp nhận"
+candidates = "Các tuyến theo thứ tự"
+fallback = "Loại dự phòng"
+routing = "Tuyến được chọn khi chạy."
+target = "Đầu ra đích"
+options = "Tùy chọn có hiệu lực"
+action_hint = "Dùng {inspect} để xem thao tác được hỗ trợ và {list} để xem các tùy chọn tối ưu."
 error_aggregate_need_two = "Cần ít nhất hai tệp phù hợp (đã tìm thấy: {count})."
 error_no_valid_files = "Lỗi: Không có tệp hợp lệ"
 error_file_not_found = "Lỗi: Không tìm thấy tệp hợp lệ"
@@ -217,9 +246,31 @@ invalid_tab = "Không nhận dạng được tab cài đặt: {tab}"
 
 # CLI 结果消息
 [cli.result]
+success = "Chuyển đổi thành công"
+failed = "Chuyển đổi thất bại"
+retained = "Đã giữ lại"
+warning = "Cảnh báo"
+summary = "Số tệp: {total}  |  Thành công: {success}  |  Thất bại: {failed}"
+previous_failure = "Không bắt đầu vì một mục trước đó trong lô đã thất bại."
+timeout = "Không bắt đầu vì đã hết thời gian xử lý lô."
+interrupted = "Không bắt đầu vì quá trình xử lý lô bị gián đoạn."
+unconfirmed = "Đã yêu cầu hủy nhưng chưa xác nhận được việc kết thúc trong thời gian chờ."
+placement = "Đã lưu {placed}/{total} tệp vào {directory}"
 
 # CLI 操作描述
 [cli.actions]
+convert = "Chuyển đổi một tệp đến đích chỉ định."
+validate = "Kiểm tra DOCX, Markdown hoặc Word cũ mà không sửa tệp."
+number = "Chuẩn hóa đánh số tài liệu."
+merge = "Gộp nhiều tệp."
+pdf = "Gộp các tệp PDF."
+tables = "Gộp các bảng tính."
+images = "Gộp ảnh thành tệp TIFF."
+split = "Tách tệp."
+split_pdf = "Tách các trang PDF đã chọn."
+batch = "Xử lý nhiều tệp theo lô."
+batch_convert = "Chuyển đổi nhiều tệp vào một thư mục."
+batch_validate = "Kiểm tra nhiều tệp DOCX, Markdown hoặc Word cũ."
 
 # CLI 序号方案名称
 [cli.numbering_schemes]
