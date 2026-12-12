@@ -108,7 +108,6 @@ class CapturedFile:
 class CapturedLink:
     path: str
     target: str
-    resolved_target: str
 
 
 @dataclass(frozen=True)
@@ -364,21 +363,27 @@ def _read_link(path: Path, relative: str) -> CapturedLink:
         f"payload_symlink_target_control:{relative}",
     )
     _utf8_key(target)
-    target_path = PurePosixPath(target)
-    _require(not target_path.is_absolute(), f"payload_symlink_absolute:{relative}")
-    resolved_parts = list(PurePosixPath(relative).parent.parts)
-    for part in target_path.parts:
+    _require(not target.startswith("/"), f"payload_symlink_absolute:{relative}")
+    return CapturedLink(path=relative, target=target)
+
+
+def _resolve_link(link: CapturedLink, directories: set[str]) -> str:
+    # POSIX traverses each component before interpreting the next one. Keep
+    # trailing slashes and dots until the preceding directory has been checked.
+    resolved_parts = list(PurePosixPath(link.path).parent.parts)
+    parts = link.target.split("/")
+    for index, part in enumerate(parts):
         if part in {"", "."}:
             continue
         if part == "..":
-            _require(bool(resolved_parts), f"payload_symlink_escape:{relative}")
+            _require(bool(resolved_parts), f"payload_symlink_escape:{link.path}")
             resolved_parts.pop()
             continue
         resolved_parts.append(part)
-    _require(bool(resolved_parts), f"payload_symlink_escape:{relative}")
-    resolved_target = "/".join(resolved_parts)
-    _validate_relative_path(resolved_target, "payload_symlink_resolved_target")
-    return CapturedLink(path=relative, target=target, resolved_target=resolved_target)
+        if index < len(parts) - 1:
+            _require("/".join(resolved_parts) in directories, f"payload_symlink_dangling:{link.path}")
+    _require(bool(resolved_parts), f"payload_symlink_escape:{link.path}")
+    return _validate_relative_path("/".join(resolved_parts), "payload_symlink_resolved_target")
 
 
 def _validate_links(
@@ -387,17 +392,16 @@ def _validate_links(
     files: set[str],
     directories: set[str],
 ) -> None:
-    link_map = {link.path: link for link in links}
+    link_map = {link.path: _resolve_link(link, directories) for link in links}
     for link in links:
         seen = {link.path}
-        current = link
-        while current.resolved_target in link_map:
-            target = current.resolved_target
+        target = link_map[link.path]
+        while target in link_map:
             _require(target not in seen, f"payload_symlink_cycle:{link.path}")
             seen.add(target)
-            current = link_map[target]
-        _require(current.resolved_target not in directories, f"payload_symlink_directory_target:{link.path}")
-        _require(current.resolved_target in files, f"payload_symlink_dangling:{link.path}")
+            target = link_map[target]
+        _require(target not in directories, f"payload_symlink_directory_target:{link.path}")
+        _require(target in files, f"payload_symlink_dangling:{link.path}")
 
 
 def _capture_tree(payload_root: Path, artifact: Mapping[str, Any], generated: Mapping[str, Any]) -> CapturedTree:

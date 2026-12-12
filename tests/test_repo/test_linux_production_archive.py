@@ -176,6 +176,35 @@ def test_archive_helper_cli_emits_machine_readable_identity(tmp_path: Path, caps
     assert result["sha256"] == hashlib.sha256(destination.read_bytes()).hexdigest()
 
 
+@pytest.mark.parametrize(
+    "target",
+    [
+        "missing/../runtime.so",
+        "runtime.so/",
+        "runtime.so/.",
+        "runtime.so/../runtime.so",
+        "alias.so/../runtime.so",
+        "sub/missing/../../runtime.so",
+    ],
+)
+def test_symlink_cannot_traverse_a_missing_component_or_file(monkeypatch: pytest.MonkeyPatch, target: str) -> None:
+    targets = {"alias.so": "runtime.so", "bad.so": target}
+    monkeypatch.setattr(linux_archive.os, "readlink", lambda path: targets[path.name])
+    links = [linux_archive._read_link(Path(name), f"_internal/{name}") for name in targets]
+    with pytest.raises(linux_archive.LinuxArchiveError, match=r"payload_symlink_dangling:_internal/bad\.so"):
+        linux_archive._validate_links(links, files={"_internal/runtime.so"}, directories={"_internal", "_internal/sub"})
+
+
+def test_symlink_chain_preserves_relative_spelling_through_real_directories(monkeypatch: pytest.MonkeyPatch) -> None:
+    targets = {"alias.so": "../_internal//./sub/../runtime.so", "current.so": "./alias.so"}
+    monkeypatch.setattr(linux_archive.os, "readlink", lambda path: targets[path.name])
+    links = [linux_archive._read_link(Path(name), f"configs/{name}") for name in targets]
+    linux_archive._validate_links(
+        links, files={"_internal/runtime.so"}, directories={"configs", "_internal", "_internal/sub"}
+    )
+    assert [link.target for link in links] == list(targets.values())
+
+
 def test_archive_preserves_safe_relative_internal_symlinks(tmp_path: Path) -> None:
     _contract, artifact, payload = _write_payload(tmp_path)
     long_directory_name = "long-" + "x" * 60
