@@ -13,16 +13,20 @@ from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
+from docwen_core.markdown_extensions import MarkdownExtensions
 from docwen_core.models.file_ref import FileRef
 from docwen_core.models.request import ConversionRequest
+from docwen_core.models.semantic_document import SemanticTable, derive_table_header_shape
 from docwen_plugin_document.to_markdown.converter import DocxToMarkdownConverter
-from docwen_plugin_markdown.document_semantics import analyze_document_semantics
+from docwen_plugin_markdown.document_semantics import analyze_document_semantics, annotate_table_semantics
 from docwen_plugin_markdown.mistune_extensions import parse_markdown_text
 from docwen_plugin_markdown.renderer_inlines import extract_text_content
+from docwen_plugin_markdown.to_docx.content import freeze_markdown
 from docwen_plugin_markdown.to_docx.converter import MdToDocxConverter
 from docwen_runtime.config.document_styles import build_document_style_catalog
 from tests.support.cancellation import FakeCancellationTokenView
 from tests.support.config import FakeConfigView
+from tests.support.docx_tables import add_header_boundary_table
 from tests.support.execution import FakeExecutionContext
 from tests.support.logging import FakePluginLogger
 from tests.support.progress import FakeProgressSink
@@ -87,6 +91,30 @@ def _import(tmp_path: Path, path: Path, *, structural: bool = True):
         _context(path, tmp_path / "md-output", target="md", structural=structural)
     )
     return result, Path(result.artifacts[0].staging_path).read_text(encoding="utf-8") if result.success else ""
+
+
+@pytest.mark.parametrize(
+    "hint, expected",
+    [("style", (0, 0)), ("repeat", (0, 0)), ("default", (0, 0)), ("column_conflict", (2, 0)), ("column", (0, 1))],
+)
+def test_native_header_boundaries_survive_structural_markdown_readback(tmp_path, hint, expected):
+    doc = Document()
+    add_header_boundary_table(doc, hint)
+    path = tmp_path / "boundary.docx"
+    doc.save(str(path))
+    result, markdown = _import(tmp_path, path)
+    assert result.success, result.error
+    ast = parse_markdown_text(markdown, extensions=MarkdownExtensions(structural_tables=True))
+    nodes, diagnostics = annotate_table_semantics(ast)
+    assert not diagnostics
+    [recovered] = [block for block in freeze_markdown(nodes).document.blocks if isinstance(block, SemanticTable)]
+    assert derive_table_header_shape(recovered) == expected
+    assert recovered.anchor_at(0, 0).row_span == 2
+    if hint == "column_conflict":
+        assert recovered.repeat_header == "always"
+        assert recovered.anchor_at(2, 0).column_span == 2
+    else:
+        assert recovered.repeat_header == "inherit"
 
 
 def _metadata(markdown: str) -> list[dict[str, Any]]:
