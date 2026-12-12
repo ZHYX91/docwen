@@ -150,6 +150,8 @@ Wait for the original progress owner to finish. Select its exact `docwen-publica
 
 原进度所有者须已结束。使用精确的 `docwen-publication-progress-RUN-ATTEMPT` ID 和摘要，并保留原候选、原验收两组参数。[发布会话](../scripts/release/publication_session.py)复核三组身份，先读回结果不明的标签、草稿、上传和发布操作，只补齐匹配草稿缺失的文件。公开资产不得覆盖。所需制品过期即停止恢复，新候选重新验收。工作流申请保留制品 30 天。
 
+进度和回读文件必须放在候选目录之外。恢复和公开回验核对版本标题、完整发布说明、对应源码链接和原创建标识，仅接受换行格式差异。若运行器中断导致进度制品未保存，停止续发。保留草稿、标签和已上传资产，记录运行 ID、草稿 ID 和当前摘要，由仓库所有者核对原始运行与写入结果。没有可验证的原进度制品时不能接管草稿或重放创建请求，也不能通过修改标记继续发布。
+
 Historical `docwen-publication-candidate-v2` inventories have four source inputs and five native archives. Use the compatible retrieval and readback tools for inspection only. The write path rejects v2, including interrupted v2 drafts. A platform receipt or `candidate-verified` inspection cannot authorize publication.
 
 历史 `docwen-publication-candidate-v2` 含四项源输入和五份原生归档。使用相应的提取与公开回验工具只读核查。写入路径拒绝 v2，包括中断的旧草稿。单平台回执或 `candidate-verified` 检查结果均不能授权发布。

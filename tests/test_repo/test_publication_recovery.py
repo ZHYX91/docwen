@@ -433,7 +433,7 @@ def test_rejected_create_cannot_claim_a_concurrent_matching_draft(session, monke
     assert read_object(receipt)["pending"] is None
     monkeypatch.setattr(api, "request", original)
     with pytest.raises(PublicationError, match="original publication progress"):
-        create().publish(notes="Second run")
+        create().publish(notes="Competing request")
     assert len(api.writes) == 1 and not api.release["assets"]
 
 
@@ -585,3 +585,47 @@ def test_request_consuming_the_budget_cannot_start_another_attempt() -> None:
         read_with_retry(operation, clock=clock.time, sleep=clock.sleep)
     assert clock.now == 60
     assert clock.delays == []
+
+
+@pytest.mark.parametrize("change", ["title", "body", "local", "crlf"])
+def test_resume_checks_the_whole_draft_before_writing(session, monkeypatch, change):
+    api, create, _, _ = session
+    original = api.request
+
+    def interrupt(method, path, **kwargs):
+        result = original(method, path, **kwargs)
+        if method == "POST" and "/assets?" in path:
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(api, "request", interrupt)
+    notes = "Ready\n\n[Source](https://example.org/source)"
+    with pytest.raises(KeyboardInterrupt):
+        create().publish(notes=notes)
+    monkeypatch.setattr(api, "request", original)
+    writes = api.writes[:]
+    if change == "crlf":
+        api.release["body"] = api.release["body"].replace("\n", "\r\n")
+        assert create().publish(notes=notes)["stage"] == "published-awaiting-readback"
+        return
+    if change == "title":
+        api.release["name"] = "other"
+    elif change == "body":
+        api.release["body"] = api.release["body"].replace(notes, "Ready")
+    else:
+        notes = "different notes"
+    with pytest.raises(PublicationError, match=r"release (title|notes) changed"):
+        create().publish(notes=notes)
+    assert api.release["draft"] and api.writes == writes
+
+
+@pytest.mark.parametrize("alias", [False, True])
+def test_progress_cannot_pollute_frozen_inventory(session, alias):
+    api, _, _, _ = session
+    root = api.directory
+    if alias:
+        root = root / ".." / root.name
+    receipt = root / "receipt.json"
+    with pytest.raises(PublicationError, match="outside candidate inventory"):
+        ReleaseSession(api, api.directory, receipt, **api.args)
+    assert not receipt.exists()

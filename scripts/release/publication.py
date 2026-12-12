@@ -39,7 +39,13 @@ from scripts.release.publication_contract import (
 )
 from scripts.release.publication_http import GitHub, env_seconds
 from scripts.release.publication_platform import fetch_platform
-from scripts.release.publication_session import ReleaseSession, candidate_jobs, verify_candidate_jobs, verify_provenance
+from scripts.release.publication_session import (
+    ReleaseSession,
+    candidate_jobs,
+    validate_receipt_path,
+    verify_candidate_jobs,
+    verify_provenance,
+)
 
 
 def artifact_digest(api: GitHub, artifact_id: int) -> str:
@@ -282,8 +288,10 @@ def main(argv: list[str] | None = None) -> int:
         if operation in {"publish", "verify"}:
             command.add_argument("--acceptance-artifact-id", type=int)
             command.add_argument("--acceptance-artifact-digest", type=canonical_digest)
+            command.add_argument(
+                "--notes", type=Path, required=operation == "publish", default=SOURCE_ROOT / "CHANGELOG.md"
+            )
         if operation == "publish":
-            command.add_argument("--notes", type=Path, required=True)
             command.add_argument("--resume-artifact-id", type=int)
             command.add_argument("--resume-artifact-digest", type=canonical_digest)
     args = parser.parse_args(argv)
@@ -386,6 +394,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.acceptance_artifact_id is None and args.acceptance_artifact_digest is None,
                     "historical candidates have no acceptance binding",
                 )
+            validate_receipt_path(args.directory, args.receipt)
             restored_progress = None
             if args.operation == "publish" and args.resume_artifact_id is not None:
                 restored_progress = restore_progress(
@@ -418,11 +427,14 @@ def main(argv: list[str] | None = None) -> int:
                 acceptance_artifact_digest=getattr(args, "acceptance_artifact_digest", None),
                 restored_progress=restored_progress,
             )
-            if args.operation == "publish":
+            if v3 and args.operation in {"publish", "verify"}:
                 source_url = f"https://github.com/{args.repository}/blob/{args.commit}/SOURCE_CODE.txt"
                 notes = release_notes(args.notes, args.version)
                 notes += f"\n\n[Corresponding source and build instructions / 对应源码与构建说明]({source_url})"
-                result = session.publish(notes=notes)
+                session.expected_notes = notes
+            if args.operation == "publish":
+                assert session.expected_notes is not None
+                result = session.publish(notes=session.expected_notes)
             else:
                 session.verify_source()
                 session.verify_provenance()

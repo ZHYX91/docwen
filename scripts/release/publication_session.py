@@ -156,6 +156,11 @@ def verify_provenance(directory: Path, manifest: dict[str, Any], names: tuple[st
         )
 
 
+def validate_receipt_path(directory: Path, receipt: Path) -> None:
+    require(receipt.parent.is_dir() and not receipt.is_symlink(), "receipt must be in an existing owned directory")
+    require(not receipt.resolve().is_relative_to(directory.resolve()), "receipt must be outside candidate inventory")
+
+
 class ReleaseSession:
     def __init__(
         self,
@@ -178,6 +183,7 @@ class ReleaseSession:
         self.repository, self.version, self.commit = repository, version, commit
         self.prefix = f"/repos/{repository}"
         self._admitted = False
+        self.expected_notes: str | None = None
         self._observed_binding: str | None = None
         self.manifest = verify_inventory(
             directory, repository=repository, version=version, commit=commit, source=publication_contract.SOURCE_ROOT
@@ -205,7 +211,7 @@ class ReleaseSession:
             self.identity.update(
                 acceptanceArtifactId=acceptance_artifact_id, acceptanceArtifactDigest=acceptance_artifact_digest
             )
-        require(receipt.parent.is_dir() and not receipt.is_symlink(), "receipt must be in an existing owned directory")
+        validate_receipt_path(directory, receipt)
         self._checkpoint = restored_progress
         if restored_progress is None:
             require(not receipt.exists(), "publication receipt already exists, explicit recovery required")
@@ -369,6 +375,10 @@ class ReleaseSession:
                     "draft creation ID differs from original publication progress",
                 )
             require(self._observed_binding in (None, marker[0]), "release binding changed during readback")
+            if self.expected_notes is not None:
+                expected = f"{self.expected_notes.rstrip()}\n\n{marker[0]}"
+                require(release.get("name") == self.version, "release title changed")
+                require(body.replace("\r\n", "\n") == expected.replace("\r\n", "\n"), "release notes changed")
             self._observed_binding = marker[0]
             # GitHub ignores target_commitish for existing tags. verify_tag checks the actual Git object.
         if release["draft"]:
@@ -561,6 +571,7 @@ class ReleaseSession:
 
     def _publish_accepted(self, *, notes: str) -> dict[str, Any]:
         require(self._admitted, "publication requires native acceptance")
+        self.expected_notes = notes
         try:
             release = self.load_release(wait=self.state.get("pending") == "create-draft")
         except ApiError as error:

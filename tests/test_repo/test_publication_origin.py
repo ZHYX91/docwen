@@ -140,7 +140,7 @@ def test_fetch_publish_and_independent_readback_reuse_one_exact_candidate(
         if branch_candidate
         else []
     )
-    assert publication.main(["verify", *common, *acceptance, "--receipt", str(readback)]) == 0
+    assert publication.main(["verify", *common, *acceptance, "--notes", str(notes), "--receipt", str(readback)]) == 0
     original = readback.read_bytes()
     if branch_candidate:
         state = json.loads(original)
