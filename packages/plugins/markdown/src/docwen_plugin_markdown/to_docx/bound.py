@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
-from PIL import Image, ImageSequence
+from PIL import Image
 
+from docwen_core.embedded_image import EmbeddedImageError, load_embedded_frames
 from docwen_core.export_semantics import LinkRuntimeConfig
 from docwen_core.links import (
     DeclaredResourceResolver,
@@ -57,15 +58,11 @@ def _raster(ref: FileRef, staging: Path, check: Callable[[], None]) -> tuple[str
                 header = stream.read(10)
                 stream.seek(0)
                 with Image.open(stream, formats=[fmt]) as image:
+                    if image.format != fmt:
+                        raise MarkdownAnalysisError("linked_image_type_invalid")
                     image.verify()
             with Image.open(ref.path, formats=[fmt]) as image:
-                pixels = 0
-                for frame in ImageSequence.Iterator(image):
-                    check()
-                    pixels += frame.width * frame.height
-                    if Image.MAX_IMAGE_PIXELS is not None and pixels > Image.MAX_IMAGE_PIXELS:
-                        raise MarkdownAnalysisError("linked_image_size_invalid")
-                    frame.load()
+                load_embedded_frames(image, check=check)
                 if fmt == "JPEG":
                     normalized = normalize_docx_jpeg(image, header)
                     if normalized is not None:
@@ -77,6 +74,8 @@ def _raster(ref: FileRef, staging: Path, check: Callable[[], None]) -> tuple[str
                     with tempfile.NamedTemporaryFile(suffix=".png", dir=staging, delete=False) as out:
                         image.save(out, format="PNG")
                         return out.name, bool(getattr(image, "is_animated", False))
+    except EmbeddedImageError as exc:
+        raise MarkdownAnalysisError("linked_image_size_invalid") from exc
     except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, SyntaxError) as exc:
         raise MarkdownAnalysisError("linked_image_invalid") from exc
     return ref.path, False

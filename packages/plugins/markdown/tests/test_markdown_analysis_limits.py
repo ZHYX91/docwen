@@ -7,13 +7,61 @@ import pytest
 from docx import Document
 from PIL import Image
 
+from docwen_core.embedded_image import MAX_EMBEDDED_FRAMES, EmbeddedImageError, verify_embedded_image
 from docwen_core.links import DeclaredResourceResolver, _data_uri
 from docwen_core.links._data_uri import InlineImageBudget
 from docwen_core.markdown_analysis import MarkdownAnalysisError
+from docwen_core.models.file_ref import FileRef
+from docwen_plugin_markdown.to_docx.bound import _raster
 
 from .test_analysis_consumption import _analyze, _convert, _template
 
 pytestmark = pytest.mark.contract
+
+
+@pytest.mark.parametrize("frames", [1000, 1001])
+def test_markdown_rasters_obey_docx_frame_boundary(tmp_path, frames):
+    assert MAX_EMBEDDED_FRAMES == 1000
+    path = tmp_path / "animation.gif"
+    red = Image.new("RGB", (2, 2), "red")
+    blue = Image.new("RGB", (2, 2), "blue")
+    red.save(path, format="GIF", save_all=True, append_images=([blue, red] * 500)[: frames - 1])
+    with Image.open(path) as image:
+        assert image.n_frames == frames
+    payload = path.read_bytes()
+    uri = "data:image/gif;base64," + b64encode(payload).decode("ascii")
+    ref = FileRef(path=str(path), format="gif", category="image", media_type="image/gif")
+    checks = []
+    if frames == 1000:
+        verify_embedded_image(payload, "image/gif")
+        assert InlineImageBudget().decode(uri) == (payload, ".gif")
+        assert _raster(ref, tmp_path, lambda: checks.append(True)) == (str(path), False)
+    else:
+        with pytest.raises(EmbeddedImageError, match="frames"):
+            verify_embedded_image(payload, "image/gif")
+        with pytest.raises(MarkdownAnalysisError, match="inline_image_invalid"):
+            InlineImageBudget().decode(uri)
+        with pytest.raises(MarkdownAnalysisError, match="linked_image_size_invalid"):
+            _raster(ref, tmp_path, lambda: checks.append(True))
+    assert len(checks) == frames
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_jpeg_decoder_accepting_mpo_does_not_override_declared_type(tmp_path):
+    path = tmp_path / "image.jpg"
+    Image.new("RGB", (8, 5), "red").save(
+        path, format="MPO", save_all=True, append_images=[Image.new("RGB", (8, 5), "blue")]
+    )
+    with Image.open(path, formats=["JPEG"]) as image:
+        assert image.format == "MPO"
+    payload = path.read_bytes()
+    with pytest.raises(EmbeddedImageError, match="declared raster media type"):
+        verify_embedded_image(payload, "image/jpeg")
+    with pytest.raises(MarkdownAnalysisError, match="inline_image_invalid"):
+        InlineImageBudget().decode("data:image/jpeg;base64," + b64encode(payload).decode("ascii"))
+    ref = FileRef(path=str(path), format="jpeg", category="image", media_type="image/jpeg")
+    with pytest.raises(MarkdownAnalysisError, match="linked_image_type_invalid"):
+        _raster(ref, tmp_path, lambda: None)
 
 
 def _image(color):

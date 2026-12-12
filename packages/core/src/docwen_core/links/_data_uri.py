@@ -19,8 +19,9 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 
-from PIL import Image, ImageSequence
+from PIL import Image
 
+from docwen_core.embedded_image import load_embedded_frames
 from docwen_core.markdown_analysis import MarkdownAnalysisError
 
 logger = logging.getLogger(__name__)
@@ -173,14 +174,11 @@ def _decode_docx_raster_data_uri(data_uri: str) -> tuple[bytes, str] | None:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(BytesIO(content), formats=formats) as image:
+                if image.format != formats[0]:
+                    return None
                 image.verify()
             with Image.open(BytesIO(content), formats=formats) as image:
-                pixels = 0
-                for frame in ImageSequence.Iterator(image):
-                    pixels += frame.width * frame.height
-                    if Image.MAX_IMAGE_PIXELS is not None and pixels > Image.MAX_IMAGE_PIXELS:
-                        return None
-                    frame.load()
+                load_embedded_frames(image)
                 if formats == ["JPEG"]:
                     normalized = normalize_docx_jpeg(image, content[:10])
                     if normalized is not None:
