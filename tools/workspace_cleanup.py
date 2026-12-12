@@ -153,6 +153,10 @@ class _LeaseRead:
             raise HousekeepingError(f"automatic_root_lease_changed:{self.root}")
 
 
+def _valid_lease_pid(pid: object) -> bool:
+    return type(pid) is int and pid > 0
+
+
 def _read_lease(marker: Path, *, temp_root: Path) -> _LeaseRead:
     runtime_root = marker.parent
     if not _chain_is_plain(runtime_root, boundary=temp_root):
@@ -170,6 +174,8 @@ def _read_lease(marker: Path, *, temp_root: Path) -> _LeaseRead:
         raise ValueError("foreign_owner")
     if payload.get("root") != str(runtime_root.resolve(strict=True)):
         raise ValueError("root_mismatch")
+    if not _valid_lease_pid(payload.get("pid")):
+        raise HousekeepingError(f"invalid_lease_pid:{marker}")
     return _LeaseRead(
         runtime_root,
         temp_root,
@@ -434,8 +440,8 @@ def _production_identity(lease: object) -> bool:
     )
 
 
-def _production_record(path: Path, *, recovery: bool = False) -> bool:
-    """Recognize a production hold inside leased data, never grant authority from it."""
+def _nested_run_record(path: Path, *, recovery: bool = False) -> bool:
+    """Distinguish a run at its declared location from copied fixture data."""
     metadata = os.lstat(_windows_extended_path(path))
     if _is_link_or_reparse(metadata) or not stat.S_ISREG(metadata.st_mode):
         return True
@@ -446,8 +452,22 @@ def _production_record(path: Path, *, recovery: bool = False) -> bool:
             # Existing QA fixtures include arbitrary text in recovery files.
             # A partially written lease marker cannot exclude a running build.
             return not recovery
-    return _production_identity(record) or (
-        recovery and isinstance(record, dict) and _production_identity(record.get("lease"))
+    if _production_identity(record):
+        return True
+    expected = path.parent
+    if recovery:
+        expected /= path.name.removesuffix(".recovery.json")
+        if isinstance(record, dict) and "lease" in record:
+            record = record["lease"]
+        if _production_identity(record):
+            return True
+    return (
+        isinstance(record, dict)
+        and record.get("schemaVersion") == 1
+        and isinstance(record.get("owner"), str)
+        and record["owner"].startswith("docwen.")
+        and isinstance(record.get("root"), str)
+        and Path(record["root"]) == expected
     )
 
 
@@ -464,6 +484,7 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
     latest_mtime_ns = root_metadata.st_mtime_ns
     reparse_points: list[dict[str, Any]] = []
     lease_marker_paths: list[Path] = []
+    fixture_markers: list[Path] = []
     owned_runs: dict[Path, dict[str, Any]] = {}
 
     def record(kind: str, relative: str, metadata: os.stat_result, extra: str = "") -> None:
@@ -496,23 +517,24 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
     ):
         current_path = _logical_path(current)
         owned_run = next((owned_runs[parent] for parent in current_path.parents if parent in owned_runs), None)
-        # QA fixtures are payload, but a build's work and output retain independent ownership.
+        # A leased parent may contain both fixture data and independently owned runs.
         names = {os.path.normcase(name) for name in directories + files}
-        if PRODUCTION_OUTPUT_LEASE in names or (
-            LEASE_NAME in names and (owned_run is None or _production_record(current_path / LEASE_NAME))
-        ):
+        if PRODUCTION_OUTPUT_LEASE in names or LEASE_NAME in names:
             if PRODUCTION_OUTPUT_LEASE in names and LEASE_NAME in names:
                 raise HousekeepingError(f"conflicting_lease_markers:{current_path}")
             marker = current_path / (PRODUCTION_OUTPUT_LEASE if PRODUCTION_OUTPUT_LEASE in names else LEASE_NAME)
-            owned_run = _snapshot_lease(marker, root=absolute_root)
-            if _production_identity(owned_run):
-                _assert_no_pending_run_recovery(current_path)
-            owned_runs[current_path] = owned_run
-            lease_marker_paths.append(marker)
+            if owned_run is not None and marker.name == LEASE_NAME and not _nested_run_record(marker):
+                fixture_markers.append(marker)
+            else:
+                owned_run = _snapshot_lease(marker, root=absolute_root)
+                if _production_identity(owned_run):
+                    _assert_no_pending_run_recovery(current_path)
+                owned_runs[current_path] = owned_run
+                lease_marker_paths.append(marker)
         # A failed cleanup can remove the marker before writing sibling evidence.
         for name in names:
             if name.endswith(".recovery.json") and (
-                owned_run is None or _production_record(current_path / name, recovery=True)
+                owned_run is None or _nested_run_record(current_path / name, recovery=True)
             ):
                 raise HousekeepingError(f"pending_run_recovery:{current_path / name}")
         safe_directories: list[str] = []
@@ -598,7 +620,9 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
         raise HousekeepingError(f"target_changed_during_snapshot:{absolute_root}")
 
     leases = [_snapshot_lease(marker, root=absolute_root) for marker in sorted(lease_marker_paths, key=str)]
-    if any(lease != owned_runs[absolute_root / Path(lease["path"]).parent] for lease in leases):
+    if any(lease != owned_runs[absolute_root / Path(lease["path"]).parent] for lease in leases) or any(
+        _nested_run_record(marker) for marker in fixture_markers
+    ):
         raise HousekeepingError(f"target_changed_during_snapshot:{absolute_root}")
     return {
         "bytes": total_bytes,
@@ -627,6 +651,8 @@ def _snapshot_lease(marker: Path, *, root: Path) -> dict[str, Any]:
     owner = payload.get("owner")
     if not isinstance(owner, str) or not owner.startswith("docwen."):
         raise HousekeepingError(f"foreign_lease_owner:{marker}")
+    if not _valid_lease_pid(payload.get("pid")):
+        raise HousekeepingError(f"invalid_lease_pid:{marker}")
     is_output = marker.name == PRODUCTION_OUTPUT_LEASE
     if is_output or _production_identity(payload):
         kind = payload.get("kind")
@@ -636,8 +662,6 @@ def _snapshot_lease(marker: Path, *, root: Path) -> dict[str, Any]:
             or _PRODUCTION_OWNERS.get(kind) != owner
             or (kind == PRODUCTION_OUTPUT_KIND) != is_output
             or metadata.st_nlink != 1
-            or type(payload.get("pid")) is not int
-            or payload["pid"] <= 0
             or not isinstance(payload.get("state"), str)
             or payload["state"] not in allowed_states
         ):
@@ -700,8 +724,6 @@ def _openclaw_failure_boundary(target: Path, *, workspace: Path) -> Path | None:
         lease.get("owner") != "docwen.openclaw.release"
         or lease.get("kind") != "openclaw-release-work"
         or lease.get("state") not in {"retained-failure", "retained-cleanup-failure"}
-        or type(lease.get("pid")) is not int
-        or lease["pid"] <= 0
     ):
         raise HousekeepingError(f"openclaw_failure_lease_required:{target}")
     if os.name == "nt" and not re.fullmatch(r"windows-filetime:[0-9a-f]{16}", str(lease.get("processIdentity"))):
@@ -804,11 +826,10 @@ def _validate_target_chain(target: Path, *, boundary: Path) -> None:
                 raise HousekeepingError(f"invalid_ancestor_lease:{work_marker}:{error}") from error
             if _production_identity(lease):
                 raise HousekeepingError(f"production_work_subtree:{target}:{work_marker}")
-            pid = lease["pid"]
-            if type(pid) is not int or pid <= 0:
-                raise HousekeepingError(f"invalid_ancestor_lease_pid:{work_marker}")
             if _lease_process_alive(lease):
-                raise HousekeepingError(f"lease_process_alive:{parent}:{pid}")
+                raise HousekeepingError(f"lease_process_alive:{parent}:{lease['pid']}")
+            if _manual_hold(lease):
+                raise HousekeepingError(f"manual_retention_held:{parent}")
         if parent == boundary:
             break
 
@@ -826,6 +847,10 @@ def _assert_no_pending_run_recovery(root: Path) -> None:
     raise HousekeepingError(f"pending_run_recovery:{recovery}")
 
 
+def _manual_hold(lease: dict[str, Any]) -> bool:
+    return str(lease.get("state")).strip().casefold() == "retained-manual"
+
+
 def _check_plan_leases(
     target: Path, identity: dict[str, Any], *, source: str, discovery: _LeaseRead | None = None
 ) -> None:
@@ -840,10 +865,12 @@ def _check_plan_leases(
         # removal of an intentional hold. Recheck the live marker after scanning.
         _read_lease(target / LEASE_NAME, temp_root=target).verify(identity, roots[0])
     for lease in leases:
+        if "/" in lease["path"] and _snapshot_lease(target / lease["path"], root=target) != lease:
+            raise HousekeepingError(f"nested_lease_changed:{target}:{lease['path']}")
         if _lease_process_alive(lease):
             raise HousekeepingError(f"lease_process_alive:{target}:{lease.get('pid')}")
     for lease in leases:
-        if source == "lease-policy" and str(lease.get("state")).strip().casefold() == "retained-manual":
+        if (source == "lease-policy" or lease["path"] != LEASE_NAME) and _manual_hold(lease):
             raise HousekeepingError(f"manual_retention_held:{target}")
         if source == "lease-policy" and lease["kind"] in _REVIEW_OUTPUTS:
             raise HousekeepingError(f"production_output_requires_review:{target}")

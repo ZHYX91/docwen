@@ -146,6 +146,29 @@ def test_closeout_writes_compact_receipt_and_removes_raw_run(tmp_path: Path) -> 
     assert progress["completed"][0]["path"] == str(run)
 
 
+@pytest.mark.parametrize("pid", [None, 0, -1, "123", True, 1.0])
+def test_closeout_rejects_invalid_lease_pid_before_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pid
+) -> None:
+    workspace = _workspace(tmp_path)
+    run = _leased_run(workspace, state="completed-success")
+    marker = run / workspace_cleanup.LEASE_NAME
+    marker.write_text(json.dumps({**json.loads(marker.read_bytes()), "pid": pid}), encoding="utf-8")
+    monkeypatch.setattr(workspace_cleanup, "create_plan", lambda **kwargs: pytest.fail("unexpected plan"))
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="invalid_lease_pid"):
+        acceptance_closeout.close_run(
+            workspace_root=workspace,
+            run_root=run,
+            candidate_id="invalid",
+            gate="test",
+            subject_name="candidate.zip",
+            subject_sha256="0" * 64,
+            subject_bytes=0,
+        )
+    assert not list((workspace / "acceptance").iterdir())
+    assert marker.exists()
+
+
 def test_closeout_rejects_nonterminal_or_live_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace = _workspace(tmp_path)
     run = _leased_run(workspace, state="active", pid=1234)

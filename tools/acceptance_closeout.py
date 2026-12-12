@@ -217,6 +217,8 @@ def close_run(
         raise AcceptanceCloseoutError(f"run_lease_not_object:{run}")
     if lease.get("root") != str(run) or not str(lease.get("owner", "")).startswith("docwen."):
         raise AcceptanceCloseoutError(f"run_lease_identity_mismatch:{run}")
+    if not workspace_cleanup._valid_lease_pid(lease.get("pid")):
+        raise AcceptanceCloseoutError(f"invalid_lease_pid:{run}")
     state = str(lease.get("state", "")).casefold()
     if result not in {"passed", "failed", "superseded"}:
         raise AcceptanceCloseoutError("invalid_result")
