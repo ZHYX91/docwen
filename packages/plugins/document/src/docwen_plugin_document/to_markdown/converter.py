@@ -2999,7 +2999,10 @@ class DocxToMarkdownConverter:
             for anchor in table.cells:
                 content.check()
                 native = content.native(anchor)
-                values[anchor.row, anchor.column] = project(native, anchor.row, anchor) if native is not None else ""
+                if native is None:
+                    # A sparse grid offset fills positions without authoring a cell.
+                    continue
+                values[anchor.row, anchor.column] = project(native, anchor.row, anchor)
                 if (
                     strategy == "fill"
                     and (anchor.row_span > 1 or anchor.column_span > 1)

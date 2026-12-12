@@ -80,6 +80,7 @@ def semantic_ocr(outcome: OcrOutcome, table: TableRecognitionOutcome) -> Semanti
 
 
 def table_grid(table: SemanticTable, values: dict[tuple[int, int], str]):
+    """Project real anchors (including empty strings), leaving omitted positions unmerged."""
     return build_table_semantic_grid(
         row_count=table.row_count,
         col_count=table.column_count,
@@ -87,7 +88,7 @@ def table_grid(table: SemanticTable, values: dict[tuple[int, int], str]):
         merge_regions=[
             TableMergeRegion(c.row, c.column, c.row + c.row_span - 1, c.column + c.column_span - 1)
             for c in table.cells
-            if c.row_span > 1 or c.column_span > 1
+            if (c.row_span > 1 or c.column_span > 1) and (c.row, c.column) in values
         ],
     )
 
