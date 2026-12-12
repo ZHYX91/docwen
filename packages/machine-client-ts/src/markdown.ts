@@ -19,6 +19,15 @@ const flags = ["structural_tables", "extended_headings", "typed_endnotes", "capt
 const encoder = new TextEncoder();
 const verified = new WeakSet<MarkdownAnalysis>();
 
+// Python str.isspace() includes NEL and the four information separators, but not BOM.
+const coreSpace = /[\p{White_Space}\u001c-\u001f]/u;
+const coreSpaces = new RegExp(coreSpace.source + "+", "gu");
+
+function skipSpace(text: string, start: number, end: number): number {
+  while (start < end && coreSpace.test(text[start]!)) start++;
+  return start;
+}
+
 export type MarkdownResourceRequest = {
   readonly id: string;
   readonly segment_id: string;
@@ -219,7 +228,7 @@ function referenceKey(label: string, prefix: string): string {
     }
     return newline + indent.slice(end);
   }) : label;
-  return logical.replace(/[\p{White_Space}\u001c-\u001f]+/gu, " ").replace(/^ | $/gu, "").toLowerCase().toUpperCase();
+  return logical.replace(coreSpaces, " ").replace(/^ | $/gu, "").toLowerCase().toUpperCase();
 }
 
 function markPrefix(text: string, start: number, label: string): string {
@@ -271,11 +280,12 @@ function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, 
     const prefix = navigation ? "[[" : "![[";
     const start = mark.start + prefix.length;
     const end = mark.end - 2;
-    requireThat(token.startsWith(prefix) && token.endsWith("]]") && destination.start >= start && destination.end <= end &&
-      !text.slice(start, destination.start).trim() && !item.target.startsWith("#") &&
+    requireThat(token.startsWith(prefix) && token.endsWith("]]") && destination.end <= end &&
+      destination.start === skipSpace(text, start, end) && !coreSpace.test(text[destination.end - 1]!) &&
+      !item.target.startsWith("#") &&
       /^(?:[^|\]\\]|\\(?!\|).)+$/u.test(item.target) &&
       text.slice(destination.start, destination.end) === item.target);
-    const tail = text.slice(destination.end, end).trimStart();
+    const tail = text.slice(skipSpace(text, destination.end, end), end);
     requireThat(!tail || tail.startsWith("|") || tail.startsWith("\\|"));
     if (navigation) {
       requireThat(text[mark.start - 1] !== "!" || escaped(text, mark.start - 1));

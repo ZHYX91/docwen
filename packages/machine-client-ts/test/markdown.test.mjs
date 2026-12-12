@@ -190,6 +190,33 @@ test("a definition cannot cover another request even if every digest matches", a
   await assert.rejects(parse(), MarkdownError);
 });
 
+for (const [prefix, name, kind] of [
+  ["![[", "pic.png", "image"], ["[[", "Note", "wiki_navigation"], ["![[", "A B", "wiki_embed"],
+  ["[[", "\ufeffnote", "wiki_navigation"],
+]) {
+  test("Wiki target excludes exactly the Core whitespace around " + kind, async () => {
+    for (const [before, after, alias] of [
+      [" ", " ", ""], ["\u0085", "", ""], ["", "\u0085", "|alias"],
+      ["\u001c\u001d", "\u001e\u001f", "\\|alias"], ["\u2003", "\u00a0", ""],
+    ]) {
+      const mark = prefix + before + name + after + alias + "]]";
+      const { report, parse } = await example([mark]);
+      const start = prefix.length + before.length;
+      const end = start + name.length;
+      const item = {
+        id: "r1", segment_id: "s1", kind, syntax: "wiki",
+        token_sha256: sha256(mark), range: span(0, mark.length),
+      };
+      for (const [left, right] of [[start, end], [start - 1, end], [start, end + 1], [start + 1, end]]) {
+        const target = mark.slice(left, right);
+        report.requests = [{ ...item, target, target_range: span(left, right) }];
+        if (left === start && right === end) assert.equal((await parse()).requests[0].target, name);
+        else await assert.rejects(parse(), MarkdownError);
+      }
+    }
+  });
+}
+
 test("literal percentages in Wiki names survive analysis unchanged", async () => {
   for (const target of ["Progress 100%", "翻译稿 60%", "100%.png", "A%20B.png", "%2Fabsolute", "https%3Ahost"]) {
     const image = target.endsWith(".png");
