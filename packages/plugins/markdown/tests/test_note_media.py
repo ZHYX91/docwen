@@ -83,3 +83,28 @@ def test_continuation_offsets_exclude_unreferenced_notes_and_code_indent():
     spans = []
     normalize_note_syntax(text, continuation_ranges=spans)
     assert [text[start:end] for start, end in spans] == ["  ", "   ", "    ", "\t", "    "]
+
+
+@pytest.mark.parametrize(("label", "kind"), [("1", "footnote"), ("endnote:1", "endnote")])
+def test_callout_note_keeps_label_and_linked_image(tmp_path, label, kind):
+    Image.new("RGB", (6, 10), "blue").save(tmp_path / "one.png")
+    source = f"a[^{label}]\n\n[^{label}]: > [!warning] Check\n  > [![blue](one.png)](https://example.org/) and $x$"
+    result = _convert(
+        tmp_path,
+        _template(),
+        [source],
+        [{"input_id": "one.png"}],
+        config={"conversion.markdown_extensions.input": {"typed_endnotes": True}},
+    )
+    assert result.success, result.error
+    codes = [d.code for d in result.diagnostics]
+    assert codes.count("CALLOUT-NOTE-TEXT") == 1
+    assert "MD2DOCX-NOTE-BLOCK-FALLBACK" not in codes
+    with ZipFile(result.artifacts[0].staging_path) as package:
+        note = etree.fromstring(package.read(f"word/{kind}s.xml"))
+        (hyperlink,) = note.iter(qn("w:hyperlink"))
+        assert len(list(hyperlink.iter(qn("w:drawing")))) == 1
+        assert len(list(note.iter(qn("w:br")))) == 1
+        visible = "".join(note.itertext())
+        assert "Warning: Check" in visible
+        assert "and $x$" in visible

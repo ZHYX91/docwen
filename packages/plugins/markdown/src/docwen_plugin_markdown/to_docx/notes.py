@@ -335,13 +335,6 @@ def _extract_plain_text(node: dict[str, Any]) -> str:
     elif ctype == "linebreak":
         parts.append("\n")
     children = node.get("children", [])
-    callout = node.get("_docwen_callout")
-    if callout is not None:
-        # Word comments cannot be anchored in a note story. Keep the type as
-        # readable text instead of dropping it or emitting a fake comment.
-        kind, _fold = callout
-        content = "\n".join(_extract_plain_text(child) for child in children)
-        return f"{kind.capitalize()}: {content}".rstrip()
     for child in children:
         parts.append(_extract_plain_text(child))
     return "".join(parts)
@@ -358,7 +351,22 @@ def _extract_inline_children_per_para(
     """
     result: list[list[dict[str, Any]]] = []
     for child in footnote_item_children:
-        if child.get("type") in {"paragraph", "block_text", "heading", "table_cell"}:
+        if "_docwen_callout" in child:
+            # A Word note cannot own a comment. Project the type as readable
+            # text, keeping linked images and hyperlinks as active inline nodes.
+            kind, _fold = child["_docwen_callout"]
+            paragraphs = _extract_inline_children_per_para(child.get("children", []))
+            label = {"type": "text", "raw": f"{kind.capitalize()}: "}
+            inlines = [label]
+            for index, paragraph in enumerate(paragraphs):
+                if index:
+                    inlines.append({"type": "linebreak", "raw": "\n"})
+                for inline in paragraph:
+                    if inline.get("type") == "inline_math":
+                        inline = {"type": "text", "raw": _extract_plain_text(inline)}
+                    inlines.append(inline)
+            result.append(inlines)
+        elif child.get("type") in {"paragraph", "block_text", "heading", "table_cell"}:
             result.append(child.get("children", []))
         elif child.get("type") in {
             "block_quote",
@@ -404,7 +412,10 @@ def extract_notes_from_ast(
                 key: str = attrs.get("key", "")
                 if not key:
                     continue
-                if any(c.get("type") not in {"paragraph", "blank_line"} for c in item.get("children", [])):
+                if any(
+                    c.get("type") not in {"paragraph", "blank_line"} and "_docwen_callout" not in c
+                    for c in item.get("children", [])
+                ):
                     note_ctx.flattened_blocks = True
                 para_children = _extract_inline_children_per_para(item.get("children", []))
                 decoded = decode_internal_note_key(key)
