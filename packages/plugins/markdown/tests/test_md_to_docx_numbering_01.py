@@ -63,32 +63,15 @@ def test_md_to_docx_text_and_word_native_use_request_cleanup_rules() -> None:
 
 
 def test_md_to_docx_uses_text_config_when_request_numbering_options_are_omitted(monkeypatch) -> None:
+    from unittest.mock import Mock
+
     from docwen_plugin_markdown.to_docx import converter as converter_module
 
-    calls: list[tuple[str, str | None]] = []
-
-    def remove_numbering(
-        content: str, *, rules, extended_headings: bool, structural_tables: bool, removed_prefix_marker=None
-    ) -> str:
-        assert callable(removed_prefix_marker)
-        calls.append(("remove", None))
-        return content
-
-    def add_numbering(
-        content: str,
-        *,
-        scheme: str,
-        registry,
-        extended_headings: bool,
-        structural_tables: bool,
-        added_prefixes=None,
-        prefix_marker=None,
-    ) -> str:
-        calls.append(("add", scheme))
-        return content
-
-    monkeypatch.setattr(converter_module, "remove_md_numbering", remove_numbering)
-    monkeypatch.setattr(converter_module, "add_md_numbering", add_numbering)
+    calls = Mock()
+    for name in ("remove_md_numbering", "add_md_numbering"):
+        spy = Mock(wraps=getattr(converter_module, name))
+        calls.attach_mock(spy, name)
+        monkeypatch.setattr(converter_module, name, spy)
 
     md_path = write_temp_md("# Scope\n")
     ctx, _ = make_context(
@@ -109,7 +92,11 @@ def test_md_to_docx_uses_text_config_when_request_numbering_options_are_omitted(
     result = MdToDocxConverter().convert(ctx)
 
     assert result.success, result.error
-    assert calls == [("remove", None), ("add", "legal_standard")]
+    remove, add = calls.mock_calls
+    assert [remove[0], add[0]] == ["remove_md_numbering", "add_md_numbering"]
+    assert callable(remove.kwargs["removed_prefix_marker"])
+    assert add.kwargs["scheme"] == "legal_standard"
+    assert add.kwargs["projection"] is remove.kwargs["projection"]
 
 
 class TestDocxListNumbering:
