@@ -342,3 +342,30 @@ def test_complete_cache_does_not_require_new_receipt_links(platform_candidate, m
     monkeypatch.setattr(publication_download.os, "link", forbidden)
     assert publication.main(["fetch-platform", *args, "--platform", "windows"]) == 0
     assert api.downloads == []
+
+
+@pytest.mark.parametrize("fault", ["none", "truncated", "changed", "overlap", "limit", "duplicate-name"])
+def test_fetch_platform_checks_all_run_artifact_pages(platform_candidate, monkeypatch, fault: str) -> None:
+    api, _output, receipt, args = platform_candidate
+    original = api.get
+    rows = [{"id": i + 1000, "name": f"other-{i}"} for i in range(100)] + api.platform_artifacts
+    if fault == "duplicate-name":
+        rows[0] = {**rows[100], "id": 1000}
+
+    def read(path, **kwargs):
+        if path.endswith("/artifacts?per_page=100"):
+            return {"total_count": 1001 if fault == "limit" else 104, "artifacts": rows[:100]}
+        if path.endswith("/artifacts?per_page=100&page=2"):
+            tail = rows[100:]
+            if fault == "overlap":
+                tail[-1] = rows[0]
+            if fault == "truncated":
+                tail.pop()
+            return {"total_count": 105 if fault == "changed" else 104, "artifacts": tail}
+        return original(path, **kwargs)
+
+    monkeypatch.setattr(api, "get", read)
+    result = publication.main(["fetch-platform", *args, "--platform", "windows"])
+    assert result == (0 if fault == "none" else 1)
+    assert receipt.exists() == (fault == "none")
+    assert api.downloads == (["21", "22"] if fault == "none" else [])

@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-from scripts.release.publication_contract import PublicationError, command_diagnostic
+from scripts.release.publication_contract import PublicationError, command_diagnostic, require
 
 
 class PendingRead(PublicationError):
@@ -234,3 +234,29 @@ class GitHub:
             while chunk := output.read(1024 * 1024):
                 digest.update(chunk)
             return {"bytes": length, "sha256": digest.hexdigest()}
+
+
+def run_artifacts(api: GitHub, run_id: int) -> list[dict[str, Any]]:
+    """Enumerate one run including reruns. Never accept a partial or shifting page set."""
+    prefix = f"/repos/{api.repository}/actions/runs/{run_id}/artifacts?per_page=100"
+    artifacts: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    total = None
+    # Up to 20 attempts, with room for producer, test and verification artifacts.
+    for page in range(1, 11):
+        listing = api.get(prefix if page == 1 else f"{prefix}&page={page}")
+        count = listing.get("total_count")
+        rows = listing.get("artifacts")
+        require(type(count) is int and 0 <= count <= 1000, "invalid run artifact count")
+        require(total is None or count == total, "run artifact count changed")
+        total = count
+        require(isinstance(rows, list) and len(rows) == min(100, count - len(artifacts)), "incomplete artifact listing")
+        for row in rows:
+            require(isinstance(row, dict), "invalid run artifact")
+            identity = row.get("id")
+            require(type(identity) is int and identity > 0 and identity not in seen, "invalid or duplicate artifact ID")
+            seen.add(identity)
+            artifacts.append(row)
+        if len(artifacts) == count:
+            return artifacts
+    raise PublicationError("run artifact page limit exceeded")

@@ -37,7 +37,7 @@ from scripts.release.publication_download import (
     regular_file,
     require_record_filesystem,
 )
-from scripts.release.publication_http import GitHub
+from scripts.release.publication_http import GitHub, run_artifacts
 from scripts.release.publication_session import candidate_jobs, verify_candidate_jobs, verify_provenance
 
 
@@ -133,9 +133,7 @@ def fetch_platform(
     jobs = candidate_jobs(api, run_id=run_id, attempt=attempt, commit=commit)
     verify_candidate_jobs(jobs)
     # Search only within the explicitly selected producer run, never earlier/latest runs.
-    listing = api.get(f"{prefix}/actions/runs/{run_id}/artifacts?per_page=100")
-    artifacts = listing.get("artifacts", [])
-    require(listing.get("total_count") == len(artifacts), "incomplete candidate artifact response")
+    artifacts = run_artifacts(api, run_id)
     metadata = _sibling(artifacts, f"docwen-publication-metadata-{run_id}-{attempt}", run_id)
     producer_name = {
         "windows": "Build Windows packages",
