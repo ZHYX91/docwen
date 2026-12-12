@@ -369,3 +369,38 @@ def test_fetch_platform_checks_all_run_artifact_pages(platform_candidate, monkey
     assert result == (0 if fault == "none" else 1)
     assert receipt.exists() == (fault == "none")
     assert api.downloads == (["21", "22"] if fault == "none" else [])
+
+
+@pytest.mark.parametrize("platform", ["windows", "linux", "macos"])
+@pytest.mark.parametrize("change", ["directory", "member", "scratch", "receipt", "intact"])
+def test_completed_platform_never_resumes_a_transfer(platform_candidate, platform, change, monkeypatch):
+    api, output, receipt, args = platform_candidate
+    command = ["fetch-platform", *args, "--platform", platform]
+    marker = output / "transfer.json"
+    unlink = Path.unlink
+    with monkeypatch.context() as patch:
+
+        def leave_marker(path, *a, **kw):
+            if path != marker:
+                unlink(path, *a, **kw)
+
+        patch.setattr(Path, "unlink", leave_marker)
+        assert publication.main(command) == 0
+    assert marker.is_file()
+    history = api.downloads.copy()
+    if change == "directory":
+        output.rename(output.with_name("moved"))
+    elif change == "member":
+        (output / MANIFEST_NAME).unlink()
+    elif change == "scratch":
+        (output / "download-21.json").write_bytes(b"foreign")
+    elif change == "receipt":
+        receipt.write_bytes(b"{}")
+    original = receipt.read_bytes()
+    assert publication.main(command) == (0 if change == "intact" else 1)
+    assert receipt.read_bytes() == original
+    assert api.downloads == history
+    assert output.exists() == (change != "directory")
+    assert marker.exists() == (change not in {"directory", "intact"})
+    if change == "scratch":
+        assert (output / "download-21.json").read_bytes() == b"foreign"

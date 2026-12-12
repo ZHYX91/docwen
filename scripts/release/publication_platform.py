@@ -149,7 +149,11 @@ def fetch_platform(
     require(output.parent.is_dir() and not output.is_symlink(), "candidate directory must be inside an owned directory")
     require(receipt.parent.is_dir() and not receipt.is_symlink(), "receipt must be inside an owned directory")
     require(not receipt.resolve().is_relative_to(output.resolve()), "receipt must be outside candidate inventory")
-    if not receipt.exists():
+    completed = receipt.exists()
+    if completed:
+        regular_file(receipt)
+        require(output.exists(), "missing receipted platform candidate")
+    else:
         require_record_filesystem(receipt.parent)
     reused = output.exists()
     marker = output / "transfer.json"
@@ -174,17 +178,19 @@ def fetch_platform(
     )
     transfer_bytes = canonical_json(transfer)
     pending_transfer = pending_record(marker, transfer_bytes)
-    if (
+    if not completed and (
         not reused
         or (not marker.exists() and {path.name for path in output.iterdir()} == {pending_transfer.name})
         or marker.exists()
     ):
         atomic_record(marker, transfer_bytes)
-    recovering = marker.exists()
-    require(recovering or receipt.is_file(), "candidate cache has no identity receipt or transfer journal")
-    if recovering:
+    transferring = marker.exists()
+    recovering = transferring and not completed
+    require(transferring or completed, "candidate cache has no identity receipt or transfer journal")
+    if transferring:
         regular_file(marker)
         require(read_object(marker) == transfer, "candidate transfer identity mismatch")
+    if recovering:
         allowed = selected | {MANIFEST_NAME, CHECKSUM_NAME, marker.name}
         allowed |= {name + ".extracting" for name in selected | {MANIFEST_NAME, CHECKSUM_NAME}}
         for item in (metadata, package):
@@ -216,7 +222,7 @@ def fetch_platform(
         _download(api, package, output, selected, limit=2 * 1024**3)
     require(
         {path.name for path in output.iterdir()}
-        == selected | {MANIFEST_NAME, CHECKSUM_NAME} | ({marker.name} if recovering else set()),
+        == selected | {MANIFEST_NAME, CHECKSUM_NAME} | ({marker.name} if transferring else set()),
         "unexpected platform candidate files",
     )
     for name in selected:
@@ -240,7 +246,13 @@ def fetch_platform(
         "scope": "Selected platform bytes only; no native acceptance, other-platform download or publication claim.",
     }
     content = canonical_json(result)
-    atomic_record(receipt, content)
-    if recovering:
+    if completed:
+        regular_file(receipt)
+        require(receipt.read_bytes() == content, "record identity mismatch")
+    else:
+        atomic_record(receipt, content)
+    if transferring:
+        regular_file(marker)
+        require(marker.read_bytes() == transfer_bytes, "candidate transfer identity mismatch")
         marker.unlink()
     return {**result, "reused": reused}
