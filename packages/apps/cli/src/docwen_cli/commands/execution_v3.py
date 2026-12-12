@@ -284,21 +284,35 @@ def _preflight_batch_collisions(args: argparse.Namespace, output_dir: Path) -> t
     """Reject deterministic many-to-one output collisions before runtime creation."""
 
     expanded_inputs = _expanded_inputs(args)
-    if args.command_path != "batch convert" and not (args.command_path == "convert" and len(expanded_inputs) > 1):
+    validate = args.command_path == "batch validate"
+    if (
+        not validate
+        and args.command_path != "batch convert"
+        and not (args.command_path == "convert" and len(expanded_inputs) > 1)
+    ):
         return None
     target_format = normalize_target_format(str(getattr(args, "to", "")))
     markdown_target = target_format == "md"
     extension = target_format
     destinations: dict[str, tuple[Path, list[str]]] = {}
+    input_keys = set()
     for raw_input in expanded_inputs:
         source = Path(raw_input).expanduser().resolve(strict=False)
-        if markdown_target or source.suffix.lower() in {".md", ".markdown"}:
+        input_keys.add(os.path.normcase(str(source)))
+        if validate:
+            if source.suffix.lower() in {".md", ".markdown"}:
+                destination = output_dir / f"{source.stem}_proofread_report.json"
+            elif source.suffix.lower() == ".docx":
+                destination = output_dir / f"{source.stem}_checked.docx"
+            else:
+                continue
+        elif markdown_target or source.suffix.lower() in {".md", ".markdown"}:
             source_tag = canonical_source_tag(source.suffix.lstrip(".") or "document")
             node_key = sanitize_node_label(f"{source.stem}_<timestamp>_from{source_tag}")
             destination = output_dir / node_key
         else:
             destination = output_dir / f"{source.stem}.{extension}"
-        key = os.path.normcase(str(destination))
+        key = os.path.normcase(str(destination.resolve(strict=False)))
         if key not in destinations:
             destinations[key] = (destination, [])
         destinations[key][1].append(str(source))
@@ -310,6 +324,10 @@ def _preflight_batch_collisions(args: argparse.Namespace, output_dir: Path) -> t
             "Multiple batch inputs resolve to the same output target.",
             {"collisions": collisions},
         )
+
+    protected = [str(path) for key, (path, _) in destinations.items() if key in input_keys]
+    if protected:
+        return "output_collision", "A batch output would replace an input file.", {"paths": protected}
 
     if not markdown_target and not getattr(args, "overwrite", False):
         existing = [str(path) for path, _inputs in destinations.values() if path.exists()]

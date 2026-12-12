@@ -12,6 +12,7 @@ from typing import Any
 
 from docwen_application.execution_outcomes import BatchStopReason, stopped_result
 from docwen_cli.execution_deadline import Deadline, timeout_result
+from docwen_core.batch_output import BatchOutputGuard
 from docwen_core.models.request import ConversionRequest
 from docwen_core.models.result import ConversionErrorInfo, ConversionResult
 
@@ -55,6 +56,7 @@ def execute_batch_requests(
     requests: list[tuple[int, ConversionRequest]],
     *,
     deadline: Deadline,
+    batch_inputs: tuple[str, ...] = (),
     max_workers: int,
     stop_on_error: bool,
     on_result: Callable[[int, Any], None] | None = None,
@@ -70,6 +72,11 @@ def execute_batch_requests(
     Application reservation until their own finally block runs. This does not
     claim to forcibly terminate Python threads.
     """
+    guard = None
+    if any(request.output_policy.overwrite_mode == "overwrite" for _, request in requests):
+        guard = BatchOutputGuard(
+            batch_inputs or tuple(ref.path for _, request in requests for ref in request.input_refs)
+        )
     results: dict[int, Any] = {}
     works: dict[Future[Any], _BatchWork] = {}
     active: dict[Future[Any], _BatchWork] = {}
@@ -88,7 +95,9 @@ def execute_batch_requests(
             work.release(deadline)
             return
         try:
-            result = controller.execute_single(work.request)
+            # Keep ownership until this worker exits, even after a bounded cancellation drain.
+            with guard.bind() if guard else contextlib.nullcontext():
+                result = controller.execute_single(work.request)
         except BaseException as exc:
             work.future.set_exception(exc)
         else:

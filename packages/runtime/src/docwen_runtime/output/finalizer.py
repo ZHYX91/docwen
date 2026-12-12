@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from docwen_core.batch_output import current_batch_outputs
 from docwen_core.errors import CancellationRequested
 from docwen_core.file_io import replace_authorized_file
 from docwen_core.models.artifact import ArtifactManifest, validate_artifact_ownership
@@ -1030,6 +1031,7 @@ class OutputFinalizer:
 
         destination = item.destination
         if overwrite_mode == "overwrite":
+            guard = current_batch_outputs.get()
 
             def check_before_replace() -> None:
                 cls._check_cancellation(item.cancellation)
@@ -1037,11 +1039,15 @@ class OutputFinalizer:
                 cls._ensure_contained(output_dir, temp_path)
                 cls._ensure_contained(output_dir, destination)
 
-            replace_authorized_file(
-                cls._io_path(temp_path),
-                cls._io_path(destination),
-                before_attempt=check_before_replace,
-            )
+                if guard is not None:
+                    guard.check(destination)
+
+            with guard.replacement(destination, temp_path) if guard else contextlib.nullcontext():
+                replace_authorized_file(
+                    cls._io_path(temp_path),
+                    cls._io_path(destination),
+                    before_attempt=check_before_replace,
+                )
         else:
             collided_paths: set[str] = set()
             while True:

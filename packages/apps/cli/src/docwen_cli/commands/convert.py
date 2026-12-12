@@ -672,6 +672,7 @@ def _execute_batch(
     batch = execute_batch_requests(
         controller,
         requests_to_convert,
+        batch_inputs=tuple(files),
         deadline=deadline,
         max_workers=max_workers,
         stop_on_error=not continue_on_error,
