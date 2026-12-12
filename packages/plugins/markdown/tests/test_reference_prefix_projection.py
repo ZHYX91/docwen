@@ -41,6 +41,29 @@ def test_bound_note_continuation_uses_original_indent_and_writes_one_image(tmp_p
     assert item.target == "active.png" and item.syntax == syntax
     assert text[item.range.start : item.range.end] == token
     assert item.reference_prefixes == (len(indent),)
+    _assert_bound_picture(tmp_path, template, text)
+
+
+@pytest.mark.parametrize(
+    ("token", "newline", "indent"),
+    [
+        ("![foo]({gap}x.png)", "\n", "    "),
+        ("![foo{gap}bar](x.png)", "\r\n", "\t"),
+        ('![foo](x.png{gap}"title")', "\n", "\t"),
+        ('![foo{gap}bar]({gap}x.png{gap}"title")', "\r\n", "    "),
+    ],
+)
+def test_bound_inline_image_with_note_indent(tmp_path, token, newline, indent):
+    token = token.format(gap=newline + indent)
+    text = f"Hi[^x]{newline}{newline}[^x]: {token}"
+    template = _template()
+    [item] = _analyze(template, text).requests
+    assert text[item.range.start : item.range.end] == token
+    assert text[item.target_range.start : item.target_range.end] == "x.png"
+    _assert_bound_picture(tmp_path, template, text)
+
+
+def _assert_bound_picture(tmp_path, template, text):
     Image.new("RGB", (3, 4), "red").save(tmp_path / "bound.png")
     result = _convert(tmp_path, template, [text], [{"input_id": "bound.png"}])
     assert result.success, result.error
@@ -59,3 +82,20 @@ def test_bound_note_continuation_uses_original_indent_and_writes_one_image(tmp_p
 def test_note_code_after_actual_indent_is_not_a_request():
     text = "Hi[^x]\n\n[^x]: Body\n\n        ![x][a b]\n\n[a b]: unused.png"
     assert not _analyze(_template(), text).requests
+
+
+@pytest.mark.parametrize("token", ["%% before\r\n    ![foo](x.png) %%", "[![foo](\r\n\tx.png)](#missing)"])
+def test_bound_note_indent_inside_non_consuming_span(tmp_path, token):
+    source = f"Hi[^x]\r\n\r\n[^x]: {token}\r\n    after"
+    template = _template()
+    config = {"link": {"non_embed_links": {"markdown_hyperlink_fallback": "keep"}}}
+    assert not _analyze(template, source, config=config).requests
+    result = _convert(tmp_path, template, [source], [], config=config)
+    assert result.success, result.error
+    if "#missing" in token:
+        [warning] = [d for d in result.diagnostics if d.code == "docwen.markdown.navigation.unresolved"]
+        assert warning.range and source[warning.range.start : warning.range.end] == token
+    with ZipFile(result.artifacts[0].staging_path) as archive:
+        notes = etree.fromstring(archive.read("word/footnotes.xml"))
+        assert not list(notes.iter(qn("a:blip")))
+        assert "after" in "".join(map(str, notes.itertext()))

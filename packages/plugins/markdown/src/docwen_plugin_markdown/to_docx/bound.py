@@ -7,6 +7,7 @@ import secrets
 import tempfile
 import warnings
 from bisect import bisect_right
+from collections import deque
 from collections.abc import Callable
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
@@ -142,7 +143,7 @@ class BoundMarkdown:
         cleanup_rules: HeadingCleanupRules | None,
         projection: MarkdownProjection | None = None,
     ) -> str:
-        from docwen_plugin_markdown.to_docx.analysis import segment_edits
+        from docwen_plugin_markdown.to_docx.analysis import segment_edits, take_note_slice
         from docwen_plugin_markdown.to_docx.segments import shielded_range
 
         source = self.source.text[segment.range.start : segment.range.end]
@@ -152,20 +153,20 @@ class BoundMarkdown:
         if front and segment == self.source.segments[0]:
             self.authored_fields = front.properties()
 
-        edits = iter(
+        edits = deque(
             segment_edits(
                 plan, self.analysis.extensions, links, self.check, segment_id=segment.id, cleanup_rules=cleanup_rules
             )
             if plan
             else ()
         )
-        edit = next(edits, None)
         pieces = []
         cursor = 0
 
         def emit_until(stop: int) -> None:
-            nonlocal cursor, edit
-            while edit is not None and edit.start < stop:
+            nonlocal cursor
+            while edits and edits[0].start < stop:
+                edit = edits.popleft()
                 if edit.start < cursor or edit.end > stop:
                     raise MarkdownAnalysisError("bound_source_changed")
                 if projection:
@@ -187,7 +188,6 @@ class BoundMarkdown:
                         )
                     )
                 cursor = edit.end
-                edit = next(edits, None)
             pieces.append(text[cursor:stop])
 
         for item, binding in self.selections.get(segment.id, ()):
@@ -200,7 +200,7 @@ class BoundMarkdown:
             handle = self.prefix + item.id[1:] + "Z"
             if binding.status == "literal":
                 self.omitted.append(("literal", item.range))
-                replacement = escape_markdown_source_literal(token)
+                replacement = escape_markdown_source_literal(take_note_slice(text, span.start, span.end, edits))
             elif binding.href:
                 alias = token[2:-2].partition("|")[2].strip() or item.target
                 if local.start < front_end:
@@ -215,26 +215,19 @@ class BoundMarkdown:
                 # Preserve it without letting an authored path resolve a file.
                 key = handle + "/" + item.target if item.syntax == "wiki" else handle + ".png"
                 if item.definition_range:
-                    # Only the display label survives conversion to an inline image.
-                    # Apply its note indents and consume those of the discarded
-                    # lookup label. Other overlapping edits remain invalid.
+                    # The lookup label disappears, but still owns its indentation.
                     start = span.start + 2
                     end = start + len(reference_label_source(token))
-                    label: list[str] = []
-                    while edit and edit.note_indent and span.start <= edit.start and edit.end <= span.end:
-                        if edit.start < end:
-                            if edit.start < start or edit.end > end:
-                                raise MarkdownAnalysisError("bound_source_changed")
-                            label.extend((text[start : edit.start], edit.replacement))
-                            start = edit.end
-                        edit = next(edits, None)
-                    label.append(text[start:end])
-                    replacement = f"![{''.join(label)}](<{key}>)"
+                    label = take_note_slice(text, start, end, edits)
+                    take_note_slice(text, end, span.end, edits)
+                    replacement = f"![{label}](<{key}>)"
                 else:
+                    start = span.start + item.target_range.start - item.range.start
+                    end = span.start + item.target_range.end - item.range.start
                     replacement = (
-                        token[: item.target_range.start - item.range.start]
+                        take_note_slice(text, span.start, start, edits)
                         + key
-                        + token[item.target_range.end - item.range.start :]
+                        + take_note_slice(text, end, span.end, edits)
                     )
                 self.images[key] = binding.input_id
                 self.originals[replacement] = token

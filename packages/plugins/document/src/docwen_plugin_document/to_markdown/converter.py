@@ -1693,11 +1693,15 @@ class DocxToMarkdownConverter:
                 ("block_quote", "list"),
                 ("callout", "list"),
             }
-            nested_num_id: str | None = None
+            pending_marker = ""
             nested_level = 0
-            nested_list_type: str | None = None
             has_quote_owner = any(kind in {"block_quote", "callout"} for kind in owner_kinds)
-            if list_inside_quote or quote_inside_list or has_quote_owner:
+            # Without authenticated quote nesting, the content tree places
+            # a styled quote inside the native list. Continuations share the
+            # owner but have no marker of their own.
+            if not has_quote_owner and layout.list_owner is not None and continuation_list_level is None:
+                quote_inside_list = True
+            if quote_inside_list or has_quote_owner:
                 from docwen_core.docx_parsing.list_processing import (
                     detect_list_item,
                     format_list_marker,
@@ -1711,10 +1715,12 @@ class DocxToMarkdownConverter:
                     list_inside_quote = list_inside_quote or nested_list_type is not None or disabled_marker
                     quote_indent = ""
 
-                def _nested_list_prefix() -> str:
-                    if nested_list_type == "ordered" and nested_num_id is not None and list_counter is not None:
-                        return _ordered_list_prefix(numbering_index, list_counter, nested_num_id, nested_level)
-                    return format_list_marker("bullet", 0, self._unordered_list_marker_type) + " "
+                # A page break or multiline OCR can split the item, but
+                # only the first rendered line advances the list.
+                if nested_list_type == "ordered" and nested_num_id is not None and list_counter is not None:
+                    pending_marker = _ordered_list_prefix(numbering_index, list_counter, nested_num_id, nested_level)
+                elif nested_list_type:
+                    pending_marker = format_list_marker("bullet", 0, self._unordered_list_marker_type) + " "
 
             layout.quote = (quote_indent, len(prefix))
             layout.continuation = f"{quote_indent}{prefix} "
@@ -1722,6 +1728,9 @@ class DocxToMarkdownConverter:
                 (index for index, (kind, text) in enumerate(quote_parts) if kind == "text" and text.strip()),
                 default=-1,
             )
+            if pending_marker and last_prose_index < 0:
+                quote_parts = [("text", ""), *(part for part in quote_parts if part[0] == "separator")]
+            continuation_indent = " " * (continuation_list_marker_width or 2)
             for part_index, (part_type, part) in enumerate(quote_parts):
                 if part_type == "separator":
                     _append_block_separator(
@@ -1730,12 +1739,11 @@ class DocxToMarkdownConverter:
                         destination=post_anchor_separators if part_index > last_prose_index else None,
                     )
                     continue
-                if not part:
+                if not part and not pending_marker:
                     continue
-                continuation_indent = " " * (continuation_list_marker_width or 2)
-                for line_index, qline in enumerate(part.splitlines()):
+                for qline in part.splitlines() or [""]:
+                    marker, pending_marker = pending_marker, ""
                     if list_inside_quote:
-                        marker = _nested_list_prefix() if line_index == 0 and nested_list_type is not None else ""
                         list_indent = " " * self._list_indent_spaces * nested_level
                         if marker:
                             layout.marker(marker)
@@ -1744,8 +1752,7 @@ class DocxToMarkdownConverter:
                         list_prefix = f"{list_indent}{marker or continuation_indent}"
                         _append_paragraph_line(f"{prefix} {list_prefix}{qline}".rstrip())
                     elif quote_inside_list:
-                        if nested_list_type is not None and line_index == 0:
-                            marker = _nested_list_prefix()
+                        if marker:
                             list_indent = " " * self._list_indent_spaces * nested_level
                             layout.marker(marker, list_indent)
                             continuation_indent = layout.continuation

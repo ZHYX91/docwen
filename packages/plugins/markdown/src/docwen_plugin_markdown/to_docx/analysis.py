@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
+from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, replace
 from functools import cache
@@ -17,7 +18,7 @@ from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 from docwen_core.docx_package_parts import DocxPackageParts, DocxPartError
 from docwen_core.docx_reader import load_docx_document
 from docwen_core.export_semantics import LinkRuntimeConfig
-from docwen_core.links import InlineImageBudget, process_markdown_links
+from docwen_core.links import InlineImageBudget, escape_markdown_source_literal, process_markdown_links
 from docwen_core.links.resource_occurrences import BodyEdit, body_edits, resource_occurrences
 from docwen_core.markdown_analysis import (
     MAX_REQUESTS,
@@ -213,6 +214,37 @@ def _restore_ranges(
     ]
 
 
+def take_note_slice(text: str, start: int, end: int, pending: deque[BodyEdit]) -> str:
+    """Consume only fully contained note indents using original shielded coordinates."""
+    chunks = []
+    while pending and pending[0].start < end:
+        edit = pending.popleft()
+        if not edit.note_indent or edit.start < start or edit.end > end:
+            raise MarkdownAnalysisError("bound_source_changed")
+        chunks.extend((text[start : edit.start], edit.replacement))
+        start = edit.end
+    chunks.append(text[start:end])
+    return "".join(chunks)
+
+
+def _merge_note_indents(text: str, fixed: list[BodyEdit], indents: list[BodyEdit]) -> list[BodyEdit]:
+    """Keep one edit per owner, normalizing only the lines it reproduces."""
+    pending = deque(indents)
+    result = []
+    for owner in fixed:
+        while pending and pending[0].start < owner.start:
+            result.append(pending.popleft())
+        if pending and pending[0].start < owner.end:
+            normalized = take_note_slice(text, owner.start, owner.end, pending)
+            # Removed labels and extracted addresses discard their source
+            # indentation. Escaped comments and kept labels retain the lines.
+            if owner.replacement == escape_markdown_source_literal(text[owner.start : owner.end]):
+                owner = replace(owner, replacement=escape_markdown_source_literal(normalized))
+        result.append(owner)
+    result.extend(pending)
+    return result
+
+
 def segment_edits(
     plan: RuntimeSemanticsV3Plan,
     extensions: MarkdownExtensions,
@@ -250,7 +282,7 @@ def segment_edits(
         # accepts both the original and cleaned spelling of a removed prefix.
         chunks = []
         cursor = 0
-        for edit in sorted([*fixed, *indents], key=lambda edit: edit.start):
+        for edit in _merge_note_indents(text, fixed, indents):
             chunks.extend((text[cursor : edit.start], edit.replacement))
             cursor = edit.end
         chunks.append(text[cursor:])
@@ -314,7 +346,7 @@ def segment_edits(
         heading_keys=headings,
         cancellation_check=check,
     )
-    return sorted([*edits, *indents], key=lambda x: x.start)
+    return _merge_note_indents(text, edits, indents)
 
 
 def _mask_omissions(text: str, edits: list[BodyEdit]) -> str:
