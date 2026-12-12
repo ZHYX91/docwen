@@ -488,7 +488,15 @@ class CapabilityBinding:
         return InputShape(slots=(source,))
 
 
-def _validate_docx_export(options: dict[str, Any]) -> None:
+def _validate_markdown_export(options: dict[str, Any]) -> None:
+    """Check caller choices before inherited placement defaults are projected."""
+    if options.get("recognize_tables") is True and not options.get("recognize_text"):
+        raise ConversionServiceError(
+            "invalid_request",
+            "option_value_invalid",
+            "Table recognition requires text recognition.",
+            details={"option_key": "recognize_tables"},
+        )
     if options.get("image_mode") == "base64" and options.get("ocr_placement") == "image_md":
         raise ConversionServiceError(
             "invalid_request",
@@ -563,7 +571,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_DOCX_TO_MARKDOWN_OPTIONS,
-        validate_options=_validate_docx_export,
+        validate_options=_validate_markdown_export,
         limitations=_DOCUMENT_SEMANTICS_MACHINE_LIMITATIONS,
     ),
     CapabilityBinding(
@@ -577,6 +585,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_MARKUP_TO_MARKDOWN_OPTIONS,
+        validate_options=_validate_markdown_export,
     ),
     CapabilityBinding(
         capability_id=ENEX_TO_MARKDOWN_CAPABILITY_ID,
@@ -589,6 +598,7 @@ CAPABILITY_BINDINGS = (
         output_shape=_DOCUMENT_WITH_RESOURCES_SHAPE,
         bundle_profile="document_with_resources",
         options_schema=_MARKUP_TO_MARKDOWN_OPTIONS,
+        validate_options=_validate_markdown_export,
     ),
     CapabilityBinding(
         capability_id=PDF_TO_MARKDOWN_CAPABILITY_ID,

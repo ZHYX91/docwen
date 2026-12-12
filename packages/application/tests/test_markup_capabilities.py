@@ -78,3 +78,31 @@ def test_markup_machine_capability_tracks_required_and_optional_dependencies(
             service.plan(request)
         assert caught.value.code == "capability_unavailable"
         assert caught.value.details["missing_required_dependencies"] == ["python.markdownify"]
+
+
+@pytest.mark.parametrize("source", ["html", "enex", "docx"])
+@pytest.mark.parametrize(
+    ("options", "conflict"),
+    [
+        ({"recognize_tables": True}, "recognize_tables"),
+        ({"recognize_text": True, "image_mode": "base64", "ocr_placement": "image_md"}, "ocr_placement"),
+        ({"recognize_text": True, "image_mode": "base64"}, None),
+        ({"recognize_text": True, "recognize_tables": True}, None),
+        ({"recognize_text": False, "recognize_tables": False}, None),
+    ],
+)
+def test_markdown_export_distinguishes_requested_options_from_defaults(
+    source: str, options: dict[str, Any], conflict: str | None
+) -> None:
+    from docwen_application.conversion_capabilities import CAPABILITY_BY_ID
+    from docwen_application.conversion_options import resolve_conversion_options
+
+    binding = CAPABILITY_BY_ID[f"convert.{source}.to_markdown"]
+    if conflict:
+        with pytest.raises(ConversionServiceError) as caught:
+            resolve_conversion_options(options, binding)
+        assert caught.value.code == "option_value_invalid"
+        assert caught.value.details["option_key"] == conflict
+    else:
+        effective = resolve_conversion_options(options, binding)
+        assert options.items() <= effective.items()
