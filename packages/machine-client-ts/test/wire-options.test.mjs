@@ -130,3 +130,31 @@ test("Core 0.17.0 through 0.23.1 declare a complete numbering policy on DOCX imp
   plan(cap, {}, {});
   assert.throws(() => plan(cap, {}, policy));
 });
+
+for (const [sourceType, media] of [
+  ["html", "text/html"], ["enex", "application/x-evernote"],
+  ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+]) {
+  test(sourceType + " accepts normalized Base64 placement without weakening explicit choices", () => {
+    const cap = {
+      ...validate, capability_id: "convert." + sourceType + ".to_markdown", operation: "convert",
+      input_shape: { undeclared_roles: "reject", slots: [
+        { role: "source", kind: "resource", min_items: 1, max_items: 1, media_types: [media] },
+      ] },
+      options_schema: { type: "object", additionalProperties: false, properties: {
+        image_mode: { type: "string", default: "file" },
+        ocr_placement: { type: "string", default: "image_md" },
+      } },
+    };
+    const request = { image_mode: "base64" };
+    const current = { ...request, ocr_placement: "main_md" };
+    const legacy = { ...request, ocr_placement: "image_md" };
+    plan(cap, request, current);
+    plan(cap, request, legacy);
+    plan(cap, current, current);
+    assert.throws(() => plan(cap, legacy));
+    assert.throws(() => plan(cap, current, legacy));
+    assert.throws(() => plan(cap, request, { ...current, image_mode: "file" }));
+    assert.throws(() => plan(cap, {}, { ...current, image_mode: "file" }));
+  });
+}

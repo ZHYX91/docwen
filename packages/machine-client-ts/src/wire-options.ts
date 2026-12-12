@@ -171,6 +171,14 @@ export function validateOptions(capability: Capability, request: JsonObject, eff
   const expected = { ...defaults, ...request };
   matches(expected, rule);
   validateContractOptions(capability, expected);
+  // Before 1.0 these routes reported the schema default even when inline
+  // images forced OCR into the main document. Only an omitted setting can vary.
+  if (expected.image_mode === "base64" &&
+      ["convert.html.to_markdown", "convert.enex.to_markdown", "convert.xlsx.to_markdown"].includes(id)) {
+    check(request.ocr_placement !== "image_md");
+    if (defaults.ocr_placement === "image_md" && !Object.hasOwn(request, "ocr_placement") &&
+        effective?.ocr_placement === "main_md") expected.ocr_placement = "main_md";
+  }
   if (id === "validate.docx") {
     validateProofreading(request, effective);
     if (effective) matches(effective, rule);
