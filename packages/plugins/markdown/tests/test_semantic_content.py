@@ -213,3 +213,106 @@ def test_original_text_and_container_coordinates_after_preprocessing(tmp_path, m
     assert [raw(n) for n in captured if isinstance(n, SemanticListItem)][1].startswith("- same")
     assert [raw(n) for n in captured if isinstance(n, SemanticLink)] == ["[same](#first)", "[same][ref]"]
     assert [raw(n) for n in text if n.value == "First"] == ["First"]
+
+
+@pytest.mark.parametrize("placement", ["main_md", "image_md"])
+@pytest.mark.parametrize("table", [False, True])
+def test_ocr_entities_reach_word_as_literal_text(tmp_path, placement, table):
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+
+    from docwen_core.export_semantics import TableSemanticCell
+    from docwen_core.text.image_markdown import build_image_ocr_sidecar
+    from docwen_core.text.ocr_markdown import escape_ocr_text, render_ocr_table
+    from docwen_core.text.table_recognition import OcrTable
+
+    text = r"a_b & c sales@corp.org https://example.org/a_b?x=1&z=2 [link](https://host) &amp; &#95; \&amp; <br> |"
+    if table:
+        rows = (("heading", "other"), (text, "^"), ("<", "[[target]]"))
+        grid = tuple(
+            tuple(TableSemanticCell(r, c, v, v, v, r, c, 1, 1, True, False) for c, v in enumerate(row))
+            for r, row in enumerate(rows)
+        )
+        markdown = render_ocr_table(OcrTable((), grid), "marker")
+    else:
+        markdown = "> " + escape_ocr_text(text)
+    if placement == "image_md":
+        markdown, _ = build_image_ocr_sidecar(
+            sidecar_stem="sample",
+            source_format="docx",
+            image_markdown="",
+            ocr_text=text,
+            md_link_style="markdown_link",
+            ocr_markdown=markdown if table else None,
+        )
+    result = _convert(tmp_path, _template(), [markdown], [])
+    assert result.success, result.error
+    doc = Document(result.artifacts[0].staging_path)
+    assert not doc.element.xpath(".//w:hyperlink")
+    assert not any(rel.reltype == RT.HYPERLINK for rel in doc.part.rels.values())
+    assert not doc.element.xpath(".//w:drawing")
+    if table:
+        [native] = doc.tables
+        assert tuple(tuple(cell.text for cell in row.cells) for row in native.rows) == rows
+        assert not native._tbl.xpath(".//w:vMerge | .//w:gridSpan")
+    else:
+        assert text in [p.text for p in doc.paragraphs]
+
+
+def test_entity_decoding_respects_escape_boundaries_code_and_authored_spans(tmp_path, monkeypatch):
+    from docwen_core.models.semantic_document import SemanticText
+    from docwen_plugin_markdown.renderer import MdToDocxRenderer
+
+    original = MdToDocxRenderer.render_content
+    captured = []
+
+    def record(self, content):
+        captured.extend(content.index.nodes)
+        return original(self, content)
+
+    monkeypatch.setattr(MdToDocxRenderer, "render_content", record)
+    source = r"**x&#95;y** &amp;amp; \&amp; \&#95; &notknown; &amp &#x41; `&amp;`"
+    result = _convert(tmp_path, _template(), [source], [])
+    assert result.success, result.error
+    doc = Document(result.artifacts[0].staging_path)
+    assert "x_y &amp; &amp; &#95; &notknown; &amp A &amp;" in [p.text for p in doc.paragraphs]
+    [atom] = [item for item in captured if isinstance(item, SemanticText) and item.value == "x_y"]
+    assert isinstance(atom.source, SemanticMarkdownSource)
+    assert source[atom.source.start : atom.source.end] == "x&#95;y"
+
+
+def test_entity_decoding_in_note_and_hyperlink_labels(tmp_path):
+    from docx.oxml.ns import qn
+    from lxml import etree
+
+    source = "[one &amp;amp; two](https://example.org) note[^1]\n\n[^1]: a&#95;b &amp; c `&amp;`"
+    result = _convert(tmp_path, _template(), [source], [])
+    assert result.success, result.error
+    doc = Document(result.artifacts[0].staging_path)
+    assert "".join(doc.element.xpath(".//w:hyperlink//w:t/text()")) == "one &amp; two"
+    with ZipFile(result.artifacts[0].staging_path) as package:
+        note = etree.fromstring(package.read("word/footnotes.xml"))
+    assert "a_b & c &amp;" in "".join(item.text or "" for item in note.iter(qn("w:t")))
+
+
+def test_direct_inline_renderer_keeps_text_leaf_boundaries():
+    from docwen_plugin_markdown.renderer_inlines import extract_text_content, render_inlines
+
+    source = r"**A&#95;B** &amp; \&amp; &amp;#95; sales&#64;corp&#46;org https&#58;//example&#46;org"
+    [paragraph] = parse_markdown_text(source, auto_link_bare_url=True)
+    expected = "A_B & &amp; &#95; sales@corp.org https://example.org"
+    assert extract_text_content(paragraph["children"]) == expected
+    doc = Document()
+    para = doc.add_paragraph()
+    render_inlines(para, paragraph["children"])
+    assert para.text == expected and not para._p.xpath(".//w:hyperlink")
+    assert para.runs[0].bold
+
+
+def test_fenced_code_and_image_alt_decode_at_their_own_boundaries(tmp_path):
+    source = "~~~text\n&amp; &#95;\n~~~\n\n![a&amp;amp;b](sample.png)"
+    Image.new("RGB", (3, 3)).save(tmp_path / "sample.png")
+    result = _convert(tmp_path, _template(), [source], [{"input_id": "sample.png"}])
+    assert result.success, result.error
+    doc = Document(result.artifacts[0].staging_path)
+    assert "&amp; &#95;" in "".join(doc.element.xpath(".//w:t/text()"))
+    assert doc.element.xpath(".//wp:docPr/@descr") == ["a&amp;b"]

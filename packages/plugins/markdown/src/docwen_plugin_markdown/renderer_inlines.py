@@ -32,6 +32,7 @@ from docwen_plugin_markdown.renderer_utils import (
     apply_run_east_asian_font,
     apply_run_shading,
 )
+from docwen_plugin_markdown.text_tokens import visible_text
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +173,7 @@ def render_inlines(
 
 def _render_text(parent, child: dict[str, Any], override_style: bool) -> None:
     """Render a plain text node, splitting emoji for dedicated font rendering."""
-    text = child.get("raw", "") or child.get("text", "")
+    text = visible_text(child)
     emoji_parts = _split_text_by_emoji(text)
     for part_text, is_emoji in emoji_parts:
         if not part_text:
@@ -664,7 +665,7 @@ def _link_segments(
                 )
             )
         else:
-            value = child.get("raw", "") or child.get("text", "")
+            value = visible_text(child)
             if child_type in {"inline_math", "block_math"}:
                 value = serialize_formula(value, block=child_type == "block_math", compact=True)
             segments.append(
@@ -1194,7 +1195,7 @@ def extract_text_content(children: list[dict[str, Any]], *, include_math: bool =
     for child in children:
         ctype = child.get("type", "")
         if ctype == "text":
-            parts.append(child.get("raw", "") or child.get("text", ""))
+            parts.append(visible_text(child))
         elif ctype == "semantic_cross_reference":
             parts.append(f"@{child.get('target_id', '')}")
         elif ctype == "semantic_citation" or (include_math and ctype in {"inline_math", "block_math"}):
@@ -1258,7 +1259,7 @@ def serialize_inlines_to_markdown(children: list[dict[str, Any]]) -> str:
         if ctype in {"image", "link"} and isinstance(authored := child.get("_docwen_authored_inline"), str):
             parts.append(authored)
         elif ctype == "text":
-            parts.append(text)
+            parts.append(visible_text(child))
         elif ctype == "strong":
             parts.append(f"**{serialize_inlines_to_markdown(nested) or text}**")
         elif ctype == "emphasis":

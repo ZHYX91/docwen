@@ -26,6 +26,7 @@ from docwen_core.links import is_markdown_source_escaped, split_markdown_block_s
 from docwen_core.markdown_projection import MarkdownProjection
 from docwen_core.tempfiles import TemporaryDirectory
 from docwen_plugin_markdown.literal_source_spans import literal_source_spans
+from docwen_plugin_markdown.text_tokens import literal_text, visible_text
 
 # ── OOXML constants ─────────────────────────────────────────────────────
 WML_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -343,7 +344,7 @@ def _extract_plain_text(node: dict[str, Any]) -> str:
     parts: list[str] = []
     ctype = node.get("type", "")
     if ctype in {"text", "codespan", "block_code"}:
-        parts.append(node.get("raw", "") or node.get("text", ""))
+        parts.append(visible_text(node))
     elif ctype in {"inline_math", "block_math"}:
         delimiter = "$$" if ctype == "block_math" else "$"
         parts.append(f"{delimiter}{node.get('raw', '')}{delimiter}")
@@ -380,7 +381,7 @@ def _extract_inline_children_per_para(
                     inlines.append({"type": "linebreak", "raw": "\n"})
                 for inline in paragraph:
                     if inline.get("type") == "inline_math":
-                        inline = {"type": "text", "raw": _extract_plain_text(inline)}
+                        inline = literal_text(_extract_plain_text(inline))
                     inlines.append(inline)
             result.append(inlines)
         elif child.get("type") in {"paragraph", "block_text", "heading", "table_cell"}:
@@ -400,7 +401,7 @@ def _extract_inline_children_per_para(
             # Non-paragraph child (edge case) — flatten to text
             text = _extract_plain_text(child)
             if text:
-                result.append([{"type": "text", "raw": text}])
+                result.append([literal_text(text)])
     return result if result else [[{"type": "text", "raw": ""}]]
 
 
@@ -777,7 +778,7 @@ def _nr_text(
     fmt: dict[str, bool] | None = None,
 ) -> None:
     """Create a ``w:r`` run with the text from *node* and properties from *fmt*."""
-    text = node.get("raw", "") or node.get("text", "")
+    text = visible_text(node)
     if not text:
         return
     r = etree.SubElement(para, f"{{{WML_NS}}}r")

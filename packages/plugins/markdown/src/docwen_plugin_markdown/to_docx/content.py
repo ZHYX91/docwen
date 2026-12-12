@@ -37,6 +37,7 @@ from docwen_core.models.semantic_document import (
     index_semantic_document,
 )
 from docwen_plugin_markdown.renderer_inlines import _parse_docwen_image_size, extract_text_content
+from docwen_plugin_markdown.text_tokens import literal_text, visible_text
 
 type Token = dict[str, Any]
 
@@ -77,7 +78,9 @@ class MarkdownContent:
 
     def _inline(self, node: SemanticInline) -> Token:
         token = self._token(node)
-        if isinstance(node, (SemanticText, SemanticRawInline, SemanticFormula)):
+        if isinstance(node, SemanticText):
+            token.update(literal_text(node.value))
+        elif isinstance(node, (SemanticRawInline, SemanticFormula)):
             token["raw"] = node.value
         elif isinstance(node, (SemanticLink, SemanticSpan)):
             if isinstance(node, SemanticLink):
@@ -88,7 +91,7 @@ class MarkdownContent:
             attrs["url"] = self.resources[node.resource_id] if node.resource_id else ""
             if node.width is not None or node.height is not None:
                 attrs["title"] = f"docwen-size={int(node.width or 0) or ''}x{int(node.height or 0) or ''}"
-            token["children"] = [{"type": "text", "raw": node.alt}] if node.alt else []
+            token["children"] = [literal_text(node.alt)] if node.alt else []
         return token
 
     def _block(self, node: SemanticBlock | SemanticListItem) -> Token:
@@ -179,7 +182,7 @@ def freeze_markdown(
         source = t.get("_markdown_source")
         node: SemanticInline
         if kind == "text":
-            node = SemanticText(raw, source=source)
+            node = SemanticText(visible_text(t), source=source)
         elif kind == "image":
             occurrence += 1
             url = attrs.get("url", "")
