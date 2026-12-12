@@ -549,7 +549,35 @@ def test_failed_production_build_preserves_replaced_roots_and_leases(build_args,
     monkeypatch.setattr(production, "run", fail_clone)
     with pytest.raises(production.ProductionBuildError, match="boom") as failure:
         production.build(build_args)
-    assert len(failure.value.__notes__) == 2
+    assert any("production work lease finalization failed" in note for note in failure.value.__notes__)
+    assert any("production output finalization failed" in note for note in failure.value.__notes__)
+    recovery = json.loads(build_args.output_root.with_suffix(".recovery.json").read_bytes())
+    assert recovery["knownOutcome"] == "retained-failure"
+    assert recovery["executionError"]["message"] == "boom"
     for marker, content in records.items():
         assert marker.read_bytes() == content
         assert (marker.parent / "data").read_bytes() == b"preserve"
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_incomplete_output_losing_marker_during_removal_records_original_identity(tmp_path, monkeypatch, interrupted):
+    output = production._BuildLease.create(tmp_path.resolve() / "output", kind="partial-production-output")
+    (output.root / "payload").mkdir()
+    original = output.root.stat()
+
+    def interrupt_removal(path):
+        assert path == output.root
+        output.marker.unlink()
+        raise PermissionError("locked partial payload")
+
+    monkeypatch.setattr(production.shutil, "rmtree", interrupt_removal)
+    error = KeyboardInterrupt() if interrupted else production.ProductionBuildError("build failed")
+    production._close_failed_build(production._BuildRoots(output=output), error)
+    assert not output.marker.exists()
+    assert (output.root / "payload").is_dir()
+    record = json.loads(output.root.with_suffix(".recovery.json").read_bytes())
+    assert record["rootIdentity"] == {"device": original.st_dev, "inode": original.st_ino}
+    assert record["lease"] == output.lease
+    assert record["knownOutcome"] == ("retained-interrupted" if interrupted else "retained-failure")
+    assert record["executionError"]["type"] == type(error).__name__
+    assert record["recordingError"]["message"] == "locked partial payload"

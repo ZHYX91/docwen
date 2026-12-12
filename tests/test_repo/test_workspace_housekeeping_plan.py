@@ -52,6 +52,84 @@ def _lease(
     )
 
 
+@pytest.mark.parametrize("managed", ["temp", "build"])
+@pytest.mark.parametrize("outer_lease", [False, True])
+def test_live_production_output_blocks_direct_parent_and_child_plans(tmp_path, managed, outer_lease):
+    from scripts.release import build_production_candidate as production
+
+    _, workspace = _workspace(tmp_path.resolve())
+    group = workspace / managed / "candidate"
+    if outer_lease:
+        _lease(group, created_at=datetime.now(UTC), state="completed-success")
+    output = production._BuildLease.create(group / "output", kind="partial-production-output")
+    for target in (output.root, group):
+        with pytest.raises(workspace_cleanup.HousekeepingError, match="lease_process_alive"):
+            workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[target], reason="test")
+    child = output.root / "payload"
+    child.mkdir()
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="production_output_subtree"):
+        workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[child], reason="test")
+    automatic = workspace_cleanup.create_plan(workspace_root=workspace)
+    assert not automatic["entries"]
+    assert "alive" in automatic["observations"]["skipped"][0]["reason"]
+    output.verify()
+
+
+def test_production_lease_process_and_marker_identity_rechecked_before_retirement(tmp_path, monkeypatch):
+    from scripts.release import build_production_candidate as production
+
+    _, workspace = _workspace(tmp_path.resolve())
+    group = workspace / "build" / "candidate"
+    output = production._BuildLease.create(group / "output", kind="partial-production-output")
+    output.lease["outcome"] = "completed-success"
+    output.save("retained-cleanup-failure")
+    with monkeypatch.context() as patch:
+        patch.setattr(process_identity, "observe", lambda pid: process_identity.ProcessObservation(False))
+        automatic = workspace_cleanup.create_plan(workspace_root=workspace)
+        assert not automatic["entries"]
+        assert automatic["observations"]["skipped"][0]["reason"] == "production_output_requires_review"
+        plan = workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[group], reason="test")
+        entry = plan["entries"][0]
+        (lease,) = entry["identity"]["leases"]
+        assert lease["path"] == "output/" + production.PRODUCTION_OUTPUT_LEASE
+        assert lease["pid"] == os.getpid()
+        assert lease.get("processIdentity") == output.lease.get("processIdentity")
+        workspace_cleanup._revalidate_entry(entry, workspace=workspace)
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="lease_process_alive"):
+        workspace_cleanup._revalidate_entry(entry, workspace=workspace)
+    output.marker.rename(group / "original")
+    output.marker.write_bytes(output.marker_content)
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="target_identity_changed"):
+        workspace_cleanup._revalidate_entry(entry, workspace=workspace)
+
+
+def test_child_plan_cannot_bypass_lost_production_marker_recovery(tmp_path):
+    _, workspace = _workspace(tmp_path)
+    output = workspace / "temp" / "output"
+    child = output / "payload"
+    child.mkdir(parents=True)
+    plan = workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[child], reason="test")
+    output.with_suffix(".recovery.json").write_text("unreconciled")
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="pending_run_recovery"):
+        workspace_cleanup._revalidate_entry(plan["entries"][0], workspace=workspace)
+
+
+def test_nested_production_recovery_holds_an_otherwise_eligible_outer_lease(tmp_path):
+    from scripts.release import build_production_candidate as production
+
+    _, workspace = _workspace(tmp_path.resolve())
+    group = workspace / "build" / "outer"
+    _lease(group, created_at=datetime.now(UTC), state="completed-success")
+    output = production._BuildLease.create(group / "output", kind="partial-production-output")
+    output.marker.unlink()
+    output.record_recovery(
+        OSError("build failure"), "cleanup-recording", outcome="retained-failure", recording_error=OSError("locked")
+    )
+    with pytest.raises(workspace_cleanup.HousekeepingError, match="pending_run_recovery"):
+        workspace_cleanup.create_plan(workspace_root=workspace, explicit_targets=[group], reason="test")
+    assert not workspace_cleanup.create_plan(workspace_root=workspace)["entries"]
+
+
 def test_retention_policy_cleans_success_immediately_and_bounds_failures() -> None:
     recent = timedelta(hours=1)
 

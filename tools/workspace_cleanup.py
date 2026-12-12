@@ -24,7 +24,13 @@ if __package__ in {None, ""}:
 from tools import process_identity
 from tools.housekeeping_journal import ApplyJournal, exclusive_apply
 from tools.recycle_payload import plain_reader, require_payload_identity, snapshot_payload
-from tools.run_lease import manual_retention_observation, remove_owned_readonly_file
+from tools.run_lease import (
+    PRODUCTION_BUILD_OWNER,
+    PRODUCTION_OUTPUT_KIND,
+    PRODUCTION_OUTPUT_LEASE,
+    manual_retention_observation,
+    remove_owned_readonly_file,
+)
 from tools.windows_short_path import ShortPathDriveError, unmount_short_drive
 from tools.workspace_root import WORKSPACE_ROOT_ENV as _WORKSPACE_ROOT_ENV
 from tools.workspace_root import is_governed_workspace_root, registered_repositories, resolve_workspace_root
@@ -179,7 +185,18 @@ def _lease_markers(temp_root: Path, *, errors: list[dict[str, str]] | None = Non
             if not _is_link_or_reparse(metadata):
                 safe_directories.append(name)
         directories[:] = safe_directories
-        if LEASE_NAME in files:
+        if PRODUCTION_OUTPUT_LEASE in directories + files:
+            # Production output can contain a complete archive retained after
+            # a failed close. Never infer automatic retirement from its age.
+            directories[:] = []
+            try:
+                lease = _snapshot_lease(current_path / PRODUCTION_OUTPUT_LEASE, root=current_path)
+                reason = "owner_process_alive" if _lease_process_alive(lease) else "production_output_requires_review"
+            except (OSError, ValueError) as error:
+                reason = str(error)
+            if errors is not None:
+                errors.append({"path": str(current_path), "reason": reason})
+        elif LEASE_NAME in files:
             markers.append(current_path / LEASE_NAME)
             directories[:] = []
     return sorted(markers, key=lambda path: os.path.normcase(str(path)))
@@ -356,6 +373,20 @@ def _owned_dangling_link(path: Path, metadata: os.stat_result, lease: dict[str, 
     return {"target": str(target), "rawTarget": raw, "tag": tag, "dangling": True}
 
 
+def _nested_output_recovery(path: Path) -> bool:
+    """Recognize a production hold inside leased data, never grant authority from it."""
+    metadata = os.lstat(_windows_extended_path(path))
+    if _is_link_or_reparse(metadata) or not stat.S_ISREG(metadata.st_mode):
+        return True
+    with plain_reader(path, metadata) as stream:
+        try:
+            record = json.load(stream)
+        except (ValueError, RecursionError):
+            return False  # Nested QA fixtures are payload.
+    lease = record.get("lease") if isinstance(record, dict) else None
+    return isinstance(lease, dict) and lease.get("kind") == PRODUCTION_OUTPUT_KIND
+
+
 def _snapshot_tree(root: Path) -> dict[str, Any]:
     absolute_root = _absolute(root)
     root_metadata = os.lstat(_windows_extended_path(absolute_root))
@@ -369,7 +400,6 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
     latest_mtime_ns = root_metadata.st_mtime_ns
     reparse_points: list[dict[str, Any]] = []
     lease_marker_paths: list[Path] = []
-    lease_roots: list[Path] = []
     owned_runs: dict[Path, dict[str, Any]] = {}
 
     def record(kind: str, relative: str, metadata: os.stat_result, extra: str = "") -> None:
@@ -401,27 +431,21 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
         onerror=_raise_walk_error,
     ):
         current_path = _logical_path(current)
-        owned_run = next(
-            (lease for lease_root, lease in owned_runs.items() if _is_within(current_path, lease_root)), None
-        )
-        inside_owned_run = any(
-            lease_root == current_path or lease_root in current_path.parents for lease_root in lease_roots
-        )
-        if not inside_owned_run and LEASE_NAME in directories + files:
-            marker = current_path / LEASE_NAME
-            marker_metadata = os.lstat(_windows_extended_path(marker))
-            if _is_link_or_reparse(marker_metadata) or not stat.S_ISREG(marker_metadata.st_mode):
-                raise HousekeepingError(f"unsafe_lease_marker:{marker}")
+        owned_run = next((owned_runs[parent] for parent in current_path.parents if parent in owned_runs), None)
+        # Ordinary nested temp markers can be test fixtures. A production
+        # output has its own lifetime even inside another leased directory.
+        names = directories + files
+        if PRODUCTION_OUTPUT_LEASE in names or (owned_run is None and LEASE_NAME in names):
+            if PRODUCTION_OUTPUT_LEASE in names and LEASE_NAME in names:
+                raise HousekeepingError(f"conflicting_lease_markers:{current_path}")
+            marker = current_path / (PRODUCTION_OUTPUT_LEASE if PRODUCTION_OUTPUT_LEASE in names else LEASE_NAME)
             owned_run = _snapshot_lease(marker, root=absolute_root)
             owned_runs[current_path] = owned_run
-            inside_owned_run = True
-        if not inside_owned_run:
-            # A grouping directory can contain recovery evidence even when a
-            # child's marker was lost. Inspect names without following links or
-            # trusting record contents; fixtures inside an owned run stay data.
-            for name in sorted(directories + files):
-                if name.endswith(".recovery.json"):
-                    raise HousekeepingError(f"pending_run_recovery:{current_path / name}")
+            lease_marker_paths.append(marker)
+        # A failed cleanup can remove the marker before writing sibling evidence.
+        for name in names:
+            if name.endswith(".recovery.json") and (owned_run is None or _nested_output_recovery(current_path / name)):
+                raise HousekeepingError(f"pending_run_recovery:{current_path / name}")
         safe_directories: list[str] = []
         for name in sorted(directories):
             child = current_path / name
@@ -487,13 +511,6 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
                 metadata.st_ctime_ns,
             ):
                 raise HousekeepingError(f"target_changed_during_snapshot:{child}")
-            if name == LEASE_NAME:
-                inside_leased_root = any(
-                    lease_root == current_path or lease_root in current_path.parents for lease_root in lease_roots
-                )
-                if not inside_leased_root:
-                    lease_marker_paths.append(child)
-                    lease_roots.append(current_path)
 
     after_root = os.lstat(_windows_extended_path(absolute_root))
     if (
@@ -512,6 +529,8 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
         raise HousekeepingError(f"target_changed_during_snapshot:{absolute_root}")
 
     leases = [_snapshot_lease(marker, root=absolute_root) for marker in sorted(lease_marker_paths, key=str)]
+    if any(lease != owned_runs[absolute_root / Path(lease["path"]).parent] for lease in leases):
+        raise HousekeepingError(f"target_changed_during_snapshot:{absolute_root}")
     return {
         "bytes": total_bytes,
         "files": file_count,
@@ -528,13 +547,28 @@ def _snapshot_tree(root: Path) -> dict[str, Any]:
 
 
 def _snapshot_lease(marker: Path, *, root: Path) -> dict[str, Any]:
-    payload_bytes = marker.read_bytes()
+    metadata = os.lstat(_windows_extended_path(marker))
+    if _is_link_or_reparse(metadata) or not stat.S_ISREG(metadata.st_mode):
+        raise HousekeepingError(f"unsafe_lease_marker:{marker}")
+    with plain_reader(marker, metadata) as stream:
+        payload_bytes = stream.read()
     payload = json.loads(payload_bytes.decode("utf-8"))
     if not isinstance(payload, dict) or payload.get("schemaVersion") != 1:
         raise HousekeepingError(f"invalid_lease_schema:{marker}")
     owner = payload.get("owner")
     if not isinstance(owner, str) or not owner.startswith("docwen."):
         raise HousekeepingError(f"foreign_lease_owner:{marker}")
+    if marker.name == PRODUCTION_OUTPUT_LEASE:
+        if (
+            owner != PRODUCTION_BUILD_OWNER
+            or payload.get("kind") != PRODUCTION_OUTPUT_KIND
+            or metadata.st_nlink != 1
+            or type(payload.get("pid")) is not int
+            or payload["pid"] <= 0
+            or payload.get("state") not in ("active", "retained-cleanup-failure")
+        ):
+            raise HousekeepingError(f"invalid_production_output_lease:{marker}")
+        _created_at(payload)
     lease_root = marker.parent.resolve(strict=True)
     if payload.get("root") != str(lease_root):
         raise HousekeepingError(f"lease_root_mismatch:{marker}")
@@ -661,6 +695,17 @@ def _validate_target_chain(target: Path, *, boundary: Path) -> None:
         raise HousekeepingError(f"target_missing:{target}")
     if not _chain_is_plain(target, boundary=boundary):
         raise HousekeepingError(f"target_chain_linked_or_reparse:{target}")
+    # A child-only snapshot cannot bind an ancestor's marker or recovery hold.
+    for parent in target.parents:
+        if parent == boundary:
+            break
+        _assert_no_pending_run_recovery(parent)
+        marker = parent / PRODUCTION_OUTPUT_LEASE
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            continue
+        raise HousekeepingError(f"production_output_subtree:{target}:{marker}")
 
 
 def _assert_no_pending_run_recovery(root: Path) -> None:
@@ -702,6 +747,8 @@ def _entry_for_target(
     for lease in identity["leases"]:
         if _lease_process_alive(lease):
             raise HousekeepingError(f"lease_process_alive:{absolute_target}:{lease.get('pid')}")
+        if source == "lease-policy" and lease["kind"] == PRODUCTION_OUTPUT_KIND:
+            raise HousekeepingError(f"production_output_requires_review:{absolute_target}")
     return {
         "path": str(absolute_target),
         "source": source,

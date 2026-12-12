@@ -40,11 +40,16 @@ from scripts.release.publication_contract import (
     parse_object,
     release_asset_names,
 )
-from tools.run_lease import OwnedRunLease, lease_payload
+from tools.run_lease import (
+    PRODUCTION_BUILD_OWNER,
+    PRODUCTION_OUTPUT_KIND,
+    PRODUCTION_OUTPUT_LEASE,
+    OwnedRunLease,
+    lease_payload,
+)
 
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 PRODUCTION_WORK_LEASE = ".docwen-temp-lease.json"
-PRODUCTION_OUTPUT_LEASE = ".docwen-partial-output.json"
 STABLE_SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 MACHINE_CONTRACT_PATHS = (
@@ -159,7 +164,7 @@ class _BuildLease(OwnedRunLease):
 
     _markers: ClassVar[dict[str, str]] = {
         "production-build-work": PRODUCTION_WORK_LEASE,
-        "partial-production-output": PRODUCTION_OUTPUT_LEASE,
+        PRODUCTION_OUTPUT_KIND: PRODUCTION_OUTPUT_LEASE,
     }
 
     @property
@@ -172,7 +177,7 @@ class _BuildLease(OwnedRunLease):
         require(root.resolve(strict=False) == root, "build_root_changed")
         root.mkdir(parents=True)
         identity = root.lstat()
-        owner = "docwen.release.build-production-candidate"
+        owner = PRODUCTION_BUILD_OWNER
         payload = lease_payload(root, owner=owner, kind=kind)
         content = canonical_bytes(payload)
         require(
@@ -593,7 +598,7 @@ def _build(args: argparse.Namespace, roots: _BuildRoots) -> dict[str, Any]:
     for root in (output, work):
         if os.path.lexists(root):
             raise FileExistsError(root)
-    roots.output = _BuildLease.create(output, kind="partial-production-output")
+    roots.output = _BuildLease.create(output, kind=PRODUCTION_OUTPUT_KIND)
     roots.work = _BuildLease.create(work, kind="production-build-work")
     clone = work / "source"
     run(["git", "clone", "--local", "--no-hardlinks", "--no-checkout", str(repo), str(clone)], cwd=work)
@@ -698,10 +703,11 @@ def _build(args: argparse.Namespace, roots: _BuildRoots) -> dict[str, Any]:
 
 
 def _close_failed_build(roots: _BuildRoots, error: BaseException) -> None:
+    outcome = "retained-interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit)) else "retained-failure"
     if roots.work is not None:
         try:
             roots.work.verify()
-            state = "retained-interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit)) else "retained-failure"
+            state = outcome
             if roots.payload_complete:
                 state = "retained-cleanup-failure"
                 roots.work.lease["outcome"] = "completed-success"
@@ -726,10 +732,15 @@ def _close_failed_build(roots: _BuildRoots, error: BaseException) -> None:
                 roots.output.remove()
         except (OSError, ValueError, ProductionBuildError) as cleanup_error:
             error.add_note(f"production output finalization failed: {cleanup_error}")
-            if roots.payload_complete:
-                roots.output.record_recovery(
-                    error, "cleanup-recording", outcome="completed-success", recording_error=cleanup_error
-                )
+            # Even an incomplete output can lose its marker during recursive removal.
+            # Preserve the original identity outside the tree without adopting a replacement.
+            roots.output.record_recovery(
+                error,
+                "cleanup-recording",
+                outcome="completed-success" if roots.payload_complete else outcome,
+                recording_error=cleanup_error,
+                execution_error=None if roots.payload_complete else error,
+            )
 
 
 def build(args: argparse.Namespace) -> dict[str, Any]:
