@@ -250,6 +250,7 @@ def _auto_link_bare_urls_in_segment(
 def _restore_expansions_with_ranges(
     text: str,
     expansions: dict[str, str],
+    projection: MarkdownProjection | None = None,
 ) -> tuple[str, tuple[tuple[int, int], ...]]:
     """Restore embed tokens and retain their exact output provenance ranges."""
     if not expansions:
@@ -264,6 +265,8 @@ def _restore_expansions_with_ranges(
         parts.append(prefix)
         output_length += len(prefix)
         expansion = expansions[match.group(0)]
+        if projection:
+            projection.edit(match.start(), match.end(), expansion)
         start = output_length
         parts.append(expansion)
         output_length += len(expansion)
@@ -672,7 +675,10 @@ def process_markdown_links(
     result, expansion_ranges = _restore_expansions_with_ranges(
         result,
         protected_expansions,
+        projection,
     )
+    if projection:
+        projection.finish(result)
 
     if expansion_ranges and _boundary_rescan_remaining > 0:
         boundary_points = {point for expansion_range in expansion_ranges for point in expansion_range}
@@ -734,6 +740,9 @@ def process_markdown_links(
             shifted_points.update((start, start + len(replacement)))
             boundary_points = shifted_points
             result = result[:start] + replacement + result[end:]
+            if projection:
+                projection.edit(start, end, replacement)
+                projection.finish(result)
 
     logger.info("process_markdown_links complete")
     return front_matter + result

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from docwen_core.models.semantic_document import SemanticGeneratedSource, SemanticMarkdownSource
@@ -22,7 +22,11 @@ class Run:
 class MarkdownProjection:
     """Positions are always in the previous stage until finish() validates the new text."""
 
-    def __init__(self, text: str, input_id: str, sha256: str, base: int = 0):
+    def __init__(
+        self, text: str, input_id: str, sha256: str, base: int = 0, *, check: Callable[[], None] | None = None
+    ):
+        self.check = check
+        self._operations = 0
         self.input_id = input_id
         self.sha256 = sha256
         self.text = text
@@ -32,7 +36,13 @@ class MarkdownProjection:
         self.current_link: SemanticMarkdownSource | SemanticGeneratedSource | None = None
         self.definitions: dict[str, tuple[int, int]] = {}
 
+    def poll(self) -> None:
+        self._operations += 1
+        if self.check and self._operations % 256 == 0:
+            self.check()
+
     def slice(self, start: int, end: int) -> Iterator[Run]:
+        self.poll()
         if not 0 <= start <= end <= len(self.text):
             raise ValueError("Markdown projection outside source")
         i = bisect_right(self.ends, start)
@@ -46,6 +56,18 @@ class MarkdownProjection:
                 yield Run(stop - start, run.start, run.end)
             i += 1
             start = stop
+
+    def view(self, start: int, end: int) -> MarkdownProjection:
+        """A child parser owns a contiguous slice and a shared definition scope."""
+        child = MarkdownProjection("", self.input_id, self.sha256, check=self.check)
+        child.text = self.text[start:end]
+        child.definitions = self.definitions
+        child.runs = list(self.slice(start, end))
+        pos = 0
+        for run in child.runs:
+            pos += run.length
+            child.ends.append(pos)
+        return child
 
     def origin(
         self, start: int, end: int, reference: str | None = None
@@ -90,6 +112,8 @@ class MarkdownProjection:
     def project_link(self, start: int, end: int, value: str, label_start: int, label: str) -> None:
         """Preserve copied labels separately from projected delimiters and destination."""
         offset = 1 if value.startswith("[" + label + "](") else 0
+        if value.startswith("[[") and value.endswith("|" + label + "]]"):
+            offset = len(value) - len(label) - 2
         if label and (offset or value == label):
             self.edit(start, label_start, value[:offset])
             self.edit(label_start + len(label), end, value[offset + len(label) :])
@@ -118,6 +142,7 @@ class MarkdownProjection:
 
         cursor = 0
         for start, end, value, insert in self._edits:
+            self.poll()
             if not result.startswith(self.text[cursor:start], pos):
                 raise ValueError("Untracked Markdown prefix")
             for run in self.slice(cursor, start):

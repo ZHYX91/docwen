@@ -104,7 +104,7 @@ class MarkdownContent:
             token["children"] = [self._block(child) for child in node.blocks]
         elif isinstance(node, SemanticRaw):
             token["raw"] = node.value
-        elif isinstance(node, SemanticTable):
+        else:
             headers, columns = derive_table_header_shape(node)
             anchors = []
             for cell in node.cells:
@@ -151,7 +151,7 @@ def freeze_markdown(
         props = {
             k: v
             for k, v in token.items()
-            if k not in {"children", "raw", "text", "_document_semantics_table", "_markdown_source"}
+            if k not in {"children", "raw", "text", "_document_semantics_table", "_markdown_source", "_text_projection"}
         }
         attrs = dict(props.get("attrs", {}))
         if isinstance(node, SemanticLink) and attrs.get("url") != node.target:
@@ -219,34 +219,48 @@ def freeze_markdown(
         children = t.get("children", [])
         attrs = t.get("attrs", {})
         node: SemanticBlock
+        source = t.get("_markdown_source")
         if kind == "list":
             items = tuple(
-                remember(SemanticListItem(tuple(block(c, level + 1) for c in item.get("children", []))), item)
+                remember(
+                    SemanticListItem(
+                        tuple(block(c, level + 1) for c in item.get("children", [])),
+                        source=item.get("_markdown_source"),
+                    ),
+                    item,
+                )
                 for item in children
             )
-            node = SemanticList(items, bool(attrs.get("ordered")), int(attrs.get("start", 1) or 0), level)
+            node = SemanticList(
+                items, bool(attrs.get("ordered")), int(attrs.get("start", 1) or 0), level, source=source
+            )
         elif kind == "block_quote":
-            node = SemanticQuote(tuple(block(c, level) for c in children))
+            node = SemanticQuote(tuple(block(c, level) for c in children), source=source)
         elif kind == "table":
             meta = t["_document_semantics_table"]
             cells = tuple(
                 SemanticTableCell(
                     cell["row"],
                     cell["column"],
-                    (SemanticParagraph(tuple(inline(c) for c in cell["children"])),),
+                    (
+                        SemanticParagraph(
+                            tuple(inline(c) for c in cell["children"]), source=cell.get("_markdown_source")
+                        ),
+                    ),
                     cell["role"],
                     cell["row_span"],
                     cell["column_span"],
+                    source=cell.get("_markdown_source"),
                 )
                 for cell in meta["anchors"]
             )
-            node = SemanticTable(meta["row_count"], meta["column_count"], cells, meta["repeat_header"])
+            node = SemanticTable(meta["row_count"], meta["column_count"], cells, meta["repeat_header"], source=source)
         elif kind in {"paragraph", "heading", "block_text"} or "children" in t:
             node = SemanticParagraph(
-                tuple(inline(c) for c in children), attrs.get("level") if kind == "heading" else None
+                tuple(inline(c) for c in children), attrs.get("level") if kind == "heading" else None, source=source
             )
         else:
-            node = SemanticRaw(t.get("raw", t.get("text", "")), kind)
+            node = SemanticRaw(t.get("raw", t.get("text", "")), kind, source=source)
         return remember(node, t)
 
     document = SemanticDocument(tuple(block(node, 0) for node in nodes))

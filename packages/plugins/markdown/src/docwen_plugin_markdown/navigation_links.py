@@ -151,7 +151,9 @@ class DocxNavigationLinks:
                         title, _, marker = final.get("raw", "").rpartition(" ")
                         if marker in self._heading_markers:
                             if title:
-                                final["raw"] = title
+                                from docwen_plugin_markdown.parsed_sources import sliced_text
+
+                                children[-1] = sliced_text(final, 0, len(title))
                             else:
                                 children.pop()
                             if children:
@@ -167,7 +169,7 @@ class DocxNavigationLinks:
         origin = self.projection.current_link if self.projection else None
         if not target.startswith("#"):
             destination = encode_markdown_angle_destination(target)
-            if not origin and (syntax != "markdown" or "![" not in original):
+            if syntax != "markdown" or "![" not in original:
                 return f"[{label}](<{destination}>)"
             # Carry the wrapper through image materialization without modifying its URL.
             token = f"{self.prefix}source{len(self._external_source)}"
@@ -178,14 +180,25 @@ class DocxNavigationLinks:
         mode = self.config.wiki_hyperlink_fallback if syntax == "wiki" else self.config.markdown_hyperlink_fallback
         visible = plain_link_label(label)
         fallback = target if mode == "extract_address" else visible if mode == "extract_text" else original
+        token = self._anchor(target, mode, fallback, original, origin)
+        return f"[{label}](<{token}>)"
+
+    def _anchor(
+        self,
+        target: str,
+        mode: str,
+        fallback: str,
+        original: str,
+        origin: SemanticMarkdownSource | SemanticGeneratedSource | None,
+    ) -> str:
         token = self.prefix + str(len(self.links))
         if origin:
             self.origins[token] = origin
         self.links[token] = _NavigationLink(self._segment, unquote(target[1:]), mode, fallback, original)
         self.hints[token] = target
-        return f"[{label}](<{token}>)"
+        return token
 
-    def attach_sources(self, nodes: list[dict[str, Any]]) -> None:
+    def attach_sources(self, nodes: list[dict[str, Any]], authored: str) -> None:
         """Recover occurrence identity before freezing, including links inside notes."""
         for node in nodes:
             if node.get("type") == "link":
@@ -193,10 +206,17 @@ class DocxNavigationLinks:
                 source = self.origins.get(attrs.get("url")) or self.origins.get(attrs.get("title"))
                 if source:
                     node["_markdown_source"] = source
-                    title = attrs.get("title")
-                    if title in self._external_source and "![" not in self._external_source[title]:
-                        attrs.pop("title")
-            self.attach_sources(node.get("children", []))
+                elif node.get("ref") and self.config.non_embed_markdown_mode == "hyperlink":
+                    # Plain, collapsed and shortcut references are owned by Mistune.
+                    # Bind their actual occurrence after it has selected a definition.
+                    target = attrs.get("url", "")
+                    origin = node.get("_markdown_source")
+                    if target.startswith("#") and isinstance(origin, SemanticMarkdownSource):
+                        original = authored[origin.start : origin.end]
+                        mode = self.config.markdown_hyperlink_fallback
+                        fallback = target if mode == "extract_address" else original
+                        attrs["url"] = self._anchor(target, mode, fallback, original, origin)
+            self.attach_sources(node.get("children", []), authored)
 
     @property
     def unresolved_count(self) -> int:

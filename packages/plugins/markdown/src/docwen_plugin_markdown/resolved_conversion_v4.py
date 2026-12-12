@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from docwen_core.markdown_projection import MarkdownProjection
 from docwen_core.models.resolved_numbering import (
     NUMBERING_EXPORT_PLAN_MEDIA_TYPE,
     RESOLVED_DOCUMENT_MEDIA_TYPE,
@@ -152,6 +153,8 @@ def load_resolved_v4_inputs(workspace: Any) -> PreparedResolvedInputsV4:
 def compose_resolved_v4_markdown(
     prepared: PreparedResolvedInputsV4,
     resources: ResolvedResourceBinding,
+    *,
+    projection: MarkdownProjection | None = None,
 ) -> ProjectedResolvedMarkdownV4:
     """Compose markers and private resource paths in original coordinates."""
 
@@ -209,6 +212,10 @@ def compose_resolved_v4_markdown(
     )
     _prove_edit_family(source, edits)
     markdown = _apply_edits(source, edits)
+    if projection:
+        for item in edits:
+            projection.edit(item.source_start, item.source_end, item.replacement)
+        projection.finish(markdown)
     expected_urls = tuple(resources.path_for(item.resource_id).absolute().as_posix() for item in occurrences)
     return ProjectedResolvedMarkdownV4(
         markdown,

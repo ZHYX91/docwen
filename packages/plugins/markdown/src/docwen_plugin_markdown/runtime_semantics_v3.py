@@ -511,6 +511,8 @@ def _restore_children(
     *,
     semantic_schema: str,
 ) -> list[dict[str, Any]]:
+    from docwen_plugin_markdown.parsed_sources import sliced_text
+
     output: list[dict[str, Any]] = []
     for child in children:
         restored = _restore_node(child, markers, semantic_schema=semantic_schema)
@@ -524,12 +526,16 @@ def _restore_children(
             match = _next_marker(text, cursor, markers)
             if match is None:
                 if cursor < len(text):
-                    output.append({"type": "text", key: text[cursor:]})
+                    output.append(sliced_text(restored, cursor))
                 break
             marker_start, marker = match
             if marker_start > cursor:
-                output.append({"type": "text", key: text[cursor:marker_start]})
-            output.append(_marker_ast_node(marker, semantic_schema=semantic_schema))
+                output.append(sliced_text(restored, cursor, marker_start))
+            owner = sliced_text(restored, marker_start, marker_start + len(marker.marker))
+            item = _marker_ast_node(marker, semantic_schema=semantic_schema)
+            if "_markdown_source" in owner:
+                item["_markdown_source"] = owner["_markdown_source"]
+            output.append(item)
             cursor = marker_start + len(marker.marker)
     return output
 
@@ -619,7 +625,11 @@ def _remove_bound_marker(children: list[dict[str, Any]], marker_index: int) -> N
     del children[marker_index]
     if marker_index > 0 and children[marker_index - 1].get("type") == "text":
         key = "raw" if "raw" in children[marker_index - 1] else "text"
-        children[marker_index - 1][key] = str(children[marker_index - 1].get(key, "")).rstrip(" \t")
+        from docwen_plugin_markdown.parsed_sources import sliced_text
+
+        children[marker_index - 1] = sliced_text(
+            children[marker_index - 1], 0, len(str(children[marker_index - 1].get(key, "")).rstrip(" \t"))
+        )
         if not children[marker_index - 1][key]:
             del children[marker_index - 1]
 

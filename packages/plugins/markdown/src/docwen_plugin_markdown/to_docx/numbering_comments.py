@@ -15,6 +15,7 @@ from docx.text.run import Run
 
 from docwen_core.docx_comments import append_docx_comment
 from docwen_core.links import markdown_heading_ranges
+from docwen_core.markdown_projection import MarkdownProjection
 from docwen_core.text.heading_numbering import marked_heading_prefix
 from docwen_plugin_markdown.renderer_inlines import serialize_inlines_to_markdown
 
@@ -68,7 +69,12 @@ class NumberingProvenance:
         return self._pattern.sub(strip, text)
 
     def prepare_source(
-        self, source: str, *, extended_headings: bool = False, structural_tables: bool = False
+        self,
+        source: str,
+        *,
+        projection: MarkdownProjection | None = None,
+        extended_headings: bool = False,
+        structural_tables: bool = False,
     ) -> tuple[str, list[NumberingPrefix], int]:
         if not self._prefixes and not self._removed_prefixes:
             return source, [], 0
@@ -95,10 +101,14 @@ class NumberingProvenance:
                 positions[position + leading] = (prefix[leading:], title)
             if removed_prefix is not None:
                 removed_positions[position] = removed_prefix
+            if projection:
+                projection.edit(match.start(), match.end(), "")
             removed += match.end() - match.start()
             cursor = match.end()
         output.append(source[cursor:])
         clean = "".join(output)
+        if projection:
+            projection.finish(clean)
         prefixes = []
         removed_starts = sorted(removed_positions)
         for heading in markdown_heading_ranges(

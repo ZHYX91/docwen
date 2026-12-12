@@ -173,3 +173,43 @@ def test_link_origins_survive_masks_repeated_urls_and_declared_aliases(tmp_path,
     assert [source[s.start : s.end] for s in captured] == [outer, wiki, normal, normal]
     assert source[captured[0].definition_start : captured[0].definition_end] == "[r]: https://example.org"
     assert captured[-1].start == len(source) - len(normal)
+
+
+def test_original_text_and_container_coordinates_after_preprocessing(tmp_path, monkeypatch):
+    from docwen_core.models.semantic_document import SemanticBreak, SemanticText
+    from docwen_plugin_markdown.renderer import MdToDocxRenderer
+
+    original = MdToDocxRenderer.render_content
+    captured = []
+
+    def record(self, content):
+        captured.extend(content.index.nodes)
+        return original(self, content)
+
+    monkeypatch.setattr(MdToDocxRenderer, "render_content", record)
+    parts = [
+        "\ufeff---\r\ntitle: ignored\r\n---\r\n# First {#first}\r\n\r\n> - 😀 **same**\\*\r\n>   [same](#first)\r\n> - same",
+        "| A | B |\n|---|---|\n| same | a\\|b |\n\n[same][ref]\n\n[ref]: https://example.org",
+    ]
+    source = "\n\n".join(parts)
+    result = _convert(tmp_path, _template(), parts, [])
+    assert result.success, result.error
+
+    def raw(node):
+        span = node.source
+        assert isinstance(span, SemanticMarkdownSource), node
+        assert span.sha256 == sha256(source.encode()).hexdigest()
+        return source[span.start : span.end]
+
+    text = [n for n in captured if isinstance(n, SemanticText)]
+    assert [raw(n) for n in text if n.value == "same"] == ["same"] * 5
+    assert (
+        len({n.source.start for n in text if n.value == "same" and isinstance(n.source, SemanticMarkdownSource)}) == 5
+    )
+    assert [raw(n) for n in text if n.value == "*"] == [r"\*"]
+    assert [raw(n) for n in text if n.value == "|"] == [r"\|"]
+    assert [raw(n) for n in captured if isinstance(n, SemanticBreak)] == ["\r\n"]
+    assert [raw(n) for n in captured if isinstance(n, SemanticTableCell)] == ["A", "B", "same", r"a\|b"]
+    assert [raw(n) for n in captured if isinstance(n, SemanticListItem)][1].startswith("- same")
+    assert [raw(n) for n in captured if isinstance(n, SemanticLink)] == ["[same](#first)", "[same][ref]"]
+    assert [raw(n) for n in text if n.value == "First"] == ["First"]

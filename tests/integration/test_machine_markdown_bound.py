@@ -451,9 +451,9 @@ def test_local_and_literal_embeds_and_comments_do_not_resolve_hidden_paths(machi
     document = Document(str(machine.execute(staging, machine.plan(staging, [source], options), DOCX_MEDIA)))
     assert not document.inline_shapes
     assert "![[#Section]] ![[#^id]] ![[Note]]" in [p.text for p in document.paragraphs]
-    assert [d["range"] for d in machine.diagnostics if d["code"] == "docwen.markdown.embed.literal"][-1] == requests[0][
-        "range"
-    ]
+    ranges = [d["range"] for d in machine.diagnostics if d["code"] == "docwen.markdown.embed.literal"]
+    assert [text[item["start"] : item["end"]] for item in ranges] == ["![[#Section]]", "![[#^id]]", "![[Note]]"]
+    assert ranges[-1] == requests[0]["range"]
 
 
 def test_wiki_image_and_resolved_anchor_retain_clickable_images(machine, tmp_path):
@@ -666,3 +666,23 @@ def test_circular_heading_fallback_explains_how_to_break_the_cycle(machine, tmp_
     error = machine.plan(tmp_path / "cycle", [source], options, reject=True)
     assert error["code"] == "markdown_heading_dependency_ambiguous", error
     assert "explicit heading ID" in error["message"]
+
+
+def test_same_reference_in_other_segment_diagnoses_occurrence_and_local_definition(machine, tmp_path):
+    first = "# One\n\n[text][r]\n\n[r]: #one"
+    second = "> 😀 [text][r] [r][] [r]\r\n\r\n[r]: #one"
+    source, options, requests = _analyze(machine, tmp_path, first, second)
+    assert requests == []
+    staging = tmp_path / "bound"
+    path = machine.execute(staging, machine.plan(staging, [source], options), DOCX_MEDIA)
+    doc = Document(str(path))
+    assert len(doc.element.xpath(".//w:hyperlink[@w:anchor]")) == 1
+    text = first + "\n\n" + second
+    warnings = [d for d in machine.diagnostics if d["code"] == "docwen.markdown.navigation.unresolved"]
+    assert len(warnings) == 3
+    position = len(first) + 2 + len("> 😀 ")
+    for warning, token in zip(warnings, ["[text][r]", "[r][]", "[r]"], strict=True):
+        assert warning["source"] == options["resource_bindings"]["source"]
+        assert warning["range"] == {"start": position, "end": position + len(token)}
+        assert warning["related_ranges"] == [{"start": len(text) - len("[r]: #one"), "end": len(text)}]
+        position += len(token) + 1

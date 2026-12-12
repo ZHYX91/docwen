@@ -507,6 +507,7 @@ def _table_anchor_cells(
                     header_columns=header_columns,
                 ),
                 "children": cell.get("children", []),
+                **({"_markdown_source": cell["_markdown_source"]} if "_markdown_source" in cell else {}),
             }
         )
     return anchors, invalid, role_crossing

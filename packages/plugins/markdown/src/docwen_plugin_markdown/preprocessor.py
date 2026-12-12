@@ -19,6 +19,7 @@ from docwen_core.links import (
     split_markdown_block_segments,
     split_markdown_inline_segments,
 )
+from docwen_core.markdown_projection import MarkdownProjection
 from docwen_core.models.semantic_document import SemanticMarkdownSource
 
 # ── Wiki link patterns ───────────────────────────────────────────────────
@@ -35,7 +36,7 @@ def _image_placeholder_re(image_scope: str | None) -> re.Pattern[str]:
 
 def _rewrite_non_code_markdown(
     text: str,
-    rewrite: Callable[[str], str],
+    rewrite: Callable[[str, int], str],
     *,
     extended_headings: bool = False,
     structural_tables: bool = False,
@@ -48,23 +49,27 @@ def _rewrite_non_code_markdown(
     enter any protected atom.
     """
 
+    offset = 0
     result: list[str] = []
     for block_text, is_literal_block in split_markdown_block_segments(
         text, extended_headings=extended_headings, include_front_matter=False
     ):
         if is_literal_block:
             result.append(block_text)
+            offset += len(block_text)
             continue
         for inline_text, is_protected_atom in split_markdown_inline_segments(
             block_text, extended_headings=extended_headings, structural_tables=structural_tables
         ):
-            result.append(inline_text if is_protected_atom else rewrite(inline_text))
+            result.append(inline_text if is_protected_atom else rewrite(inline_text, offset))
+            offset += len(inline_text)
     return "".join(result)
 
 
 def materialize_image_placeholders(
     md_body: str,
     *,
+    projection: MarkdownProjection | None = None,
     image_scope: str | None = None,
     image_sources: Mapping[str, tuple[str, str]] | None = None,
     extended_headings: bool = False,
@@ -87,18 +92,22 @@ def materialize_image_placeholders(
 
     placeholder_re = _image_placeholder_re(image_scope)
     source_re = re.compile(re.escape(source_marker) + r"[0-9]+\}\}") if image_sources else None
-    return _rewrite_non_code_markdown(
+    result = _rewrite_non_code_markdown(
         md_body,
-        lambda text: _replace_image_placeholders(
+        lambda text, offset: _replace_image_placeholders(
             text,
             placeholder_re,
             decode_path=image_scope is not None,
             source_re=source_re,
+            offset=offset,
+            projection=projection,
             image_sources=image_sources,
         ),
         extended_headings=extended_headings,
         structural_tables=structural_tables,
     )
+
+    return projection.finish(result) if projection else result
 
 
 def _replace_image_placeholders(
@@ -107,6 +116,8 @@ def _replace_image_placeholders(
     *,
     decode_path: bool = False,
     source_re: re.Pattern[str] | None = None,
+    offset: int = 0,
+    projection: MarkdownProjection | None = None,
     image_sources: Mapping[str, tuple[str, str]] | None = None,
 ) -> str:
     def replace(match: re.Match[str], source_token: str = "") -> str:
@@ -142,9 +153,14 @@ def _replace_image_placeholders(
         placeholder = placeholder_re.fullmatch(source[1])
         return token if placeholder is None else replace(placeholder, token)
 
-    if source_re is not None:
-        text = source_re.sub(replace_source, text)
-    return placeholder_re.sub(replace, text)
+    def emit(match: re.Match[str]) -> str:
+        result = replace_source(match) if source_re and source_re.fullmatch(match.group()) else replace(match)
+        if projection:
+            projection.edit(offset + match.start(), offset + match.end(), result)
+        return result
+
+    pattern = re.compile(placeholder_re.pattern + "|" + source_re.pattern) if source_re else placeholder_re
+    return pattern.sub(emit, text)
 
 
 def restore_authored_image_nodes(

@@ -23,6 +23,7 @@ import lxml.etree as etree
 from docwen_core.docx_xml import parse_word_xml_int as parse_word_note_id
 from docwen_core.file_io import replace_authorized_file
 from docwen_core.links import is_markdown_source_escaped, split_markdown_block_segments
+from docwen_core.markdown_projection import MarkdownProjection
 from docwen_core.tempfiles import TemporaryDirectory
 from docwen_plugin_markdown.literal_source_spans import literal_source_spans
 
@@ -113,6 +114,8 @@ def _rewrite_reference_segments(
     internal_keys: dict[tuple[str, str], str],
     *,
     scan_text: str | None = None,
+    projection: MarkdownProjection | None = None,
+    offset: int = 0,
     typed_endnotes: bool = True,
 ) -> str:
     """Rewrite note references using a same-length protected projection."""
@@ -126,6 +129,8 @@ def _rewrite_reference_segments(
         output.append(text[cursor : match.start()])
         kind, normalized_id, _spelling = _note_identity(match.group("label"), typed_endnotes=typed_endnotes)
         output.append(f"[^{internal_keys[(kind, normalized_id)]}]")
+        if projection:
+            projection.edit(offset + match.start(), offset + match.end(), output[-1])
         cursor = match.end()
     output.append(text[cursor:])
     return "".join(output)
@@ -137,6 +142,7 @@ def normalize_note_syntax(
     typed_endnotes: bool = True,
     segment_id: str = "",
     unused_ranges: list[tuple[int, int]] | None = None,
+    projection: MarkdownProjection | None = None,
     continuation_ranges: list[tuple[int, int]] | None = None,
 ) -> str:
     """Validate and normalize the frozen Obsidian note syntax for Mistune.
@@ -283,6 +289,7 @@ def normalize_note_syntax(
             endnote_index += 1
             internal_keys[identity] = f"{_INTERNAL_ENDNOTE_PREFIX_UC}{namespace}{endnote_index}"
 
+    offset = 0
     rewritten: list[str] = []
     for index, line in enumerate(lines):
         newline = line[len(line.rstrip("\r\n")) :]
@@ -292,26 +299,36 @@ def normalize_note_syntax(
             assert match is not None
             kind, normalized_id, _spelling = _note_identity(definition_labels[index], typed_endnotes=typed_endnotes)
             start, end = match.span("label")
+            if projection:
+                projection.edit(offset + start, offset + end, internal_keys[(kind, normalized_id)])
             text = text[:start] + internal_keys[(kind, normalized_id)] + text[end:]
         elif index in continuation_leads and text.strip():
             lead_length = continuation_leads[index]
             lead = text[:lead_length]
             remainder = text[lead_length:]
             if remainder.startswith("\t"):
+                if projection:
+                    projection.edit(offset + lead_length, offset + lead_length + 1, "    ")
                 text = lead + "    " + remainder[1:]
             else:
                 spaces = len(remainder) - len(remainder.lstrip(" "))
                 if 2 <= spaces < 4:
+                    if projection:
+                        projection.edit(offset + lead_length, offset + lead_length + spaces, "    ")
                     text = lead + "    " + remainder[spaces:]
         elif index not in fenced_lines:
             text = _rewrite_reference_segments(
                 text,
                 internal_keys,
+                projection=projection,
+                offset=offset,
                 scan_text=protected_lines[index].rstrip("\r\n"),
                 typed_endnotes=typed_endnotes,
             )
         rewritten.append(text + newline)
-    return "".join(rewritten)
+        offset += len(line)
+    result = "".join(rewritten)
+    return projection.finish(result) if projection else result
 
 
 # ── Note extraction ─────────────────────────────────────────────────────

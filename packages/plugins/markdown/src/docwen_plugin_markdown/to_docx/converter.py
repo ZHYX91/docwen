@@ -786,7 +786,9 @@ def _parse_segments(
             base = segment.range.start if segment else 0
             original = authored_content[base : segment.range.end] if segment else authored_content
             identity = semantic_v3_plan.analysis.projection["source"]
-            projection = MarkdownProjection(original, identity["input_id"], identity["sha256"], base)
+            projection = MarkdownProjection(
+                original, identity["input_id"], identity["sha256"], base, check=cancellable.check
+            )
             previous = 0
             for start, end, delta in semantic_v3_plan.edits:
                 projection.edit(start, end, semantic_v3_plan.shielded_source[start + previous : end + delta])
@@ -907,6 +909,7 @@ def _parse_segments(
             }
         md_body = materialize_image_placeholders(
             md_body,
+            projection=projection,
             image_scope=image_scope,
             image_sources=image_sources,
             extended_headings=extensions.extended_headings,
@@ -920,6 +923,7 @@ def _parse_segments(
             cancellable.check()
             md_body = normalize_note_syntax(
                 md_body,
+                projection=projection,
                 typed_endnotes=extensions.typed_endnotes,
                 segment_id=segment.id if segment and bound and len(bound.source.segments) > 1 else "",
             )
@@ -934,15 +938,16 @@ def _parse_segments(
         cancellable.check()
         md_body, numbering_prefixes, segment_comments = numbering_provenance.prepare_source(
             md_body,
+            projection=projection,
             extended_headings=extensions.extended_headings,
             structural_tables=extensions.structural_tables,
         )
         if numbering_comments:
             unanchored_number_comments += segment_comments
         raw_ast = parse_markdown_text(
-            md_body, auto_link_bare_url=False, extensions=extensions, consume_initial_bom=False
+            md_body, auto_link_bare_url=False, extensions=extensions, consume_initial_bom=False, projection=projection
         )
-        navigation_links.attach_sources(raw_ast)
+        navigation_links.attach_sources(raw_ast, authored_content)
         restore_authored_image_nodes(raw_ast, image_sources, origins=origins)
         unanchored_number_comments += annotate_numbering_prefixes(
             raw_ast,
@@ -1642,10 +1647,11 @@ class MdToDocxConverter:
                 deferred_note_references=deferred_note_references,
             )
 
+            located: list[ConversionDiagnostic] = []
             if bound:
                 for reason, span in bound.omitted:
                     navigation = reason == "navigation"
-                    diagnostics.append(
+                    located.append(
                         ConversionDiagnostic(
                             level="warning",
                             code="docwen.markdown.navigation.unresolved"
@@ -1673,10 +1679,10 @@ class MdToDocxConverter:
                                     range=request.range,
                                 )
                             )
-            for origin in sorted(
-                (item for item in navigation_links.unresolved.values() if item), key=lambda item: item.start
-            ):
-                diagnostics.append(
+            for origin in navigation_links.unresolved.values():
+                if origin is None:
+                    continue
+                located.append(
                     ConversionDiagnostic(
                         level="warning",
                         code="docwen.markdown.navigation.unresolved",
@@ -1684,8 +1690,12 @@ class MdToDocxConverter:
                         evidence_schema=DIAGNOSTIC_EVIDENCE_SCHEMA,
                         source=DiagnosticSource(origin.input_id, origin.sha256),
                         range=DiagnosticRange(origin.start, origin.end),
+                        related_ranges=(DiagnosticRange(origin.definition_start, origin.definition_end),)
+                        if origin.definition_start is not None and origin.definition_end is not None
+                        else (),
                     )
                 )
+            diagnostics.extend(sorted(located, key=lambda item: item.range.start if item.range else 0))
             if None in navigation_links.unresolved.values():
                 diagnostics.append(
                     ConversionDiagnostic(

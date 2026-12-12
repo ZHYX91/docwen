@@ -291,7 +291,15 @@ def _render_resolved_v4_docx(
     state["resource_root"] = proposed_resource_root
     resource_root = proposed_resource_root
     resources = bind_resolved_document_resources(prepared.port.document, proposed_resource_root)
-    projection = compose_resolved_v4_markdown(prepared, resources)
+    from docwen_core.markdown_projection import MarkdownProjection
+
+    origins_map = MarkdownProjection(
+        prepared.port.document.authored_markdown,
+        "neutral_document",
+        prepared.port.source_sha256,
+        check=context.cancellation.check,
+    )
+    projection = compose_resolved_v4_markdown(prepared, resources, projection=origins_map)
 
     context.progress.report_progress(15.0, "Extracting YAML front matter")
     yaml_dict, md_body = extract_yaml_front_matter(projection.markdown.removeprefix("\ufeff"))
@@ -299,7 +307,9 @@ def _render_resolved_v4_docx(
     # Markdown inside that envelope still obeys the same frozen note syntax as
     # the source-file route.  Normalize only the request-local parser
     # projection so canonical endnotes retain their domain through Mistune.
-    md_body = normalize_note_syntax(md_body, typed_endnotes=extensions.typed_endnotes)
+    origins_map.edit(0, len(origins_map.text) - len(md_body), "")
+    origins_map.finish(md_body)
+    md_body = normalize_note_syntax(md_body, typed_endnotes=extensions.typed_endnotes, projection=origins_map)
 
     context.progress.report_progress(25.0, "Parsing authenticated Markdown projection")
     # Resolved heading/caption records are explicit semantic input, not inferred Markdown syntax.
@@ -308,6 +318,7 @@ def _render_resolved_v4_docx(
         auto_link_bare_url=False,
         extensions=replace(extensions, extended_headings=True),
         consume_initial_bom=False,
+        projection=origins_map,
     )
     raw_ast = apply_resolved_source_carriers_v4(raw_ast, projection.source_carrier_plan)
     raw_ast = apply_resolved_runtime_v4(raw_ast, projection.runtime_plan)

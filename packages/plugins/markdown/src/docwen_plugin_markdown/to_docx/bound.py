@@ -221,7 +221,18 @@ class BoundMarkdown:
             emit_until(span.start)
             pieces.append(replacement)
             if projection:
-                projection.edit(span.start, span.end, replacement)
+                if binding.href and local.start >= front_end:
+                    # A copied alias is still authored text, even though the URL
+                    # is now a private handle. Do not assign the whole link to it.
+                    alias_text = token[2:-2].partition("|")[2]
+                    alias_start = (
+                        span.end - 2 - len(alias_text.lstrip())
+                        if alias_text.strip()
+                        else span.start + item.target_range.start - item.range.start
+                    )
+                    projection.project_link(span.start, span.end, replacement, alias_start, alias)
+                else:
+                    projection.edit(span.start, span.end, replacement)
             cursor = span.end
         emit_until(len(text))
         result = "".join(pieces)

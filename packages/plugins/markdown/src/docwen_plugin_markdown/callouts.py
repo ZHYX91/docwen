@@ -14,6 +14,14 @@ from docwen_core.docx_comments import append_docx_comment
 _HEADER = re.compile(r"^\[!([^\s\[\]]+)\]([+-]?)(?:[ \t]+([^\n]*))?(?:\n|$)")
 
 
+def _section(first: dict[str, Any], text: str, start: int, stop: int):
+    section_node = {**first, "text": text}
+    if view := first.get("_inline_view"):
+        section_node["_inline_view"] = view.view(start, stop)
+        section_node["_markdown_source"] = view.origin(start, stop)
+    return section_node
+
+
 def plugin_callout_headers(markdown: Any) -> None:
     """Recognize source headers before inline parsing loses escape identity."""
 
@@ -37,10 +45,11 @@ def plugin_callout_headers(markdown: Any) -> None:
             title = (header[3] or "").strip()
             body = source[header.end() :]
             replacement = []
+
             if title:
-                replacement.append({**first, "text": title + "\n"})
+                replacement.append(_section(first, title + "\n", header.start(3), header.end(3)))
             if body:
-                replacement.append({**first, "text": body})
+                replacement.append(_section(first, body, header.end(), len(source)))
             if not replacement and len(children) == 1:
                 replacement.append({**first, "text": ""})
             children[:1] = replacement

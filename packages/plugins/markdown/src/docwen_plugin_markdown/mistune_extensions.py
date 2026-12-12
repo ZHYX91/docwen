@@ -44,6 +44,7 @@ from docwen_core.links import (
 )
 from docwen_core.markdown_extensions import MarkdownExtensions
 from docwen_core.markdown_math import DISPLAY_MATH_START, match_formula
+from docwen_core.markdown_projection import MarkdownProjection
 from docwen_plugin_markdown.callouts import plugin_callout_headers
 
 _EXTENDED_ATX_HEADING_TRIM = re.compile(r"(\s+|^)#+\s*$")
@@ -410,7 +411,10 @@ def plugin_source_breaks(md: mistune.Markdown) -> None:
 
 
 def create_extended_markdown(
-    *, auto_link_bare_url: bool = False, extensions: MarkdownExtensions | None = None
+    *,
+    auto_link_bare_url: bool = False,
+    extensions: MarkdownExtensions | None = None,
+    projection: MarkdownProjection | None = None,
 ) -> mistune.Markdown:
     """Create a mistune Markdown instance with the requested plugins.
 
@@ -449,6 +453,10 @@ def create_extended_markdown(
     if auto_link_bare_url:
         plugins.append("url")
 
+    if projection:
+        from docwen_plugin_markdown.parsed_sources import source_parser
+
+        return source_parser(plugins, projection)
     return mistune.create_markdown(
         renderer="ast",
         plugins=plugins,
@@ -466,6 +474,7 @@ def parse_markdown_text(
     auto_link_bare_url: bool = False,
     extensions: MarkdownExtensions | None = None,
     consume_initial_bom: bool = True,
+    projection: MarkdownProjection | None = None,
 ) -> list[dict[str, Any]]:
     """Parse Markdown text into an AST using the extended mistune parser.
 
@@ -478,7 +487,12 @@ def parse_markdown_text(
     Returns:
         A list of token dicts from mistune's AST renderer.
     """
-    parser = create_extended_markdown(auto_link_bare_url=auto_link_bare_url, extensions=extensions)
+    if projection and consume_initial_bom and content.startswith("\ufeff"):
+        projection.edit(0, 1, "")
+        projection.finish(content[1:])
+    parser = create_extended_markdown(
+        auto_link_bare_url=auto_link_bare_url, extensions=extensions, projection=projection
+    )
     # Source ownership and numbering keep exact authored coordinates.  Only a
     # complete document can authorize consuming an initial encoding signature;
     # a fragment's leading U+FEFF is ordinary content.
