@@ -8,11 +8,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
 
 from docwen_core.docx_parsing.document_semantics import extract_semantic_table_metadata
 from docwen_core.docx_parsing.format_features import detect_paragraph_style_type
 from docwen_core.docx_parsing.list_processing import detect_list_item
+from docwen_core.docx_parsing.style_properties import resolve_run_formatting
 from docwen_core.docx_parsing.table_extraction import docx_table_layout
 from docwen_core.models.semantic_document import (
     SemanticBlock,
@@ -46,21 +49,104 @@ def block_children(elements: Iterable[Any]) -> Iterator[Any]:
             yield element
 
 
-def visible_pictures(element: Any) -> Iterator[Any]:
-    """Resolve alternate representations before extraction; textboxes have a separate owner."""
-    if element.tag in (qn("a:blip"), "{urn:schemas-microsoft-com:vml}imagedata"):
+_BOX = qn("w:txbxContent")
+_UNSUPPORTED_EMBEDS = (qn("w:altChunk"), qn("w:object"))
+_PICTURES = (qn("a:blip"), "{urn:schemas-microsoft-com:vml}imagedata")
+
+
+def _shape_payload(element: Any, paragraph: Any = None) -> Iterator[Any]:
+    """Resolve one representation before assigning pictures to their paragraph."""
+    if element.tag in _PICTURES:
         yield element
-    elif element.tag == qn("w:txbxContent"):
+    elif element.tag == _BOX:
+        if any(
+            child.tag in _PICTURES
+            or child.tag in _UNSUPPORTED_EMBEDS
+            or child.tag in (qn("w:t"), qn("w:tbl"), qn("m:oMath"))
+            for child in element.iter()
+        ):
+            yield element
+    elif element.tag in (qn("w:del"), qn("w:moveFrom")) or (
+        element.tag == qn("w:r") and paragraph is not None and resolve_run_formatting(element, paragraph).hidden
+    ):
         return
-    elif element.tag.endswith("}AlternateContent"):
+    elif element.tag == "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent":
         for branch in element:
-            nodes = tuple(visible_pictures(branch))
+            nodes = tuple(_shape_payload(branch, paragraph))
             if nodes:
                 yield from nodes
                 return
     else:
         for child in element:
-            yield from visible_pictures(child)
+            yield from _shape_payload(child, paragraph)
+
+
+def visible_pictures(element: Any) -> Iterator[Any]:
+    if element.tag == qn("w:sdt"):
+        yield element
+    else:
+        yield from (node for node in _shape_payload(element) if node.tag in _PICTURES)
+
+
+class DocxFlow:
+    """Project floating boxes after their anchor, retaining part-local relationships."""
+
+    def __init__(self, doc: Any, diagnostics: list[tuple[str, str, str]]):
+        self.doc = doc
+        self.diagnostics = diagnostics
+        self.parts = {doc.element: str(doc.part.partname)}
+        self.paragraphs: dict[int, Any] = {}
+        self._bind(doc.element.body, doc)
+
+    def _bind(self, root: Any, owner: Any) -> None:
+        for node in root.iter(qn("w:p")):
+            self.paragraphs[id(node)] = Paragraph(node, owner)
+
+    def _boxes(self, node: Any) -> Iterator[Any]:
+        if node.find(".//" + _BOX) is None:
+            return
+        para = self.paragraphs[id(node)]
+        for box in _shape_payload(node, para):
+            if box.tag != _BOX:
+                continue
+            tree = box.getroottree()
+            location = f"{para.part.partname}:{tree.getpath(box)}"
+            self.diagnostics.append(
+                ("DOCX-TEXTBOX-LAYOUT", "Floating textbox projected in reading order without page layout.", location)
+            )
+            for embed in box.iter(*_UNSUPPORTED_EMBEDS):
+                if next(embed.iterancestors(_BOX)) is not box:
+                    continue
+                self.diagnostics.append(
+                    (
+                        "DOCX-TEXTBOX-UNSUPPORTED",
+                        "Embedded object or alternate content in a textbox could not be projected.",
+                        f"{para.part.partname}:{tree.getpath(embed)}",
+                    )
+                )
+            yield from self.blocks(box)
+
+    def blocks(self, elements: Iterable[Any]) -> Iterator[Any]:
+        for node in block_children(elements):
+            yield node
+            if node.tag == qn("w:p"):
+                yield from self._boxes(node)
+
+    def body(self, elements: Iterable[Any]) -> Iterator[Any]:
+        yield from self.blocks(elements)
+        # Repeated page furniture has no unique anchor in a continuous document.
+        for relation in self.doc.part.rels.values():
+            if relation.is_external or relation.reltype not in (RT.HEADER, RT.FOOTER):
+                continue
+            part = relation.target_part
+            root = part.element
+            if root in self.parts or root.find(".//" + _BOX) is None:
+                continue
+            self.parts[root] = str(part.partname)
+            self._bind(root, part)
+            for node in root.iter(qn("w:p")):
+                if not any(parent.tag in (_BOX, qn("w:del"), qn("w:moveFrom")) for parent in node.iterancestors()):
+                    yield from self._boxes(node)
 
 
 def leaves(blocks: tuple[SemanticBlock, ...]) -> Iterator[SemanticParagraph | SemanticRaw | SemanticTable]:
@@ -115,8 +201,7 @@ class DocxContent:
     def __init__(
         self,
         path: str,
-        doc: Any,
-        paragraphs: dict[int, Any],
+        flow: DocxFlow,
         numbering: Any,
         converter: Any,
         picture: Callable[[Any, Any, int, SemanticDocxSource], SemanticImage],
@@ -124,14 +209,14 @@ class DocxContent:
     ):
         with Path(path).open("rb") as stream:
             self.digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        self.part_uri = str(doc.part.partname)
-        self.paragraphs = paragraphs
+        self.flow = flow
+        self.paragraphs = flow.paragraphs
         self.numbering = numbering
         self.converter = converter
         self.picture = picture
         self.check = check
         self.occurrence = 0
-        self._paths: dict[Any, tuple[int, ...]] = {doc.element: ()}
+        self._paths: dict[Any, tuple[int, ...]] = dict.fromkeys(flow.parts, ())
         self._native: dict[int, Any] = {}
         self._order = 0
         self._bookmarks: dict[str, str] = {}
@@ -150,7 +235,9 @@ class DocxContent:
                 self._paths[child] = (*prefix, position)
             ancestor = descendant
         self._order += 1
-        return SemanticDocxSource("document", self.digest, self.part_uri, self._paths[node], self._order, rel)
+        return SemanticDocxSource(
+            "document", self.digest, self.flow.parts[node.getroottree().getroot()], self._paths[node], self._order, rel
+        )
 
     def native(self, block: SemanticBlock | SemanticTableCell) -> Any:
         return self._native[id(block)]
@@ -173,7 +260,7 @@ class DocxContent:
             else:
                 blocks.append(nested)
 
-        for node in block_children(elements):
+        for node in elements:
             self.check()
             key = None
             block: SemanticBlock
@@ -293,7 +380,7 @@ class DocxContent:
                     inlines.append(SemanticBookmark(name, "start" if kind == "bookmarkStart" else "end", origin))
 
         def drawing(element: Any) -> str:
-            selected = [element] if element.tag == qn("w:sdt") else list(visible_pictures(element))
+            selected = list(visible_pictures(element))
             for item in selected:
                 rel = item.get(qn("r:embed")) or item.get(qn("r:link")) or item.get(qn("r:id"))
                 self.occurrence += 1
@@ -337,7 +424,7 @@ class DocxContent:
             elif col < metadata.header_columns:
                 role = "row_header"
             origin = self.source(cell) if cell is not None else None
-            blocks = self._blocks(cell, depth + 1) if cell is not None else ()
+            blocks = self._blocks(self.flow.blocks(cell), depth + 1) if cell is not None else ()
             item = SemanticTableCell(row, col, blocks, role, anchor.row_span, width, origin)
             self._native[id(item)] = cell
             cells.append(item)

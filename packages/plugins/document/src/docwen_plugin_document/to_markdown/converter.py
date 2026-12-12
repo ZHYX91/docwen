@@ -41,7 +41,14 @@ from docwen_core.models.semantic_document import (
 from docwen_core.text.ocr import report_ocr_outcome
 from docwen_core.text.ocr_markdown import escape_ocr_text
 from docwen_plugin_document.shared.heading_navigation import HeadingNavigationIndex
-from docwen_plugin_document.to_markdown.content_tree import DocxContent, block_children, images, leaves
+from docwen_plugin_document.to_markdown.content_tree import (
+    DocxContent,
+    DocxFlow,
+    block_children,
+    images,
+    leaves,
+    visible_pictures,
+)
 from docwen_plugin_document.to_markdown.image_ocr import ImageOcrState, primary_blocks, semantic_ocr, table_grid
 from docwen_plugin_document.to_markdown.metadata import build_yaml_header, extract_title_metadata
 
@@ -60,7 +67,6 @@ from docwen_core.docx_parsing.format_features import (
     DocxMarkdownSyntaxConfig,
 )
 from docwen_core.docx_parsing.image_extraction import ImageExtractionNames, ImageInfo, has_image_relationship
-from docwen_core.docx_parsing.textbox_extraction import extract_textbox_paragraphs
 from docwen_core.docx_resolved_numbering_recovery import (
     ResolvedNumberingV4Recovery,
     ordinary_container_list_bindings,
@@ -253,6 +259,7 @@ class DocxToMarkdownConverter:
         self._resolved_v4_recovery: ResolvedNumberingV4Recovery | None = None
         self._ordinary_container_list_bindings: frozenset[tuple[str, str]] = frozenset()
         self._resolved_v4_diagnostics: list[tuple[str, str, str]] = []
+        self._textbox_diagnostics: list[tuple[str, str, str]] = []
         self._table_role_diagnostics: list[str] = []
         self._formula_diagnostics: list[ConversionLoss] = []
         self._loss_messages: dict[str, str] = {}
@@ -308,6 +315,7 @@ class DocxToMarkdownConverter:
             ``ConversionResult`` with staging artifacts.
         """
         self._resolved_v4_diagnostics.clear()
+        self._textbox_diagnostics.clear()
         self._table_role_diagnostics.clear()
         self._formula_diagnostics.clear()
         self._loss_messages = getattr(context, "loss_messages", {})
@@ -544,7 +552,7 @@ class DocxToMarkdownConverter:
                 code=code,
                 location=location,
             )
-            for code, message, location in self._resolved_v4_diagnostics
+            for code, message, location in self._resolved_v4_diagnostics + self._textbox_diagnostics
         )
         if image_owner_resource_omitted_count:
             all_diagnostics.append(
@@ -654,24 +662,6 @@ class DocxToMarkdownConverter:
             "image_owner_resource_omitted_count": 0,
         }
 
-        # Extract textbox content (C1) BEFORE body iteration
-        textbox_paragraphs = extract_textbox_paragraphs(doc)
-        body_textboxes_by_anchor: dict[int, list[Any]] = {}
-        trailing_textbox_paragraphs: list[Any] = []
-        for textbox_paragraph in textbox_paragraphs:
-            if textbox_paragraph.source == "textbox" and textbox_paragraph.anchor_index is not None:
-                body_textboxes_by_anchor.setdefault(textbox_paragraph.anchor_index, []).append(textbox_paragraph)
-            else:
-                trailing_textbox_paragraphs.append(textbox_paragraph)
-
-        def _append_textboxes(items: list[Any]) -> None:
-            for textbox_paragraph in items:
-                textbox_text = self._render_extracted_paragraph(textbox_paragraph)
-                if textbox_text:
-                    lines.append(textbox_text)
-                    lines.append("")
-                    stats["paragraphs"] += 1
-
         # Note extractor for inline references and definitions block
         from docwen_plugin_document.shared.note_extraction import NoteExtractor
 
@@ -728,17 +718,11 @@ class DocxToMarkdownConverter:
         # Build a lookup from XML paragraph element to Paragraph object
         # so we can use python-docx's high-level API for text extraction
         from docx.oxml.ns import qn
-        from docx.text.paragraph import Paragraph
 
-        para_by_element: dict[int, Any] = {}
-        for p_element in doc.element.body.iter(qn("w:p")):  # pyright: ignore[reportAttributeAccessIssue]
-            # ``Document.paragraphs`` excludes table-cell and SDT-contained
-            # paragraphs. Wrapping every body paragraph against the document
-            # part keeps relationships/styles available to the shared run
-            # renderer without introducing a second extraction path.
-            para_by_element[id(p_element)] = Paragraph(p_element, doc)
-
-        body_elements = self._semantic_v3_recovery.logical_body_elements(doc)
+        flow = DocxFlow(doc, self._textbox_diagnostics)
+        para_by_element = flow.paragraphs
+        skipped_paragraphs = {para._p for i, para in enumerate(doc.paragraphs) if i in skip}
+        body_elements = list(flow.body(self._semantic_v3_recovery.logical_body_elements(doc)))
 
         def is_image_caption_carrier(element: Any) -> bool:
             return element.tag == qn("w:p") and (
@@ -834,7 +818,7 @@ class DocxToMarkdownConverter:
             )
             return _container_line(prefix, declaration)
 
-        body_indexes = {child: i for i, wrapper in enumerate(body_elements) for child in block_children((wrapper,))}
+        body_indexes = {child: i for i, child in enumerate(body_elements)}
         references: dict[int, str] = {}
         native_images: dict[int, Any] = {}
         verified_images: set[tuple[bytes, str]] = set()
@@ -852,7 +836,8 @@ class DocxToMarkdownConverter:
                 references[occurrence] = RESOURCELESS_IMAGE_CARRIER
                 stats["image_owner_resource_omitted_count"] += 1
                 return SemanticImage(occurrence, source=source)
-            relation = doc.part.rels.get(source.relationship_id or "")
+            owner = para_by_element[id(parent)]
+            relation = owner.part.rels.get(source.relationship_id or "")
             embedded = relation is not None and not relation.is_external and relation.reltype == RT.IMAGE
             if not process_images and not keep_owner:
                 if not embedded:
@@ -876,7 +861,7 @@ class DocxToMarkdownConverter:
                 verified_images.add(identity)
             refs, infos = self._process_images_for_output(
                 node,
-                doc,
+                owner,
                 context,
                 prefer_source_names=keep_owner or body_indexes.get(parent) in semantic_caption_by_object_index,
                 preserve_resources=preserve_resources,
@@ -930,9 +915,7 @@ class DocxToMarkdownConverter:
                 if not preserve_resources:
                     self._discard_unpreserved_images(infos)
 
-        content = DocxContent(
-            input_path, doc, para_by_element, numbering_index, self, read_picture, context.cancellation.check
-        )
+        content = DocxContent(input_path, flow, numbering_index, self, read_picture, context.cancellation.check)
         document = content.read(body_indexes)
         for block in leaves(document.blocks):
             child = content.native(block)
@@ -976,7 +959,6 @@ class DocxToMarkdownConverter:
                         if ">" in prefix:
                             lines.append(_container_line(prefix))
                         lines.extend(("", _container_line(prefix, "^" + group.anchor.source_id), ""))
-                _append_textboxes(body_textboxes_by_anchor.pop(idx, []))
                 continue
 
             v3_caption = (
@@ -987,11 +969,9 @@ class DocxToMarkdownConverter:
 
             if tag == "p":
                 if idx in semantic_caption_indices:
-                    _append_textboxes(body_textboxes_by_anchor.pop(idx, []))
                     continue
                 # Skip paragraphs that were consumed as Title/Subtitle metadata
-                if idx in skip:
-                    _append_textboxes(body_textboxes_by_anchor.pop(idx, []))
+                if child in skipped_paragraphs:
                     continue
                 para = para_by_element.get(id(child))
                 anchor_groups = self._semantic_v3_recovery.ordinary_anchor_groups(child)
@@ -1049,7 +1029,6 @@ class DocxToMarkdownConverter:
                     elif continuation_list_level is None:
                         active_list_context_level = None
                         rendered_list = None
-                    _append_textboxes(body_textboxes_by_anchor.pop(idx, []))
                     continue
                 closes_container = any(
                     group.anchor.block_kind not in {"paragraph", "image", "list_item"}
@@ -1220,10 +1199,6 @@ class DocxToMarkdownConverter:
                 if table_list_context_level is None and not authenticated_list:
                     active_list_context_level = None
                     rendered_list = None
-            _append_textboxes(body_textboxes_by_anchor.pop(idx, []))
-
-        # Header/footer and any unanchored textbox content has no body position.
-        _append_textboxes(trailing_textbox_paragraphs)
 
         # Finalize code block accumulator — emit closing fence if open
         cb_final = code_block_acc.finalize()
@@ -1358,7 +1333,10 @@ class DocxToMarkdownConverter:
 
         def _append_paragraph_line(line: str) -> None:
             if layout.image_anchor:
-                line = f"{line} ^{layout.image_anchor}"
+                # A generated image paragraph can end with a native line
+                # break. The inline anchor belongs before that break.
+                carrier = line.rstrip()
+                line = f"{carrier} ^{layout.image_anchor}{line[len(carrier) :]}"
                 layout.image_anchor = None
             lines.append(MarkdownFragment(line, quote=layout.quote, list_item=bool(layout.marker_width)))
 
@@ -2303,15 +2281,6 @@ class DocxToMarkdownConverter:
         except (TypeError, ValueError):
             return None
 
-    def _render_extracted_paragraph(self, tb_para: Any) -> str:
-        """Render an extracted textbox paragraph as Markdown text.
-
-        ``ExtractedParagraph`` carries only plain text (no XML element),
-        so this simply returns the stripped text.
-        """
-        text = tb_para.text.strip() if tb_para.text else ""
-        return text
-
     def _render_formula(self, element: Any, source_part: str = "word/document.xml") -> str:
         """Use explicit Office math identity and report this XML occurrence."""
 
@@ -2414,7 +2383,7 @@ class DocxToMarkdownConverter:
 
     def _render_inline_images(self, element: Any) -> str:
         """Render only successfully extracted occurrences at their XML positions."""
-        return "".join(self._inline_image_refs.get(node, "") for node in element.iter())
+        return "".join(self._inline_image_refs.get(node, "") for node in visible_pictures(element))
 
     def _image_names_for_output(self, output_dir: str) -> ImageExtractionNames:
         if self._image_names is None or str(self._image_names.directory) != output_dir:

@@ -249,3 +249,81 @@ def test_alternate_picture_selects_one_source_even_when_references_are_hidden(tm
     )
     assert output.count("single") == 1
     assert len([n for n in index_semantic_document(trees[0]).nodes if isinstance(n, SemanticImage)]) == 1
+
+
+@pytest.mark.parametrize("where", ["body", "table", "header", "footer"])
+def test_textbox_image_uses_own_part_once(tmp_path, monkeypatch, trees, where):
+    from copy import deepcopy
+
+    from lxml import etree
+
+    from ._request_scoped_docx_policy_support import DocumentPlugin, _context, _markdown_from_result, _request_policy
+
+    doc = Document()
+    doc.add_paragraph("before")
+    if where == "table":
+        host = doc.add_table(rows=1, cols=1).cell(0, 0)
+    elif where in ("header", "footer"):
+        host = getattr(doc.sections[0], where)
+    else:
+        host = doc
+    anchor = host.add_paragraph("anchor")
+    nested = host.add_paragraph()
+    png = tmp_path / "badge.png"
+    Image.new("RGB", (3, 3)).save(png)
+    nested.add_run().add_picture(str(png))
+    mc = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+    alternate = etree.SubElement(anchor.add_run()._r, mc + "AlternateContent")
+    choice = etree.SubElement(alternate, mc + "Choice", Requires="wps")
+    drawing = etree.SubElement(choice, qn("w:drawing"))
+    textbox = etree.SubElement(drawing, "{http://schemas.microsoft.com/office/word/2010/wordprocessingShape}txbx")
+    content = etree.SubElement(textbox, qn("w:txbxContent"))
+    content.append(nested._p)
+    etree.SubElement(content, qn("w:altChunk"))
+    fallback = etree.SubElement(alternate, mc + "Fallback")
+    fallback.append(deepcopy(nested._p.xpath(".//w:drawing")[0]))
+    hidden = anchor.add_run()
+    hidden.font.hidden = True
+    hidden._r.append(deepcopy(alternate))
+    doc.add_paragraph("after")
+    path = tmp_path / "textbox.docx"
+    doc.save(str(path))
+    monkeypatch.setattr(
+        ocr, "run_ocr_outcome", lambda *a, **kw: ocr.OcrOutcome(ocr.OcrStatus.SUCCESS, text="recognized")
+    )
+    policy = _request_policy()
+    policy["export"]["to_md_image_extraction_mode"] = "file"
+    result = DocumentPlugin().convert(
+        _context(
+            tmp_path,
+            path,
+            request_id="textbox",
+            config=policy,
+            options={"to_md_enable_ocr": True, "to_md_keep_images": True, "ocr_placement": "main_md"},
+        )
+    )
+    output = _markdown_from_result(result)
+    [node] = [item for item in index_semantic_document(trees[0]).nodes if isinstance(item, SemanticImage)]
+    assert isinstance(node.source, SemanticDocxSource)
+    assert node.source.part_uri == str(host.part.partname)
+    assert node.resource_id and output.count(node.resource_id) == output.count("recognized") == 1
+    assert (output.index("recognized") < output.index("after")) == (where in ("body", "table"))
+    [loss] = [item for item in result.diagnostics if item.code == "DOCX-TEXTBOX-UNSUPPORTED"]
+    assert node.source.part_uri in loss.location and "txbxContent" in loss.location
+
+
+def test_title_skip_is_bound_to_paragraph_not_outer_sdt_index(tmp_path):
+    doc = Document()
+    wrapper = OxmlElement("w:sdt")
+    content = OxmlElement("w:sdtContent")
+    wrapper.append(content)
+    [root] = doc.element.xpath("./w:body")
+    root.insert(0, wrapper)
+    for word in ("first", "second"):
+        content.append(doc.add_paragraph(word)._p)
+    doc.add_paragraph("cover", style="Title")
+    doc.add_paragraph("tail")
+    output = _convert_document_fixture_to_markdown(tmp_path, doc, request_id="sdt-title")
+    body = output.rsplit("---", 1)[-1]
+    assert "cover" in output and "cover" not in body
+    assert body.split() == ["first", "second", "tail"]
