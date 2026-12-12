@@ -1,0 +1,226 @@
+import { capture, diagnostics } from "./bundle.js";
+import { encodeJsonObject, parseJsonObject } from "./json.js";
+import { fault, MachineError, type CloseReport } from "./session-errors.js";
+import { Router } from "./session-router.js";
+import { bounded } from "./transport.js";
+import type {
+  Capability, JsonObject, Params, Plan, PlanInput, ReadMethod, ResultOf, Session, SessionOptions, Stage,
+} from "./types.js";
+
+export { MachineError } from "./session-errors.js";
+export type { Category, CloseReport, Terminal } from "./session-errors.js";
+
+const snapshot = (data: JsonObject) => parseJsonObject(encodeJsonObject(data));
+const reads = new Set(["capability/list", "health/check", "resource/list", "file/inspect"]);
+const timerLimit = 2_147_483_647;
+
+function validate(options: SessionOptions) {
+  const timers = [options.queryTimeoutMs, options.cancelGraceMs, options.closeTimeoutMs, options.terminateTimeoutMs];
+  const { artifacts, entries, relations, artifactBytes, totalBytes } = options.limits;
+  if (!["2.0", "2.1"].includes(options.view) || !Number.isFinite(options.deadline) ||
+      timers.some(n => !Number.isSafeInteger(n) || n <= 0 || n > timerLimit) ||
+      [options.stderrBytes, artifacts, entries, relations, artifactBytes, totalBytes].some(n => !Number.isSafeInteger(n) || n < 0)) {
+    throw new MachineError("limit", "startup", "invalid_options");
+  }
+}
+
+type Binding = { request: PlanInput; stage: Stage; root: string };
+
+export async function withMachine<T>(options: SessionOptions, work: (session: Session) => Promise<T>): Promise<T> {
+  validate(options);
+  const config = options;
+  options = Object.freeze({
+    view: config.view, client: config.client, signal: config.signal, deadline: config.deadline,
+    queryTimeoutMs: config.queryTimeoutMs, cancelGraceMs: config.cancelGraceMs, closeTimeoutMs: config.closeTimeoutMs,
+    terminateTimeoutMs: config.terminateTimeoutMs, stderrBytes: config.stderrBytes, limits: Object.freeze({ ...config.limits }),
+    now: config.now.bind(config), start: config.start.bind(config), acceptsVersion: config.acceptsVersion.bind(config),
+    recheck: config.recheck.bind(config), ...(config.sourceLength && { sourceLength: config.sourceLength.bind(config) }),
+  });
+  const controller = new AbortController();
+  const signal = controller.signal;
+  let primary: MachineError | undefined;
+  let router: Router | undefined;
+  let revoked = false;
+  let busy = false;
+  let callbacks = 0;
+  let phase = "startup";
+  const fail = (error: MachineError) => {
+    if (!primary) {
+      primary = error;
+      router?.interrupt();
+      controller.abort(error);
+    }
+  };
+  const cancel = () => fail(new MachineError("cancelled", phase, "cancel_requested"));
+  const remaining = () => {
+    const ms = options.deadline - options.now();
+    if (!Number.isFinite(ms) || ms <= 0) throw new MachineError("timeout", phase, "deadline_exceeded");
+    return Math.min(ms, timerLimit);
+  };
+  function check() {
+    signal.throwIfAborted();
+    if (revoked) throw new MachineError("host", "close", "session_closed");
+    remaining();
+  }
+  async function track<R>(callback: () => Promise<R>) {
+    check();
+    callbacks++;
+    try {
+      return await callback();
+    } finally {
+      callbacks--;
+    }
+  }
+  function operation<R>(name: string, run: () => Promise<R>): Promise<R> {
+    const perform = async () => {
+      check();
+      if (busy) throw new MachineError("busy", name, "session_busy");
+      busy = true;
+      phase = name;
+      try {
+        const ms = Math.min(remaining(), name === "task/execute" ? timerLimit : options.queryTimeoutMs);
+        const value = await bounded(run(), ms, name, signal);
+        check();
+        return value;
+      } catch (error) {
+        fail(fault(error, name));
+        throw primary;
+      } finally {
+        busy = false;
+        phase = "work";
+      }
+    };
+    const result = perform();
+    // An unawaited operation is rejected at the work boundary. Observe its rejection even then.
+    void result.catch(() => {});
+    return result;
+  }
+
+  async function run() {
+    const client = snapshot(options.client);
+    check();
+    const startMs = remaining();
+    const owner = await bounded(options.start(signal), startMs, "startup", signal);
+    const rpc = router = new Router(owner, options, check, fail);
+    phase = "ready";
+    void owner.ready.catch(() => {});
+    await bounded(owner.ready, remaining(), phase, signal);
+    check();
+    phase = "initialize";
+    const helloMs = Math.min(remaining(), options.queryTimeoutMs);
+    const hello = await bounded(rpc.call("initialize", {
+      protocol: { name: "docwen.machine", major: 2, minor: options.view === "2.0" ? 0 : 1 },
+      client, features: { progress: true, cancellation: true },
+    }), helloMs, phase, signal);
+    check();
+    const server = hello.server as Session["server"];
+    if (options.acceptsVersion(server.version) !== true) throw new MachineError("negotiation", phase, "unsupported_version");
+    const capabilities = new WeakSet<Capability>();
+    const plans = new Map<Plan, Binding>();
+    const planIds = new Set<string>();
+    const roots = new Set<string>();
+    const stages = new WeakSet<Stage>();
+
+    const session: Session = {
+      server,
+      query<M extends ReadMethod>(method: M, params: Params<M>) {
+        return operation(method, async () => {
+          if (!reads.has(method)) throw new MachineError("protocol", "query", "unsupported_method");
+          const result = await rpc.call(method, snapshot(params));
+          if (method === "capability/list") {
+            for (const cap of (result as ResultOf<"capability/list">).capabilities) capabilities.add(cap);
+          }
+          return result as ResultOf<M>;
+        });
+      },
+      plan(input, stage) {
+        return operation("task/plan", async () => {
+          const capability = input.capability;
+          if (!capabilities.has(capability)) throw new MachineError("protocol", "task/plan", "unknown_capability");
+          const request = Object.freeze({ capability, ...snapshot({ inputs: input.inputs, options: input.options }) }) as PlanInput;
+          const root = stage.root;
+          if (roots.has(root) || stages.has(stage)) throw new MachineError("integrity", "task/plan", "stage_reused");
+          roots.add(root);
+          stages.add(stage);
+          const plan = await rpc.call("task/plan", {
+            capability_id: capability.capability_id, inputs: request.inputs, options: request.options,
+            output: { staging_root: { kind: "local_path", path: root }, staging_policy: "require_empty" },
+          }, capability, async () => {
+            await track(() => stage.checkEmpty(signal));
+            check();
+            if (stage.root !== root) throw new MachineError("integrity", phase, "stage_changed");
+          }) as Plan;
+          check();
+          diagnostics([...plan.warnings, ...plan.limitations], request.inputs, undefined, options.sourceLength ?? (() => NaN));
+          if (planIds.has(plan.plan_id)) throw new MachineError("protocol", phase, "duplicate_plan");
+          planIds.add(plan.plan_id);
+          plans.set(plan, { request, stage, root });
+          return plan;
+        });
+      },
+      execute(plan, decision, progress) {
+        return operation("task/execute", async () => {
+          const binding = plans.get(plan);
+          if (!binding) throw new MachineError("protocol", phase, "unknown_plan");
+          plans.delete(plan);
+          if (decision !== "confirmed" && (decision !== "authorized" || plan.requires_confirmation)) {
+            throw new MachineError("permission", phase, "confirmation_required");
+          }
+          const { request, stage, root } = binding;
+          const checkRoot = () => {
+            check();
+            if (stage.root !== root) throw new MachineError("integrity", phase, "stage_changed");
+          };
+          checkRoot();
+          await track(() => options.recheck(request, signal));
+          checkRoot();
+          await track(() => stage.checkEmpty(signal));
+          checkRoot();
+          const completed = await rpc.execute(request, plan.plan_id, progress);
+          checkRoot();
+          return track(() => capture(completed, { server, taskId: completed.task_id as string, stage, request, plan,
+            limits: options.limits, signal, sourceLength: options.sourceLength }));
+        });
+      },
+    };
+    phase = "work";
+    const workMs = remaining();
+    const value = await bounded(track(() => work(Object.freeze(session))), workMs, phase, signal);
+    check();
+    if (busy) throw new MachineError("host", phase, "unfinished_operation");
+    return value;
+  }
+
+  options.signal.addEventListener("abort", cancel, { once: true });
+  let result: T | undefined;
+  let close: CloseReport | undefined;
+  try {
+    if (options.signal.aborted) cancel();
+    result = await run();
+  } catch (error) {
+    fail(fault(error, phase, phase === "startup" || phase === "ready" ? "startup" : "host"));
+  } finally {
+    revoked = true;
+    phase = "close";
+    if (router) {
+      const issues: string[] = [];
+      if (primary) {
+        try {
+          await router.settle();
+        } catch (error) {
+          issues.push(fault(error, "cancel").code);
+        }
+      }
+      const report = await router.transport.close();
+      router.dispose();
+      close = Object.freeze({ ...report, callbacksPending: callbacks > 0 || router.progressPending,
+        issues: Object.freeze([...issues, ...report.issues]) });
+    }
+    options.signal.removeEventListener("abort", cancel);
+  }
+  if (primary) {
+    throw new MachineError(primary.category, primary.phase, primary.code, primary.retryable, primary.remoteCategory,
+      router?.terminal, close, options.signal.aborted, primary.negotiation);
+  }
+  return result as T;
+}

@@ -1,0 +1,29 @@
+{
+  "name": "@zhyx91/docwen-machine-client",
+  "version": "0.1.0",
+  "description": "Typed DocWen Machine protocol client primitives for local host integrations",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZHYX91/docwen.git",
+    "directory": "packages/machine-client-ts"
+  },
+  "engines": { "node": "24.23.0" },
+  "packageManager": "npm@11.17.0",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "LICENSE", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "check": "npm test && tsc -p test/tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

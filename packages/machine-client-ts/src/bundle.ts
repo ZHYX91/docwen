@@ -1,0 +1,167 @@
+import { diagnostics } from "./bundle-diagnostics.js";
+import { invalid, validateGraph } from "./bundle-graph.js";
+import { fields, natural } from "./bundle-metadata.js";
+import type {
+  Bundle, BundleLimits, Capture, Diagnostic, JsonObject, Plan, PlanInput, ServerIdentity,
+  SessionOptions, Stage, StagedBundle,
+} from "./types.js";
+
+export { diagnostics };
+
+type Context = {
+  server: ServerIdentity;
+  taskId: string;
+  stage: Stage;
+  request: PlanInput;
+  plan: Plan;
+  limits: BundleLimits;
+  signal: AbortSignal;
+  sourceLength?: SessionOptions["sourceLength"];
+};
+
+const orderedRoles = new Map([
+  ["convert.xlsx.to_csv", "worksheet"], ["convert.markdown_tables.to_csv", "supplementary"],
+  ["render.pdf.to_png", "image"], ["convert.tiff_frames.to_png", "image"],
+  ["split.pdf.every_page", "section"], ["split.pdf.partition", "section"],
+]);
+
+function physicalPages(bundle: Bundle, plan: Plan, messages: readonly Diagnostic[]): void {
+  const missing = new Set<string>();
+  let pages = 0;
+  for (const relation of bundle.relations) {
+    if (relation.type === "fragment_of" && relation.role === "ocr_page") {
+      pages++;
+    } else if (relation.type === "resource_of" && relation.role === "image" &&
+      plan.effective_options.preserve_resources !== false) {
+      if (!relation.page_resource) missing.add(relation.source_artifact_id);
+    } else throw invalid("Unexpected physical page relation.");
+  }
+  if ((pages > 0) !== (plan.effective_options.recognize_text === true)) {
+    throw invalid("Physical page count contradicts recognition settings.");
+  }
+  for (const item of messages) {
+    if (item.code === "resource_page_unresolved" && (!item.artifact_id || !missing.delete(item.artifact_id))) {
+      throw invalid("Unexpected unresolved page diagnostic.");
+    }
+  }
+  if (missing.size) throw invalid("Missing unresolved page diagnostic.");
+}
+
+function markdownSidecars(bundle: Bundle, plan: Plan, primary: string): void {
+  for (const item of bundle.artifacts) {
+    if (item.kind === "resource" ? !item.media_type.startsWith("image/") : item.media_type !== "text/markdown") {
+      throw invalid("Unexpected OCR artifact media.");
+    }
+  }
+  const options = plan.effective_options;
+  if (plan.capability_id === "convert.docx.to_markdown") {
+    for (const relation of bundle.relations) {
+      const image = relation.type === "resource_of" && relation.role === "image" && options.preserve_resources !== false;
+      const text = relation.type === "fragment_of" && relation.role === "ocr_text" &&
+        options.recognize_text === true && options.ocr_placement === "image_md";
+      if (relation.target_artifact_id !== primary || !(image || text)) throw invalid("Unexpected DOCX sidecar.");
+    }
+  }
+  if (plan.capability_id === "convert.png.to_ocr_markdown") {
+    const image = bundle.relations.find(item => item.type === "resource_of" && item.role === "original");
+    const text = bundle.relations.find(item => item.type === "fragment_of" && item.role === "ocr_text");
+    if (bundle.artifacts.length !== 3 || !image || !text || image.target_artifact_id !== primary ||
+      text.target_artifact_id !== primary || bundle.relations.length > 3 ||
+      bundle.relations.some(item => item !== image && item !== text && !(item.type === "derived_from" &&
+        item.role === "source" && item.source_artifact_id === text.source_artifact_id &&
+        item.target_artifact_id === image.source_artifact_id))) throw invalid("Invalid image OCR sidecars.");
+  }
+}
+
+function output(bundle: Bundle, { request, plan }: Context, messages: readonly Diagnostic[]): void {
+  const shape = plan.output_shape;
+  const id = plan.capability_id;
+  if (id !== request.capability.capability_id || shape.atomic_bundle !== true ||
+    (shape.cardinality === "one" && bundle.artifacts.length !== 1) ||
+    bundle.artifacts.some(item => !shape.artifact_kinds.includes(item.kind)) ||
+    bundle.relations.some(item => !shape.relation_types.includes(item.type) ||
+      (item.page_fragment && !shape.relation_payloads?.includes("page_fragment")) ||
+      (item.page_resource && !shape.relation_payloads?.includes("page_resource")))) {
+    throw invalid("Bundle does not match the accepted plan.");
+  }
+  const byId = new Map(bundle.artifacts.map(item => [item.artifact_id, item]));
+  const ordered = orderedRoles.get(id);
+  const selected = bundle.entries.find(entry => entry.preferred);
+  for (const entry of bundle.entries) {
+    if ((ordered || !selected || entry.preferred) &&
+      !request.capability.output_media_types.includes(byId.get(entry.artifact_id)!.media_type)) {
+      throw invalid("Bundle entry has unexpected output media.");
+    }
+  }
+  if (ordered) {
+    if ((!selected && ordered === "worksheet") || bundle.entries.length !== bundle.artifacts.length ||
+      bundle.entries.some(entry => entry.role !== ordered || entry.ordinal >= bundle.entries.length)) {
+      throw invalid("Invalid ordered output series.");
+    }
+    return;
+  }
+  const isPhysical = /^convert\.(pdf|ofd|xps|tiff)\.to_markdown$/u.test(id);
+  const docx = /^convert\.markdown(_source|_bound)?\.to_docx$/u.test(id);
+  const analysis = id === "analyze.markdown_source.resources";
+  if (docx || analysis || isPhysical || id === "convert.png.to_ocr_markdown" ||
+    /^convert\.(docx|html|enex)\.to_markdown$/u.test(id)) {
+    if (!selected || selected.role !== "primary" || selected.ordinal !== 0 ||
+      bundle.entries.length !== 1 || byId.get(selected.artifact_id)!.kind !== "document") {
+      throw invalid("Expected a single preferred primary document.");
+    }
+    const media = byId.get(selected.artifact_id)!.media_type;
+    if ((docx || analysis) && (bundle.artifacts.length !== 1 || media !== (docx
+      ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      : "application/vnd.docwen.markdown-resource-requests+json"))) throw invalid("Invalid Markdown operation output.");
+    if (isPhysical || id === "convert.docx.to_markdown" || id === "convert.png.to_ocr_markdown") {
+      markdownSidecars(bundle, plan, selected.artifact_id);
+    }
+    if (isPhysical) physicalPages(bundle, plan, messages);
+  }
+  if (id === "validate.markdown" && (!selected || selected.role !== "supplementary" ||
+    selected.ordinal !== 0 || bundle.artifacts.length !== 1 || byId.get(selected.artifact_id)!.kind !== "resource")) {
+    throw invalid("Invalid proofread report entry.");
+  }
+}
+
+function metrics(value: unknown): StagedBundle["metrics"] {
+  const { duration_ms, input_bytes, output_bytes } =
+    fields(value, ["duration_ms", "input_bytes", "output_bytes"], [], "metrics", invalid);
+  // Service counters may include intermediates. Only captured files prove delivered bytes.
+  if (!natural(duration_ms) || !natural(input_bytes) || !natural(output_bytes)) throw invalid("Invalid task metrics.");
+  return { duration_ms, input_bytes, output_bytes };
+}
+
+/** Only the host can resolve locators, retain private copies and authorize final publication. */
+export async function capture(completed: JsonObject, context: Context): Promise<StagedBundle> {
+  const { signal, stage, limits, taskId, server, request, sourceLength } = context;
+  signal.throwIfAborted();
+  const bundle = validateGraph(completed.bundle, limits);
+  if (completed.task_id !== taskId || bundle.task_id !== taskId || bundle.producer.product_version !== server.version) {
+    throw invalid("Task or producer mismatch.");
+  }
+  const counters = metrics(completed.metrics);
+  const ids = new Set(bundle.artifacts.map(item => item.artifact_id));
+  const messages = diagnostics(completed.diagnostics, request.inputs, ids, sourceLength ?? (() => NaN));
+  output(bundle, context, messages);
+  const captures = new Map<string, Capture>();
+  const identities = new Set<string>();
+  const handles = new Set<object>();
+  const root = stage.root;
+  for (const item of bundle.artifacts) {
+    signal.throwIfAborted();
+    const copy = await stage.capture(item.locator, item.size_bytes, signal);
+    signal.throwIfAborted();
+    if (stage.root !== root || !copy || typeof copy.identity !== "string" || !copy.identity ||
+      identities.has(copy.identity) || !copy.handle || typeof copy.handle !== "object" || handles.has(copy.handle) ||
+      copy.bytes !== item.size_bytes || copy.sha256 !== item.sha256) {
+      throw invalid("Captured artifact identity, size or digest mismatch.");
+    }
+    identities.add(copy.identity);
+    handles.add(copy.handle);
+    captures.set(item.artifact_id, Object.freeze({
+      identity: copy.identity, bytes: copy.bytes, sha256: copy.sha256, handle: copy.handle,
+    }));
+  }
+  return { bundle, diagnostics: messages, metrics: counters, captures };
+}
