@@ -46,6 +46,27 @@ Windows 从已验证源码和锁定工具链构建一次。两个 Windows 构建
 
 ## Release gates / 发布门禁
 
+The separate **Unattested native smoke** PR workflow waits for the ordinary full
+source gate and verifies its exact source tree, lockfile, workflow and receipt.
+It then uses the existing native builders on Windows, the fixed Ubuntu container,
+and Apple Silicon. Its `UNATTESTED_NATIVE_SMOKE-*` artifacts are engineering
+evidence, not publication candidates: there is no producer attestation, Release,
+version/tag change, Store submission or installation qualification. The Windows
+MSIX check uses the existing local `--payload-root` form and records no
+`sourceCandidate`. Compact evidence is uploaded separately from the large packages.
+The additional probe runs the actual frozen CLI on valid and ambiguous OPC case
+variants, and the GUI on valid case variants. It verifies output content and original bytes, and compares the
+collected module code and all twelve locale resources to the selected source.
+Precise parsing/staged-image cancellation remains source-runtime evidence;
+matching frozen code is not a claim to have replayed those native timing cases.
+
+独立的 **Unattested native smoke** PR 工作流先绑定普通完整源门禁的精确 tree、锁、工作流与
+回执，再调用现有原生构建命令。产物仅为 `UNATTESTED_NATIVE_SMOKE` 工程验收证据，没有可信
+producer、发布、版本/标签修改、Store 提交或安装资格。Windows 使用已有本地 `--payload-root`
+生成未签名 MSIX，元数据明确不含 `sourceCandidate`。紧凑证据与大程序包分别上传。新增探针实际
+运行冻结 CLI 的合法/歧义 OPC 输入，以及 GUI 的合法大小写输入，核内容、原件完整性及模块/12 语言资源；解析和图片暂存时
+精确取消仍按源码运行时证据记录，不能以编译代码相同冒称已重跑这些原生时机。
+
 The Linux production build runs once in the digest-pinned Ubuntu 24.04 container declared in the release workflow and produces both archives. `scripts/release/install_linux_build_dependencies.sh` installs system dependencies from one dated Ubuntu archive snapshot and ignores other package repositories. Update the container digest and archive snapshot deliberately, then repeat the build and both extracted-package checks. The host runner's preinstalled libraries are not production build inputs.
 
 Linux 生产构建在发布工作流声明的固定摘要 Ubuntu 24.04 容器内执行一次，生成两个压缩包。`scripts/release/install_linux_build_dependencies.sh` 从固定日期的 Ubuntu 仓库快照安装系统依赖，并忽略其他软件源。更新容器摘要或仓库快照后，必须重新执行构建及两个压缩包的解压后验证；宿主 runner 预装的库不作为生产构建输入。

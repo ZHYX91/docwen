@@ -7,10 +7,21 @@ and a successful retry with the same task ID. A malformed slide still produces t
 parse failure. These runtime checks cover the GUI/CLI presentation route; PPTX is not a
 declared Machine conversion capability.
 
+`test_markup_cancellation.py` applies the same terminal-result contract to the registered
+HTML/HTM, MHTML/MHT and ENEX routes. It cancels at parsing and after an ENEX image is staged,
+then reuses the task ID to verify output text order, image bytes and unchanged inputs. Real
+malformed ENEX/MHTML controls retain their parse diagnostics. The former pre-start-only HTML
+and ENEX tests are covered by this lifecycle suite rather than duplicated.
+
 `test_pptx_cancellation.py` 从真实已注册的演示文稿转换任务，在启动前、包解析开始时和首张幻灯片
 图片暂存后取消。测试核对唯一的取消终态、不附带解析失败诊断、输出与暂存清理、原件不变，以及
 相同任务 ID 重试成功。真实损坏的幻灯片仍按既有约定报告解析失败。这些运行层检查对应 GUI／CLI
 的演示文稿入口；PPTX 不属于已公开的 Machine 转换能力。
+
+`test_markup_cancellation.py` 将同一终态契约横向应用到已注册的 HTML/HTM、MHTML/MHT 与 ENEX
+路线：在解析开始及 ENEX 图片已暂存后取消，再以相同任务 ID 重试，核对正文顺序、图片字节及
+原件不变。真实损坏的 ENEX/MHTML 仍保留解析错误诊断。原先仅在启动前取消的 HTML、ENEX
+用例由这组生命周期回归覆盖，不再重复。
 
 Content-integrity regressions cover link-reference definitions followed by HTML in numbering and proofreading, and declared inline/full/collapsed/shortcut images through actual DOCX conversion and embedded-media hashes. DOCX proofreading checks real comments in ordinary, nested and merged table cells, input preservation and automatic postprocessing before publication. GUI path tests distinguish POSIX literal backslashes from directory separators while retaining Windows aliases; language checks compare actual translated-code references with every locale, in addition to locale-to-locale parity. Core dependency tests block other product packages while exercising the shared DOCX semantic facade. These source checks remain separate from native application acceptance.
 

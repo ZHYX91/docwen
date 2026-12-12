@@ -13,6 +13,7 @@ MERGE = "b" * 40
 IDENTITY = {"tree": "c" * 40, "lockSha256": "d" * 64, "workflowSha256": "e" * 64}
 
 
+@pytest.mark.parametrize("use_snapshot", [False, True])
 @pytest.mark.parametrize(
     "case",
     [
@@ -33,7 +34,7 @@ IDENTITY = {"tree": "c" * 40, "lockSha256": "d" * 64, "workflowSha256": "e" * 64
         "duplicate-shard",
     ],
 )
-def test_source_check_reuse_admits_only_exact_package_checks(tmp_path, monkeypatch, case):
+def test_source_check_reuse_admits_only_exact_package_checks(tmp_path, monkeypatch, case, use_snapshot):
     origin = {"full_name": REPO}
     run = {
         "id": RUN_ID,
@@ -130,5 +131,12 @@ def test_source_check_reuse_admits_only_exact_package_checks(tmp_path, monkeypat
     monkeypatch.setattr(
         sys, "argv", ["source_check_reuse", "reuse", "--run-id", str(RUN_ID), "--github-output", str(output)]
     )
-    reuse.main()
-    assert output.read_text(encoding="utf-8").strip() == f"reused={str(case == 'match').lower()}"
+    if use_snapshot:
+        if case == "match":
+            reuse.authorize(FakeGitHub(), RUN_ID, run_snapshot=run)
+        else:
+            with pytest.raises(reuse.PublicationError):
+                reuse.authorize(FakeGitHub(), RUN_ID, run_snapshot=run)
+    else:
+        reuse.main()
+        assert output.read_text(encoding="utf-8").strip() == f"reused={str(case == 'match').lower()}"
