@@ -213,6 +213,25 @@ def _preflight_destination(
                 else "--overwrite applies only to individual files. Result-directory conversions require a new output parent.",
                 {},
             )
+    # Freeze the same absolute spelling for probes and OutputPolicy. Resolve
+    # links only for identity checks: replacing a link must not silently
+    # become an overwrite of its referent. In-place paths name literal inputs.
+    for field in ("output_path", "output_dir"):
+        if raw := getattr(args, field, None):
+            destination = Path(raw)
+            if not getattr(args, "in_place", False):
+                try:
+                    destination = destination.expanduser()
+                except RuntimeError:
+                    return (
+                        "invalid_input",
+                        cli_t("cli.messages.missing_parent")
+                        if localized
+                        else "Cannot determine output home directory.",
+                        {"path": str(raw)},
+                    )
+            setattr(args, field, os.path.abspath(destination))
+
     output_path = getattr(args, "output_path", None)
     if output_path:
         if getattr(args, "command_path", "") == "convert" and (
@@ -225,8 +244,9 @@ def _preflight_destination(
                 else "Markdown conversions require --output-dir, not --output.",
                 {},
             )
-        resolved = Path(output_path).expanduser().resolve(strict=False)
-        parent = resolved.parent
+        destination = Path(output_path)
+        resolved = destination.resolve(strict=False)
+        parent = destination.parent.resolve(strict=False)
         if not parent.is_dir():
             return (
                 "invalid_input",
@@ -257,7 +277,7 @@ def _preflight_destination(
                 cli_t("cli.messages.replace_input") if localized else "Output path must not replace an input file.",
                 {"path": str(resolved)},
             )
-        if resolved.exists() and not getattr(args, "overwrite", False):
+        if (destination.exists() or destination.is_symlink()) and not getattr(args, "overwrite", False):
             return (
                 "output_exists",
                 f"{cli_t('cli.messages.exists') if localized else 'Output target already exists'}: {resolved}",
@@ -272,7 +292,7 @@ def _preflight_destination(
 
     output_dir = getattr(args, "output_dir", None)
     if output_dir:
-        resolved_dir = Path(output_dir).expanduser().resolve(strict=False)
+        resolved_dir = Path(output_dir).resolve(strict=False)
         if resolved_dir.exists() and not resolved_dir.is_dir():
             return (
                 "invalid_input",

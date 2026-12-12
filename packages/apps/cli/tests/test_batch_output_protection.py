@@ -270,3 +270,42 @@ def test_same_sheet_name_cannot_replace_a_prior_batch_result(tmp_path, capsys, b
     first, second = payload["data"]["results"]
     assert first["success"] and not second["success"]
     assert (output / "sales_data.csv").read_text(encoding="utf-8-sig").strip() == "a"
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_home_destination_is_shared_by_probe_and_real_delivery(tmp_path, monkeypatch, capsys, batch_runtime, batch):
+    from docwen_cli.commands import execution_v3
+
+    home = tmp_path / "home"
+    home.mkdir()
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    literal = cwd / "~"
+    literal.mkdir()
+    monkeypatch.chdir(cwd)
+    for key in ("USERPROFILE", "HOME"):
+        monkeypatch.setenv(key, str(home))
+
+    probed = []
+    original = execution_v3._directory_accepts_write_probe
+
+    def probe(path):
+        probed.append(path)
+        return original(path)
+
+    monkeypatch.setattr(execution_v3, "_directory_accepts_write_probe", probe)
+    for name in ("first.csv", "second.csv"):
+        Path(name).write_text("a,b\n1,2\n", encoding="utf-8")
+    if batch:
+        argv = ["batch", "convert", "first.csv", "second.csv", "--output-dir", "~/exports"]
+        expected = [home / "exports" / name for name in ("first.xlsx", "second.xlsx")]
+    else:
+        argv = ["convert", "first.csv", "--output", "~/chosen.xlsx"]
+        expected = [home / "chosen.xlsx"]
+
+    code = main([*argv, "--to", "xlsx", "--json"], runtime_port=batch_runtime)
+    result = json.loads(capsys.readouterr().out)
+    assert code == 0, result
+    assert probed == [home.resolve()]
+    assert all(target.is_file() for target in expected)
+    assert not list(literal.iterdir())
