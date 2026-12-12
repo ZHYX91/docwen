@@ -24,6 +24,12 @@ def result_output_paths(result: ConversionResult, *, existing_only: bool = False
         or a.kind == "primary"
         or a.media_type == "text/markdown"
         or (image_output and a.media_type.startswith("image/"))
+        or (
+            a.kind == "auxiliary"
+            and a.media_type in {"text/csv", "text/tab-separated-values"}
+            and "sheet_index" in a.metadata
+            and "sheet_count" in a.metadata
+        )
     ]
     # A failed operation can retain a diagnostic report without a primary output.
     candidates = documents or [a for a in artifacts if a.kind in {"auxiliary", "intermediate"}]

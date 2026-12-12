@@ -49,10 +49,21 @@ def test_single_item_batch_keeps_completion_counts(qtbot):
 
 def test_result_outputs_exclude_resources_and_keep_primary_first():
     artifacts = [
-        ArtifactManifest("csv2", "primary", "/out/two.csv", "two.csv", "text/csv"),
+        ArtifactManifest(
+            "csv2", "auxiliary", "/out/two.csv", "two.csv", "text/csv", metadata={"sheet_index": 1, "sheet_count": 2}
+        ),
+        ArtifactManifest("resource", "auxiliary", "/out/resource.csv", "resource.csv", "text/csv"),
         ArtifactManifest("image", "image", "/out/a.png", "a.png", "image/png"),
         ArtifactManifest("manifest", "manifest", "/out/node.json", "node.json"),
-        ArtifactManifest("csv1", "primary", "/out/one.csv", "one.csv", "text/csv", is_primary=True),
+        ArtifactManifest(
+            "csv1",
+            "primary",
+            "/out/one.csv",
+            "one.csv",
+            "text/csv",
+            is_primary=True,
+            metadata={"sheet_index": 0, "sheet_count": 2},
+        ),
         ArtifactManifest("attachment", "auxiliary", "/out/attachment.md", "attachment.md", "text/markdown"),
     ]
     result = ConversionResult(task_id="outputs", success=True, artifacts=artifacts)

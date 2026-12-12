@@ -399,6 +399,7 @@ class JsonPresenter:
         if success:
             proofread = self._proofread_report_from_metrics(result)
             artifacts = getattr(result, "artifacts", [])
+            item["artifacts"] = self._artifact_items(artifacts)
             if proofread is None and artifacts:
                 proofread = _try_embed_proofread_report(artifacts[0])
             if proofread is not None:
