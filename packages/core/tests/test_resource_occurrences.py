@@ -224,3 +224,12 @@ def test_wiki_percentages_are_literal_names() -> None:
     items = parse("[[Progress 100%]] [[翻译稿 60%]] ![[100%.png]] ![[A%20B.png]]")
     assert [item.target for item in items] == names
     assert [item.kind for item in items] == ["wiki_navigation", "wiki_navigation", "image", "image"]
+
+
+def test_wiki_alias_can_own_bracket_only_outside_an_outer_link_label():
+    token = "![[photo.png|Alt]]"
+    text = f"😀 {token}] [{token}](https://example.org) [{token}][Ref]\n\n[ref]: https://example.org"
+    items = parse(text, offset=7)
+    assert [text[item.range.start - 7 : item.range.end - 7] for item in items] == [token + "]", token, token]
+    assert [text[item.target_range.start - 7 : item.target_range.end - 7] for item in items] == ["photo.png"] * 3
+    assert parse(text, policy=LinkRuntimeConfig(non_embed_markdown_mode="keep")) == parse(text[: text.index(" [")])

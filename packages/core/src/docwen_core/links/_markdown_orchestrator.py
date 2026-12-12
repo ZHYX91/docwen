@@ -23,7 +23,7 @@ from docwen_core.links._markdown_inline import (
     parse_inline_link,
     parse_markdown_destination,
 )
-from docwen_core.links._markdown_references import parse_markdown_image
+from docwen_core.links._markdown_references import parse_image_label_reference, parse_markdown_image
 from docwen_core.links._non_embed import (
     _bare_url_end,
     _map_visible_markdown,
@@ -484,6 +484,8 @@ def process_markdown_links(
             construct = parse_markdown_image(segment, index)
             if construct is None:
                 construct = parse_inline_link(segment, index, image=False)
+            if construct is None and image_originals is not None:
+                construct = parse_image_label_reference(segment, index)
             if (
                 construct is not None
                 and not construct.is_image

@@ -371,3 +371,28 @@ def is_standalone_markdown_image(
         return False
     destination = parse_markdown_destination(image.target, allow_image_size=True)
     return destination is not None and bool(destination.destination)
+
+
+def parse_image_label_reference(text: str, start: int) -> MarkdownInlineLink | None:
+    """Bind the full reference wrapper so a nested image cannot own its closing bracket."""
+    definitions = _ACTIVE_REFERENCE_DEFINITIONS.get()
+    if not definitions or not text.startswith("[", start) or _is_backslash_escaped(text, start):
+        return None
+    if start and text[start - 1] == "!" and not _is_backslash_escaped(text, start - 1):
+        return None
+    close = _link_label_close(text, start)
+    if close is None or not text.startswith("[", close + 1):
+        return None
+    tail = _TAIL.match(text, close + 1)
+    if tail is None:
+        return None
+    label = text[start + 1 : close]
+    if "![" not in label or _has_blank_line(label) or _label_starts_a_new_block(label):
+        return None
+    key = _normalize_reference_label(tail.group("label"))
+    definition = definitions.get(key)
+    if definition is None:
+        return None
+    return MarkdownInlineLink(
+        end=tail.end(), label=label, target=definition.image_target, is_image=False, reference_label=key
+    )

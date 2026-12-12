@@ -12,20 +12,20 @@ _EMBED = re.compile(WIKI_EMBED_PATTERN)
 _LINK = re.compile(WIKI_EMBED_PATTERN[1:])
 
 
-def match_wiki_embed(text: str, start: int) -> re.Match[str] | None:
+def match_wiki_embed(text: str, start: int, end: int | None = None) -> re.Match[str] | None:
     """Match an embed only when its exclamation mark is source syntax."""
     if not text.startswith("![[", start) or _is_backslash_escaped(text, start):
         return None
-    return _EMBED.match(text, start)
+    return _EMBED.match(text, start, len(text) if end is None else end)
 
 
-def match_wiki_link(text: str, start: int) -> re.Match[str] | None:
+def match_wiki_link(text: str, start: int, end: int | None = None) -> re.Match[str] | None:
     """An escaped bang may precede navigation; an escaped bracket cannot."""
     if not text.startswith("[[", start) or _is_backslash_escaped(text, start):
         return None
     if start > 0 and text[start - 1] == "!" and not _is_backslash_escaped(text, start - 1):
         return None
-    return _LINK.match(text, start)
+    return _LINK.match(text, start, len(text) if end is None else end)
 
 
 def iter_wiki_embeds(text: str) -> Iterator[re.Match[str]]:

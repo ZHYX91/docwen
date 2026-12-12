@@ -44,6 +44,7 @@ from docwen_core.links._markdown_references import (
     _ACTIVE_REFERENCE_IMAGE_SOURCE,
     FootnoteDefinitionContext,
     MarkdownReferenceDefinition,
+    parse_image_label_reference,
     parse_markdown_image,
     parse_reference_definition,
     reference_image_source,
@@ -422,6 +423,8 @@ def _inline_source_owners(
         construct = parse_markdown_image(segment, index)
         if construct is None:
             construct = parse_inline_link(segment, index, image=False)
+        if construct is None and include_link_syntax:
+            construct = parse_image_label_reference(segment, index)
         if construct is not None:
             if remaining_depth == 0:
                 from docwen_core.markdown_analysis import MarkdownAnalysisError

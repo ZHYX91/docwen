@@ -161,7 +161,9 @@ def _wiki(
     if not embed and start and text[start - 1] == "@" and not _is_backslash_escaped(text, start - 1):
         # Semantic references stay literal when the dialect disables them.
         return None
-    match = match_wiki_embed(text, start) if embed else match_wiki_link(text, start)
+    # The final bracket can belong to the outer Markdown label. Matching
+    # against the entire suffix would consume it as Wiki alias text.
+    match = match_wiki_embed(text, start, end) if embed else match_wiki_link(text, start, end)
     if match is None or match.end() != end:
         raise MarkdownAnalysisError("wiki_range_invalid")
     raw = match.group(1)
@@ -280,7 +282,7 @@ def body_edits(
         elif (
             owner.kind == "wikilink" and text.startswith("![[", start) and link_config.embed_wiki_image_mode == "embed"
         ):
-            match = match_wiki_embed(text, start)
+            match = match_wiki_embed(text, start, owner.end)
             if match and match.group(1).strip().startswith("#"):
                 edit = BodyEdit(start, owner.end, escape_markdown_source_literal(match.group()), "local_embed")
         if edit is not None:

@@ -486,3 +486,49 @@ def test_note_indents_and_missing_reference_diagnostics(machine, tmp_path, inden
         xml = archive.read("word/footnotes.xml")
         assert b"<w:drawing" in xml and b"none.png" not in xml
     assert any(d["code"] == "docwen.markdown.image.reference_missing" for d in machine.diagnostics)
+
+
+def test_nested_wiki_alias_sizes_preserve_the_outer_link_delimiters(machine, tmp_path):
+    tokens = [
+        "![[photo.png]]",
+        "![[photo.png|Alt]]",
+        "![[photo.png|240]]",
+        r"![[photo.png\|Alias]]",
+        r"![[photo.png\|180x96]]",
+    ]
+    wrappers = ["[{}](https://example.org)", "[{}][ref]"]
+    text = (
+        "\n\n".join(wrapper.format(token) for wrapper in wrappers for token in tokens)
+        + "\n\n[ref]: https://example.org"
+    )
+    source, options, requests = _analyze(machine, tmp_path, text)
+    assert [text[r["range"]["start"] : r["range"]["end"]] for r in requests] == tokens * 2
+    assert [r["target"] for r in requests] == ["photo.png"] * len(tokens) * 2
+    image = _picture(tmp_path, "file.png", "blue")
+    options["resource_bindings"]["items"] = [{"id": r["id"], "input_id": image["input_id"]} for r in requests]
+    staging = tmp_path / "bound"
+    document = Document(str(machine.execute(staging, machine.plan(staging, [source, image], options), DOCX_MEDIA)))
+    links = document.element.xpath(".//w:hyperlink[.//w:drawing]")
+    assert len(links) == len(tokens) * 2, document.element.xml
+    assert not any(p.text.strip() for p in document.paragraphs if p._p.xpath(".//w:drawing"))
+    for link, (description, width, height) in zip(
+        links,
+        [
+            ("photo.png", None, None),
+            ("Alt", None, None),
+            ("photo.png", 240, None),
+            ("Alias", None, None),
+            ("photo.png", 180, 96),
+        ]
+        * 2,
+        strict=True,
+    ):
+        assert document.part.rels[link.get(qn("r:id"))].target_ref == "https://example.org"
+        assert not list(link.iter(qn("w:t")))
+        (properties,) = link.iter(qn("wp:docPr"))
+        assert properties.get("descr") == description
+        (extent,) = link.iter(qn("wp:extent"))
+        if width:
+            assert round(int(extent.get("cx")) / 9525) == width
+        if height:
+            assert round(int(extent.get("cy")) / 9525) == height
