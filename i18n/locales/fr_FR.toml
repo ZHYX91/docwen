@@ -1268,6 +1268,8 @@ no_table_selected = "Pas de tableau"
 # =============================================================================
 merge_scope = "1 fichier de référence et {count} fichiers à intégrer dans la catégorie actuelle. Seules les feuilles actives sont fusionnées ; les autres feuilles de référence sont conservées et celles des fichiers à intégrer sont ignorées. Les cellules fusionnées sont séparées et remplies avec la valeur en haut à gauche."
 [action_area]
+numbering_scheme_unavailable = "Sélection indisponible"
+numbering_scheme_unavailable_hint = "Le schéma de numérotation sélectionné ({scheme}) est indisponible. Choisissez un autre schéma ou désactivez la numérotation des titres."
 recognize_tables = "Reconnaître la structure des tableaux"
 table_model_unavailable = "Modèles de tableaux indisponibles ; le texte OCR sera conservé."
 route_options_unavailable = "Les opérations disponibles n’ont pas pu être chargées ; la génération est désactivée pour éviter une demande incorrecte."

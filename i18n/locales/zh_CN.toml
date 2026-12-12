@@ -1269,6 +1269,8 @@ no_table_selected = "未选中表格"
 # =============================================================================
 merge_scope = "当前类别中 1 个基表和 {count} 个采集文件。只汇总各文件的活动工作表；保留基表的其他工作表，忽略采集文件的其他工作表。合并单元格会拆开，并填入左上角的值。"
 [action_area]
+numbering_scheme_unavailable = "已选方案不可用"
+numbering_scheme_unavailable_hint = "所选编号方案（{scheme}）不可用。请选择其他方案，或关闭标题编号。"
 recognize_tables = "识别表格结构"
 table_model_unavailable = "表格模型不可用；将保留普通 OCR 文本。"
 route_options_unavailable = "无法加载生成选项，暂时不能生成文件。"

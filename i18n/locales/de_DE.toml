@@ -1195,6 +1195,8 @@ no_table_selected = "Keine Tabelle"
 # =============================================================================
 merge_scope = "1 Basisdatei und {count} Sammeldateien in der aktuellen Kategorie. Nur aktive Blätter werden zusammengeführt; weitere Basisblätter bleiben erhalten, weitere Sammelblätter werden ignoriert. Verbundene Zellen werden getrennt und mit dem Wert oben links gefüllt."
 [action_area]
+numbering_scheme_unavailable = "Auswahl nicht verfügbar"
+numbering_scheme_unavailable_hint = "Das ausgewählte Nummerierungsschema ({scheme}) ist nicht verfügbar. Wählen Sie ein anderes Schema oder deaktivieren Sie die Überschriftennummerierung."
 recognize_tables = "Tabellenstruktur erkennen"
 table_model_unavailable = "Tabellenmodelle nicht verfügbar; der OCR-Text bleibt erhalten."
 route_options_unavailable = "Verfügbare Vorgänge konnten nicht geladen werden; die Erzeugung ist deaktiviert, um eine falsche Anfrage zu vermeiden."

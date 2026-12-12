@@ -29,6 +29,7 @@ from docwen_cli.options.to_markdown import build_to_markdown_options
 from docwen_core.formats.categories import CATEGORY_DOCUMENT, CATEGORY_SPREADSHEET, get_category
 from docwen_core.options import PROOFREAD_OPTIONS_SCHEMA
 from docwen_gui.i18n import t as _t
+from docwen_gui.numbering_schemes import numbering_scheme_exists
 
 from ._optimization_filter import (
     OptimizationChoice,
@@ -472,9 +473,22 @@ class ActionAreaViewModel(QObject):
     @property
     def generation_ready(self) -> bool:
         """Markdown export does not require a document or spreadsheet template."""
-        return self._target_route_choices_result.get(self._target_format) is not None and (
-            self.template_ready or self._target_format == "md"
+        return (
+            self._target_route_choices_result.get(self._target_format) is not None
+            and (self.template_ready or self._target_format == "md")
+            and self.numbering_ready
         )
+
+    @property
+    def numbering_ready(self) -> bool:
+        """Only enabled numbering requires the selected scheme to still exist."""
+        if self._file_type == MODE_DOCUMENT and self._show_numbering and self._doc_add_numbering:
+            scheme = self._doc_numbering_scheme
+        elif self._file_type == MODE_MD_TO_DOCUMENT and self._target_format != "md" and self._md_add_numbering:
+            scheme = self._md_numbering_scheme
+        else:
+            return True
+        return numbering_scheme_exists(self.numbering_scheme_config(), scheme)
 
     @property
     def target_route_sources(self) -> tuple[RuntimeRouteSource, ...]:
@@ -972,6 +986,12 @@ class ActionAreaViewModel(QObject):
         fmt = target_format or self._target_format
         if options is None:
             options = self.collect_options()
+
+        if options.get("add_numbering") and not numbering_scheme_exists(
+            self.numbering_scheme_config(), options.get("numbering_scheme")
+        ):
+            logger.warning("Conversion not started: selected numbering scheme is unavailable")
+            return
 
         logger.info("Conversion requested: %s -> %s", fp, fmt)
         self.conversion_requested.emit(fmt, fp, options)

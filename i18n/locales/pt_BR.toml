@@ -1269,6 +1269,8 @@ no_table_selected = "Sem tabela"
 # =============================================================================
 merge_scope = "1 arquivo base e {count} arquivos de coleta na categoria atual. Somente as planilhas ativas são combinadas; as demais planilhas da base são mantidas e as dos arquivos de coleta são ignoradas. Células mescladas são separadas e preenchidas com o valor do canto superior esquerdo."
 [action_area]
+numbering_scheme_unavailable = "Seleção indisponível"
+numbering_scheme_unavailable_hint = "O esquema de numeração selecionado ({scheme}) não está disponível. Escolha outro esquema ou desative a numeração dos títulos."
 recognize_tables = "Reconhecer estrutura de tabelas"
 table_model_unavailable = "Modelos de tabela indisponíveis; o texto OCR será preservado."
 route_options_unavailable = "Não foi possível carregar as operações disponíveis; a geração está desativada para evitar uma solicitação incorreta."

@@ -1195,6 +1195,8 @@ no_table_selected = "선택된 표가 없습니다"
 # =============================================================================
 merge_scope = "현재 범주의 기준 파일 1개와 수집 파일 {count}개가 대상입니다. 활성 시트만 병합하며 기준 파일의 다른 시트는 보존하고 수집 파일의 다른 시트는 무시합니다. 병합된 셀은 분리한 뒤 왼쪽 위 값으로 채웁니다."
 [action_area]
+numbering_scheme_unavailable = "선택한 방식을 사용할 수 없음"
+numbering_scheme_unavailable_hint = "선택한 번호 매기기 방식({scheme})을 사용할 수 없습니다. 다른 방식을 선택하거나 제목 번호 매기기를 끄세요."
 recognize_tables = "표 구조 인식"
 table_model_unavailable = "표 모델을 사용할 수 없습니다. 일반 OCR 텍스트를 유지합니다."
 route_options_unavailable = "사용 가능한 작업을 불러오지 못해 잘못된 요청을 방지하도록 생성을 비활성화했습니다."
