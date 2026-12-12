@@ -133,7 +133,9 @@ def test_batch_help_and_stop_messages_follow_locale(locale, capsys):
     ]
     TextPresenter().present_batch(results)
     output = capsys.readouterr()
-    assert catalog["result"]["summary"].format(total=4, success=0, failed=4) in output.out
+    assert catalog["result"]["summary"].format(total=4, success=0, failed=0) in output.out
+    assert catalog["result"]["not_started"].format(count=3) in output.out
+    assert catalog["result"]["unconfirmed_count"].format(count=1) in output.out
     for key in ("previous_failure", "timeout", "interrupted", "unconfirmed"):
         assert catalog["result"][key] in output.err
 

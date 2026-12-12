@@ -235,6 +235,9 @@ invalid_tab = "알 수 없는 설정 탭: {tab}"
 
 # CLI 结果消息
 [cli.result]
+submitted = "제출됨 {count}/{total}"
+not_started = "시작하지 않음: {count}"
+unconfirmed_count = "취소 미확인: {count}"
 success = "변환 성공"
 failed = "변환 실패"
 retained = "보존됨"

@@ -235,6 +235,9 @@ invalid_tab = "Неизвестная вкладка настроек: {tab}"
 
 # CLI 结果消息
 [cli.result]
+submitted = "Отправлено: {count}/{total}"
+not_started = "Не запущено: {count}"
+unconfirmed_count = "Отмена не подтверждена: {count}"
 success = "Преобразование выполнено"
 failed = "Ошибка преобразования"
 retained = "Сохранено"

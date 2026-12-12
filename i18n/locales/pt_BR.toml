@@ -311,6 +311,9 @@ invalid_tab = "Aba de configurações desconhecida: {tab}"
 
 # CLI 结果消息
 [cli.result]
+submitted = "Enviados: {count}/{total}"
+not_started = "Não iniciados: {count}"
+unconfirmed_count = "Cancelamento não confirmado: {count}"
 success = "Conversão concluída"
 failed = "Falha na conversão"
 retained = "Mantido"

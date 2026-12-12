@@ -312,6 +312,9 @@ invalid_tab = "Không nhận dạng được tab cài đặt: {tab}"
 
 # CLI 结果消息
 [cli.result]
+submitted = "Đã gửi {count}/{total}"
+not_started = "Chưa bắt đầu: {count}"
+unconfirmed_count = "Chưa xác nhận hủy: {count}"
 success = "Chuyển đổi thành công"
 failed = "Chuyển đổi thất bại"
 retained = "Đã giữ lại"

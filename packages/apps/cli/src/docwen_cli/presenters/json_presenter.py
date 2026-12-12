@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from docwen_application.execution_outcomes import retained_outputs
+from docwen_application.execution_outcomes import execution_state, retained_outputs
 from docwen_cli.error_registry import public_error_code
 from docwen_cli.file_admission_i18n import detected_format_acceptance_hint
 from docwen_cli.protocol import category_for_error_code, make_envelope
@@ -298,7 +298,7 @@ class JsonPresenter:
         success_count = sum(1 for r in results if getattr(r, "success", False))
         failed_count = total - success_count
         processed_count = sum(
-            1 for result in results if self._execution_state(result) not in {"not_started", "cancellation_unconfirmed"}
+            1 for result in results if execution_state(result) not in {"not_started", "cancellation_unconfirmed"}
         )
 
         batch_items: list[dict[str, Any]] = []
@@ -312,7 +312,7 @@ class JsonPresenter:
         data: dict[str, Any] = {
             "total": total,
             "processed": processed_count,
-            "not_started": sum(self._execution_state(r) == "not_started" for r in results),
+            "not_started": sum(execution_state(r) == "not_started" for r in results),
             "succeeded": success_count,
             "failed": failed_count,
             "interrupted": interrupted,
@@ -390,7 +390,7 @@ class JsonPresenter:
             "error": None,
             "details": {},
         }
-        if state := self._execution_state(result):
+        if state := execution_state(result):
             item["details"]["execution_state"] = state
             reason = result.metrics.extra.get("stop_reason")
             if reason in ("previous_failure", "timeout", "interrupted"):
@@ -424,12 +424,6 @@ class JsonPresenter:
                     "The batch item failed without a structured runtime error.",
                 )
         return item
-
-    @staticmethod
-    def _execution_state(result: Any) -> str:
-        extra = getattr(getattr(result, "metrics", None), "extra", None)
-        state = extra.get("execution_state", "") if isinstance(extra, dict) else ""
-        return state if state in {"not_started", "cancellation_unconfirmed"} else ""
 
     # ── Generic data output ──────────────────────────────────────
 

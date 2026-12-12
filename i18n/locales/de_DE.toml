@@ -235,6 +235,9 @@ invalid_tab = "Unbekannter Tab in den Einstellungen: {tab}"
 
 # CLI 结果消息
 [cli.result]
+submitted = "Übermittelt: {count}/{total}"
+not_started = "Nicht gestartet: {count}"
+unconfirmed_count = "Abbruch unbestätigt: {count}"
 success = "Konvertierung erfolgreich"
 failed = "Konvertierung fehlgeschlagen"
 retained = "Beibehalten"

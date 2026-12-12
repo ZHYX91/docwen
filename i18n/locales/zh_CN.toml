@@ -312,6 +312,9 @@ invalid_tab = "未知设置选项卡：{tab}"
 
 # CLI 结果消息
 [cli.result]
+submitted = "已提交 {count}/{total}"
+not_started = "未开始: {count}"
+unconfirmed_count = "取消未确认: {count}"
 success = "转换成功"
 failed = "转换失败"
 retained = "已保留"

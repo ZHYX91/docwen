@@ -308,6 +308,9 @@ invalid_tab = "Onglet de paramètres inconnu : {tab}"
 
 # CLI 结果消息
 [cli.result]
+submitted = "Soumis : {count}/{total}"
+not_started = "Non démarrés : {count}"
+unconfirmed_count = "Annulations non confirmées : {count}"
 success = "Conversion réussie"
 failed = "Échec de la conversion"
 retained = "Conservé"

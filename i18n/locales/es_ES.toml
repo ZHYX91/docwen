@@ -312,6 +312,9 @@ invalid_tab = "Pestaña de ajustes desconocida: {tab}"
 
 # CLI 结果消息
 [cli.result]
+submitted = "Enviados: {count}/{total}"
+not_started = "Sin iniciar: {count}"
+unconfirmed_count = "Cancelación sin confirmar: {count}"
 success = "Conversión correcta"
 failed = "Error de conversión"
 retained = "Conservado"

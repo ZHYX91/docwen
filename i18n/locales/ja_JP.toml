@@ -235,6 +235,9 @@ invalid_tab = "不明な設定タブ: {tab}"
 
 # CLI 结果消息
 [cli.result]
+submitted = "投入済み {count}/{total}"
+not_started = "未開始: {count}"
+unconfirmed_count = "キャンセル未確認: {count}"
 success = "変換が完了しました"
 failed = "変換に失敗しました"
 retained = "保存済み"

@@ -312,6 +312,9 @@ invalid_tab = "صفحة إعدادات غير معروفة: {tab}"
 
 # CLI 结果消息
 [cli.result]
+submitted = "أُرسل {count}/{total}"
+not_started = "لم يبدأ: {count}"
+unconfirmed_count = "إلغاء غير مؤكد: {count}"
 success = "نجح التحويل"
 failed = "فشل التحويل"
 retained = "تم الاحتفاظ به"

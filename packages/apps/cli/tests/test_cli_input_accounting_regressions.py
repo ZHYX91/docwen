@@ -402,3 +402,46 @@ def test_password_prompt_rejects_expanded_inputs_before_runtime(tmp_path, monkey
     assert "exactly one input" in json.loads(capsys.readouterr().out)["error"]["message"]
     controller.describe_runtime_capabilities.assert_not_called()
     controller.execute_single.assert_not_called()
+
+
+def test_parallel_failures_distinguish_submissions_from_completed_and_unstarted(tmp_path, monkeypatch, capsys):
+    from threading import Barrier
+
+    from docwen_cli.commands.execution_v3 import execute_execution
+    from docwen_cli.main import _build_parser
+    from docwen_core.models.result import ConversionErrorInfo
+
+    files = [tmp_path / f"input-{i}.md" for i in range(3)]
+    for file in files:
+        file.write_text("# example", encoding="utf-8")
+    args = _build_parser().parse_args(
+        ["batch", "convert", *map(str, files), "--jobs", "2", "--to", "docx", "--output-dir", str(tmp_path / "out")]
+    )
+    barrier = Barrier(2)
+
+    def fail(request):
+        barrier.wait(timeout=5)
+        return ConversionResult(
+            task_id=request.request_id,
+            success=False,
+            error=ConversionErrorInfo(error_type="conversion_failed", message="failed"),
+        )
+
+    controller = make_controller_mock_with_cancellation()
+    controller.has_runtime = True
+    controller.execute_single.side_effect = fail
+    catalog = bundled_available_runtime_catalog()
+    monkeypatch.setattr(convert, "runtime_route_catalog", lambda _controller: catalog)
+    monkeypatch.setattr(convert.os, "cpu_count", lambda: 2)
+    assert execute_execution(args, controller) == 1
+    assert controller.execute_single.call_count == 2
+    output = capsys.readouterr()
+    assert output.err.splitlines()[:4] == [
+        "已提交 1/3",
+        "已提交 2/3",
+        "已完成 1/3，失败 1",
+        "已完成 2/3，失败 2",
+    ]
+    assert "已完成" not in output.err.splitlines()
+    assert "CLI_NOT_STARTED" in output.err
+    assert "成功: 0  |  失败: 2  |  未开始: 1" in output.out

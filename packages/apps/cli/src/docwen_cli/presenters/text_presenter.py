@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-from docwen_application.execution_outcomes import retained_outputs
+from docwen_application.execution_outcomes import execution_state, retained_outputs
 from docwen_cli.i18n import cli_t
 
 
@@ -87,7 +87,9 @@ class TextPresenter:
         """Present a batch of conversion results with summary."""
         total = len(results)
         success = sum(1 for r in results if getattr(r, "success", False))
-        failed = total - success
+        not_started = sum(execution_state(r) == "not_started" for r in results)
+        unconfirmed = sum(execution_state(r) == "cancellation_unconfirmed" for r in results)
+        failed = total - success - not_started - unconfirmed
 
         # Per-file results
         for idx, r in enumerate(results):
@@ -97,6 +99,10 @@ class TextPresenter:
 
         # Summary
         summary = cli_t("cli.result.summary", total=total, success=success, failed=failed)
+        if not_started:
+            summary += "  |  " + cli_t("cli.result.not_started", count=not_started)
+        if unconfirmed:
+            summary += "  |  " + cli_t("cli.result.unconfirmed_count", count=unconfirmed)
         self._output("\n" + summary)
 
     def _present_batch_item(self, result: Any, *, input_file: str | None = None) -> None:
@@ -108,7 +114,8 @@ class TextPresenter:
             self._present_warnings(result, input_path=input_path)
         else:
             msg = self._failure_message(result)
-            self._error(f"  FAIL  {input_path}: {msg}")
+            marker = getattr(result.error, "diagnostic_code", "") if execution_state(result) else "FAIL"
+            self._error(f"  {marker}  {input_path}: {msg}")
             self._present_retained_outputs(result)
 
     # ── Generic messages ──────────────────────────────────────────

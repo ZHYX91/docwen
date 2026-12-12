@@ -13,8 +13,7 @@ import sys
 from typing import Any
 
 from docwen_application.controller import CapabilityUnavailableError
-from docwen_application.conversion_routes import available_conversion_routes, resolve_conversion_route_plan
-from docwen_application.execution_outcomes import stopped_result
+from docwen_application.execution_outcomes import execution_state, stopped_result
 from docwen_application.runtime_capability_catalog import RuntimeCapabilityCatalog, RuntimeRoute
 from docwen_cli.batch_execution import execute_batch_requests
 from docwen_cli.capabilities import normalize_target_format, runtime_route_catalog
@@ -26,6 +25,7 @@ from docwen_cli.commands.execution_errors import (
     print_unavailable as _print_unavailable,
 )
 from docwen_cli.commands.execution_options import build_execution_options, validate_execution_options
+from docwen_cli.commands.execution_routes import resolve_runtime_route
 from docwen_cli.execution_deadline import Deadline, ExecutionDeadline, NoopDeadline, timeout_result
 from docwen_cli.exit_codes import ExitCode, exit_code_from_error_code
 from docwen_cli.file_admission_i18n import (
@@ -68,7 +68,7 @@ def _resolve_runtime_routes(
             continue
         inspection = _inspection_for(path, inspections)
         try:
-            resolved[path] = _resolve_runtime_route(catalog, inspection, action, target_format)
+            resolved[path] = resolve_runtime_route(catalog, inspection, action, target_format)
         except (CapabilityUnavailableError, ValueError) as exc:
             if batch_failures is None:
                 raise
@@ -80,70 +80,6 @@ def _resolve_runtime_routes(
             )
             stopped = not continue_on_error
     return resolved
-
-
-def _resolve_runtime_route(
-    catalog: RuntimeCapabilityCatalog, inspection: FileInspection, action: str, target_format: str
-) -> RuntimeRoute:
-    if action and not target_format:
-        route = catalog.resolve_action_route(
-            detected_format=inspection.detected_format,
-            workflow_category=inspection.workflow_category,
-            action_name=action,
-        )
-        if route is None:
-            candidates = [
-                candidate
-                for candidate in available_conversion_routes(
-                    catalog, inspection.detected_format, inspection.workflow_category
-                )
-                if candidate.action_name == action
-            ]
-            if len(candidates) == 1:
-                route = candidates[0]
-    else:
-        if not target_format:
-            raise ValueError("Conversion target must be explicit.")
-        route = None
-    resolved_target = target_format or (route.target if route is not None else "")
-    plan = (
-        resolve_conversion_route_plan(
-            catalog,
-            source_format=inspection.detected_format,
-            source_category=inspection.workflow_category,
-            action_name=action,
-            target_format=resolved_target,
-        )
-        if resolved_target
-        else None
-    )
-    route = plan.final_route if plan is not None else None
-    if route is None:
-        requested_operation = "action" if action else "conversion"
-        valid_targets = sorted(
-            {
-                candidate.target
-                for candidate in available_conversion_routes(
-                    catalog,
-                    inspection.detected_format,
-                    inspection.workflow_category,
-                )
-                if candidate.available
-                and candidate.operation == requested_operation
-                and candidate.action_name == action
-            }
-        )
-        target_hint = f" Available targets: {', '.join(valid_targets)}." if valid_targets else ""
-        requested_target = target_format or "<runtime-owned>"
-        raise ValueError(
-            "No canonical runtime route for "
-            f"{inspection.detected_format} -> {requested_target} (action={action!r})."
-            f"{target_hint}"
-        )
-    if plan is not None and not plan.available:
-        unavailable = next(step for step in plan.routes if not step.available)
-        raise CapabilityUnavailableError(f"Runtime route is unavailable: {unavailable.id} ({unavailable.state}).")
-    return route
 
 
 def execute_convert(
@@ -574,7 +510,7 @@ def _execute_single(
         )
         presenter.present_single(result)
 
-    if progress_cb:
+    if progress_cb and getattr(result, "success", False):
         progress_cb(cli_t("info_area.task_state_success"))
 
     return (
@@ -616,7 +552,7 @@ def _execute_batch(
 
     results: list[Any] = [preflight.get(path) for path in files]
     files_to_convert = [(i, path) for i, path in enumerate(files) if path not in preflight]
-    seen_result_count = 0
+    seen_result_count = failed_count = 0
 
     def _build_request(file_path: str) -> ConversionRequest:
         inspection = _inspection_for(file_path, inspections)
@@ -664,15 +600,25 @@ def _execute_batch(
             requests_to_convert.append((index, request))
 
     def _on_result(index: int, result: Any) -> None:
-        nonlocal seen_result_count
+        nonlocal seen_result_count, failed_count
         results[index] = result
+        if execution_state(result):
+            return
         seen_result_count += 1
+        failed_count += int(not result.success)
         if progress_cb:
-            progress_cb(f"... {seen_result_count}/{len(requests_to_convert)}")
+            progress_cb(
+                cli_t(
+                    "info_area.task_progress_detail",
+                    completed=seen_result_count,
+                    total=len(requests_to_convert),
+                    failed=failed_count,
+                )
+            )
 
     def _on_submit(count: int) -> None:
         if progress_cb:
-            progress_cb(f"... {count}/{len(requests_to_convert)}")
+            progress_cb(cli_t("cli.result.submitted", count=count, total=len(requests_to_convert)))
 
     batch = execute_batch_requests(
         controller,
@@ -690,7 +636,7 @@ def _execute_batch(
     exit_code = _present_batch(
         args, files, results, inspections, interrupted=batch.interrupted, timed_out=batch.timed_out
     )
-    if progress_cb:
+    if progress_cb and exit_code == ExitCode.OK:
         progress_cb(cli_t("info_area.task_state_success"))
 
     return exit_code
@@ -928,7 +874,7 @@ def _execute_aggregate(
         )
         presenter.present_single(result)
 
-    if progress_cb:
+    if progress_cb and getattr(result, "success", False):
         progress_cb(cli_t("info_area.task_state_success"))
 
     return (

@@ -300,6 +300,10 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh_CN": "批量校对 DOCX、Markdown 或旧版 Word 文件。",
         "en_US": "Check multiple DOCX, Markdown or legacy Word files.",
     },
+    "info_area.task_progress_detail": {
+        "zh_CN": "已完成 {completed}/{total}，失败 {failed}",
+        "en_US": "Completed {completed}/{total}, failed {failed}",
+    },
     "info_area.task_state_success": {
         "zh_CN": "已完成",
         "en_US": "Completed",
@@ -607,6 +611,18 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
     "cli.messages.batch_exists": {
         "zh_CN": "部分批处理输出目标已存在。",
         "en_US": "One or more batch output targets already exist.",
+    },
+    "cli.result.submitted": {
+        "zh_CN": "已提交 {count}/{total}",
+        "en_US": "Submitted {count}/{total}",
+    },
+    "cli.result.not_started": {
+        "zh_CN": "未开始: {count}",
+        "en_US": "Not started: {count}",
+    },
+    "cli.result.unconfirmed_count": {
+        "zh_CN": "取消未确认: {count}",
+        "en_US": "Cancellation unconfirmed: {count}",
     },
     "common.error": {
         "zh_CN": "错误",

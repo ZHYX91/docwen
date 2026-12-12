@@ -37,6 +37,13 @@ def stopped_result(task_id: str, *, reason: BatchStopReason, unconfirmed: bool =
     )
 
 
+def execution_state(result: object) -> str:
+    """Only stopped items have a special state outside the processed counts."""
+    extra = getattr(getattr(result, "metrics", None), "extra", None)
+    state = extra.get("execution_state", "") if isinstance(extra, dict) else ""
+    return state if state in {"not_started", "cancellation_unconfirmed"} else ""
+
+
 def retained_outputs(result: ConversionResult) -> tuple[ArtifactManifest, ...]:
     """Report only finalized files from a failed local task, never a Machine staging tree.
 

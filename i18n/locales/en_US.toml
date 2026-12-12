@@ -312,6 +312,9 @@ invalid_tab = "Unknown settings tab: {tab}"
 
 # CLI 结果消息
 [cli.result]
+submitted = "Submitted {count}/{total}"
+not_started = "Not started: {count}"
+unconfirmed_count = "Cancellation unconfirmed: {count}"
 success = "Conversion succeeded"
 failed = "Conversion failed"
 retained = "Retained"
