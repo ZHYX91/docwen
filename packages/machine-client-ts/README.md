@@ -45,7 +45,12 @@ whose owner may still be active. Keep raw diagnostics and host paths out of publ
 
 `verifyText` accepts the exact input bytes or an unmodified string and a host SHA-256
 function. Convert diagnostic spans with `toUtf16Diagnostics` against those verified
-snapshots before applying edits. For a v2 proofreading report, use
+snapshots before applying edits. Markdown evidence must pair its diagnostic code
+with the documented severity and allowed fix. Renderer warnings carry no fixes.
+Coordinate conversion does not authorize a rewrite. Before committing any change,
+verify the source again and check that the fix still applies to that document.
+
+For a v2 proofreading report, use
 `verifyProofreadSource` with the exact source and `parseProofreadReport` with the
 captured bytes, verified snapshot and effective checks. Reject invalid reports. Revalidate the original before writing.
 

@@ -25,6 +25,37 @@ function span(raw: unknown, length: number, insertion = false): Span {
   return { start, end };
 }
 
+// The generic Machine envelope is extensible. Markdown evidence uses a
+// closed vocabulary, including four renderer warnings without rewrites.
+const markdownErrors = new Map<string, string | null>([
+  ["anchor.dangling", null],
+  ["anchor.duplicate", "rename_anchor"],
+  ["anchor.invalid_id", "rename_anchor"],
+  ["caption.content_required", null],
+  ["caption.object_mismatch", null],
+  ["caption.empty_equation_target_required", "add_semantic_id"],
+  ["cross_reference.missing", "add_semantic_id"],
+  ["cross_reference.ambiguous", null],
+  ["cross_reference.non_semantic_target", "move_anchor_to_declaration"],
+]);
+const markdownWarnings = new Set([
+  "cross_reference.alias_stale", "image.reference_missing", "image.animation_first_frame",
+  "navigation.unresolved", "embed.literal",
+]);
+
+function markdownFix(item: JsonObject): string | undefined {
+  const prefix = "docwen.markdown.";
+  if (typeof item.code !== "string" || !item.code.startsWith(prefix)) return undefined;
+  const code = item.code.slice(prefix.length);
+  if (markdownWarnings.has(code)) {
+    check(item.severity === "warning");
+    return undefined;
+  }
+  const fix = markdownErrors.get(code);
+  check(fix !== undefined && item.severity === "error");
+  return fix === null ? undefined : prefix + "fix." + fix;
+}
+
 function evidence(item: JsonObject, length: number): void {
   span(item.range, length);
   const related = item.related_ranges === undefined ? [] : item.related_ranges;
@@ -32,10 +63,14 @@ function evidence(item: JsonObject, length: number): void {
   for (const range of related) span(range, length);
   const fixes = item.fixes === undefined ? [] : item.fixes;
   check(Array.isArray(fixes) && fixes.length <= 8);
+  const permittedFix = markdownFix(item);
   const seen = new Set<string>();
   for (const raw of fixes) {
     const { fix_id, edits } = record(raw, ["fix_id", "edits"]);
     check(identifier(fix_id) && !seen.has(fix_id));
+    if (String(item.code).startsWith("docwen.markdown.") || fix_id.startsWith("docwen.markdown.")) {
+      check(fix_id === permittedFix);
+    }
     seen.add(fix_id);
     check(Array.isArray(edits) && edits.length >= 1 && edits.length <= 16);
     let previousEnd = 0;

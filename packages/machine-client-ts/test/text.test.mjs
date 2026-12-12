@@ -135,14 +135,14 @@ test("build global segment boundaries from verified originals, including empty a
 
 function diagnostic(source) {
   return {
-    code: "docwen.markdown.invalid", message: "Invalid reference", severity: "error",
+    code: "docwen.markdown.cross_reference.non_semantic_target", message: "Invalid reference", severity: "error",
     evidence_schema: "docwen.machine.diagnostic_evidence.v1",
     source: {
       input_id: source.input_id, sha256: source.sha256, encoding: "utf-8",
       coordinate_system: "unicode_code_point", offset_base: 0, range_end: "exclusive",
     },
     range: span(1, 2), related_ranges: [span(2, 4)],
-    fixes: [{ fix_id: "replace", edits: [
+    fixes: [{ fix_id: "docwen.markdown.fix.move_anchor_to_declaration", edits: [
       { range: span(1, 2), replacement: "文" },
       { range: span(4, 4), replacement: "!" },
     ] }],
@@ -192,4 +192,31 @@ test("only byte views preserve the verified size and digest", async () => {
   for (const invalid of [new Uint16Array([65]), new DataView(new ArrayBuffer(2)), new Int8Array([65, 0])]) {
     await assert.rejects(verifyText(input, invalid, options), failure("source_identity"));
   }
+});
+
+test("Markdown source diagnostics authorize only their documented severity and fix", async () => {
+  const source = await snapshot("a😀b😀");
+  const item = diagnostic(source);
+  const project = change => toUtf16Diagnostics(source, [{ ...item, ...change }]);
+  for (const suffix of ["anchor.dangling", "caption.content_required", "caption.object_mismatch",
+    "cross_reference.ambiguous"]) {
+    const code = "docwen.markdown." + suffix;
+    project({ code, fixes: [] });
+    assert.throws(() => project({ code }), { code: "invalid_diagnostic" });
+  }
+  for (const suffix of ["cross_reference.alias_stale", "image.reference_missing",
+    "image.animation_first_frame", "navigation.unresolved", "embed.literal"]) {
+    const code = "docwen.markdown." + suffix;
+    project({ code, fixes: [], severity: "warning" });
+    assert.throws(() => project({ code, fixes: [] }), { code: "invalid_diagnostic" });
+    assert.throws(() => project({ code, severity: "warning" }), { code: "invalid_diagnostic" });
+  }
+  for (const [suffix, fix] of [["anchor.duplicate", "rename_anchor"], ["anchor.invalid_id", "rename_anchor"],
+    ["caption.empty_equation_target_required", "add_semantic_id"], ["cross_reference.missing", "add_semantic_id"]]) {
+    const code = "docwen.markdown." + suffix;
+    project({ code, fixes: [{ ...item.fixes[0], fix_id: "docwen.markdown.fix." + fix }] });
+    assert.throws(() => project({ code }), { code: "invalid_diagnostic" });
+  }
+  assert.throws(() => project({ code: "docwen.markdown.unknown", fixes: [] }), { code: "invalid_diagnostic" });
+  assert.throws(() => project({ fixes: [{ ...item.fixes[0], fix_id: "unknown" }] }), { code: "invalid_diagnostic" });
 });
