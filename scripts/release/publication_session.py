@@ -269,7 +269,7 @@ class ReleaseSession:
         verify_candidate_jobs(jobs)
         verify_client_producer(self.api, self.manifest, jobs)
 
-    def verify_accepted_source(self) -> None:
+    def verify_accepted_source(self) -> dict[str, str]:
         """Keep the verified candidate through either an ancestry-preserving or squash merge."""
 
         repository = self.api.get(self.prefix)
@@ -298,7 +298,7 @@ class ReleaseSession:
                 )
                 basis = "identical-tree"
         require(accepted, "candidate source has not been accepted by the default branch")
-        self.save(acceptedSource={"defaultBranch": branch, "commit": head_sha, "basis": basis})
+        return {"defaultBranch": branch, "commit": head_sha, "basis": basis}
 
     def verify_tag(self, *, wait: bool = False) -> None:
         record = read_with_retry(
@@ -340,7 +340,6 @@ class ReleaseSession:
 
     def verify_provenance(self) -> None:
         verify_provenance(self.directory, self.manifest, (*self.assets, MANIFEST_NAME))
-        self.save(provenance="verified")
 
     def validate_release(self, release: dict[str, Any]) -> None:
         require(type(release.get("id")) is int and release["id"] > 0, "release ID missing")
@@ -538,7 +537,7 @@ class ReleaseSession:
 
         return read_with_retry(read, budget=read_budget(), allow_missing=True)
 
-    def prepare_publication(self) -> None:
+    def prepare_publication(self, *, preserve_checkpoint: bool = False) -> None:
         require(self.manifest["schema"] == SCHEMA, "historical candidates are read-only")
         require(
             type(self.identity["artifactId"]) is int
@@ -564,8 +563,11 @@ class ReleaseSession:
         self.verify_provenance()
         subject = verify_acceptance(self.api, self.manifest, self.identity, source=publication_contract.SOURCE_ROOT)
         require(self.state.get("acceptanceSha256", subject) == subject, "original acceptance changed")
-        self.save(acceptanceSha256=subject)
-        self.verify_accepted_source()
+        accepted = self.verify_accepted_source()
+        # A resume preflight must leave the predecessor byte-identical even if main advanced.
+        # The claimed dispatch rechecks admission and records the live head before writing.
+        if not preserve_checkpoint:
+            self.save(provenance="verified", acceptanceSha256=subject, acceptedSource=accepted)
 
     def publish(self, *, notes: str) -> dict[str, Any]:
         self.prepare_publication()

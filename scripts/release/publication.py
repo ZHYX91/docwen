@@ -488,13 +488,14 @@ def main(argv: list[str] | None = None) -> int:
             if args.operation == "publish":
                 assert session.expected_notes is not None
                 if args.prepare_only:
-                    session.prepare_publication()
+                    session.prepare_publication(preserve_checkpoint=restored_progress is not None)
                     result = session.state
                 else:
                     result = session.publish(notes=session.expected_notes)
             else:
                 session.verify_source()
                 session.verify_provenance()
+                session.save(provenance="verified")
                 if args.operation == "inspect":
                     session.save(stage="candidate-verified", origin=session.manifest["origin"], assets=session.assets)
                     result = session.state

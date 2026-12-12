@@ -26,7 +26,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request):
     monkeypatch.setattr(
         publication_session, "read_with_retry", functools.partial(read_with_retry, clock=clock.time, sleep=clock.sleep)
     )
-    monkeypatch.setattr(ReleaseSession, "verify_provenance", lambda self: self.save(provenance="verified"))
+    monkeypatch.setattr(ReleaseSession, "verify_provenance", lambda self: None)
     receipt = tmp_path / "progress.json"
 
     def create():
@@ -470,7 +470,7 @@ def test_branch_candidate_creates_its_tag_once_and_reconciles_interruption(
     monkeypatch.setattr(
         publication_session, "read_with_retry", functools.partial(read_with_retry, clock=clock.time, sleep=clock.sleep)
     )
-    monkeypatch.setattr(ReleaseSession, "verify_provenance", lambda self: self.save(provenance="verified"))
+    monkeypatch.setattr(ReleaseSession, "verify_provenance", lambda self: None)
     receipt = tmp_path / "progress.json"
 
     def create():
@@ -681,3 +681,19 @@ def test_readback_rechecks_release_after_last_download(session, monkeypatch, cha
         reader.verify_published()
     assert len(api.downloads) == len(reader.assets)
     assert read_object(reader.receipt)["stage"] != "verified"
+
+
+def test_resume_preflight_preserves_original_progress_when_main_advances(session) -> None:
+    api, create, receipt, _ = session
+    create().prepare_publication()
+    predecessor = receipt.read_bytes()
+    api.default_head["sha"] = "e" * 40
+    create().prepare_publication(preserve_checkpoint=True)
+    assert receipt.read_bytes() == predecessor
+    assert not api.writes
+    claim = receipt.with_name("prepared.json")
+    claim.hardlink_to(receipt)
+    create().publish(notes="Release notes")
+    assert claim.read_bytes() == predecessor
+    assert read_object(receipt)["acceptedSource"]["basis"] == "ancestor"
+    assert read_object(receipt)["acceptedSource"]["commit"] == api.default_head["sha"]
