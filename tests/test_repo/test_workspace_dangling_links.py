@@ -8,7 +8,8 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from tests.test_repo.test_workspace_housekeeping_plan import _lease, _workspace
+from tests.support.housekeeping import create_lease as _lease
+from tests.support.housekeeping import create_workspace as _workspace
 from tools import workspace_cleanup
 
 pytestmark = [pytest.mark.unit, pytest.mark.windows_only, pytest.mark.skipif(os.name != "nt", reason="Windows links")]
