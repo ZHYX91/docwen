@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from scripts.release import build_production_candidate as production
 from scripts.release import v4_package_input_build as v4_build
-from scripts.release.publication_contract import CHECKSUM_NAME, package_names
+from scripts.release.publication_contract import CHECKSUM_NAME, release_asset_names
 
 from docwen_core.version import PRODUCT_VERSION
 
@@ -30,7 +30,11 @@ def test_windows_production_manifest_has_one_offline_asset_and_fixed_epoch() -> 
     assert manifest["channels"]["offlineZip"]["timestamp"] == "fixed-reproducibility-epoch"
     assert manifest["channels"]["offlineZip"]["assetName"] == "DocWen-windows-x64.zip"
     assert "DocWenCLI-windows-x64.zip" not in json.dumps(manifest)
-    assert manifest["releaseAssetAllowlist"] == [*package_names(PRODUCT_VERSION), CHECKSUM_NAME]
+    client = json.loads((ROOT / "packages/machine-client-ts/package.json").read_bytes())
+    assert manifest["releaseAssetAllowlist"] == [
+        *release_asset_names(PRODUCT_VERSION, client["version"]),
+        CHECKSUM_NAME,
+    ]
     assert manifest["toolchain"]["python"] == {
         "implementation": "CPython",
         "fullVersion": "3.12.13",
@@ -42,7 +46,35 @@ def test_windows_production_manifest_has_one_offline_asset_and_fixed_epoch() -> 
 
 def test_source_contracts_are_current() -> None:
     manifest = production.read_manifest(MANIFEST)
-    production.verify_source_contracts(ROOT, manifest)
+    hashes = production.verify_source_contracts(ROOT, manifest)
+    for name in production.CLIENT_INPUTS[:2]:
+        assert hashes[name] == hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("name", production.CLIENT_INPUTS[:2])
+def test_changed_client_inputs_block_windows_production(monkeypatch, name):
+    original = production.file_identity
+
+    def drift(path):
+        if path == ROOT / name:
+            return {"sha256": "0" * 64}
+        return original(path)
+
+    monkeypatch.setattr(production, "file_identity", drift)
+    with pytest.raises(production.ProductionBuildError, match="source_contract_hash_mismatch"):
+        production.verify_source_contracts(ROOT, production.read_manifest(MANIFEST))
+
+
+@pytest.mark.parametrize("replacement", [None, "zhyx91-docwen-machine-client-9.9.9.tgz", "DocWenCLI-windows-x64.zip"])
+def test_windows_release_policy_rejects_missing_or_wrong_client(replacement):
+    manifest = production.read_manifest(MANIFEST)
+    names = manifest["releaseAssetAllowlist"]
+    if replacement is None:
+        names.pop(-2)
+    else:
+        names[-2] = replacement
+    with pytest.raises(production.ProductionBuildError, match="release_asset_allowlist_drift"):
+        production.verify_source_contracts(ROOT, manifest)
 
 
 def test_toolchain_hashes_the_base_interpreter_not_the_path_bound_venv_launcher(

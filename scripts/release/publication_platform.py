@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import shutil
 import stat
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+from scripts.release.publication_client import verify_client_producer
 from scripts.release.publication_contract import (
     CHECKSUM_NAME,
     MANIFEST_NAME,
+    SCHEMA,
+    SOURCE_ROOT,
     canonical_digest,
     canonical_json,
     checksum_bytes,
@@ -48,7 +52,11 @@ def _download(api: GitHub, artifact: dict[str, Any], output: Path, names: set[st
         )
         require(
             all(
-                not entry.is_dir() and not stat.S_ISLNK(entry.external_attr >> 16) and entry.file_size <= limit
+                entry.filename == entry.orig_filename
+                and not entry.is_dir()
+                and stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG)
+                and not entry.flag_bits & 1
+                and entry.file_size <= limit
                 for entry in entries
             ),
             "unexpected artifact member",
@@ -60,7 +68,10 @@ def _download(api: GitHub, artifact: dict[str, Any], output: Path, names: set[st
                 with bundle.open(entry) as source:
                     require(
                         file_identity(destination)
-                        == {"bytes": entry.file_size, "sha256": hashlib.file_digest(source, "sha256").hexdigest()},
+                        == {
+                            "bytes": entry.file_size,
+                            "sha256": hashlib.file_digest(cast(io.BufferedIOBase, source), "sha256").hexdigest(),
+                        },
                         "previous extraction differs from verified archive",
                     )
                 temporary = output / (entry.filename + ".extracting")
@@ -103,6 +114,8 @@ def fetch_platform(
     version: str,
     commit: str,
     platform: str,
+    source: Path = SOURCE_ROOT,
+    explicit_digest: bool = True,
 ) -> dict[str, Any]:
     """No publication writes; a partial platform directory cannot pass the full release inventory."""
     require(platform in {"windows", "linux", "macos"}, "unknown candidate platform")
@@ -193,7 +206,9 @@ def fetch_platform(
     for name in (MANIFEST_NAME, CHECKSUM_NAME):
         require(file_identity(output / name)["bytes"] <= 1024**2, "candidate metadata too large")
     manifest = read_object(output / MANIFEST_NAME)
-    verify_manifest(manifest, repository=repository, version=version, commit=commit)
+    verify_manifest(manifest, repository=repository, version=version, commit=commit, source=source)
+    require(explicit_digest or manifest["schema"] != SCHEMA, "explicit candidate digest required")
+    verify_client_producer(api, manifest, jobs)
     verify_origin(manifest, run, publication, digest=digest)
     require((output / CHECKSUM_NAME).read_bytes() == checksum_bytes(manifest["assets"]), "checksum inventory mismatch")
     verify_provenance(output, manifest, (MANIFEST_NAME, CHECKSUM_NAME))

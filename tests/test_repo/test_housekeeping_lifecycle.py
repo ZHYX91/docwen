@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
 
 import pytest
-from scripts.release.publication_contract import CHECKSUM_NAME, package_names
+from scripts.release.publication_contract import CHECKSUM_NAME, file_identity, package_names, publication_assets
+from tests.support.publication import candidate as assemble_candidate
 from tools import recycle, run_lease, workspace_cleanup
 from tools.workspace_root import initialize_workspace
 
@@ -63,26 +63,24 @@ def test_recycle_failure_does_not_fall_back_to_delete(tmp_path: Path, monkeypatc
 
 def test_publication_retirement_requires_verified_receipt_and_exact_bytes(tmp_path: Path) -> None:
     workspace = initialize_workspace(tmp_path / "runtime", [])
-    candidate = workspace / "artifacts" / "candidate"
-    candidate.mkdir(parents=True)
+    candidate, manifest = assemble_candidate(workspace / "artifacts")
     (workspace / "diagnostics").mkdir(exist_ok=True)
     (workspace / "acceptance").mkdir(exist_ok=True)
     receipt = workspace / "acceptance" / "published.json"
-    content = b"payload"
-    digest = hashlib.sha256(content).hexdigest()
-    version = "0.20.0"
-    names = [*package_names(version), CHECKSUM_NAME]
-    for name in [*names, "candidate.json"]:
-        (candidate / name).write_bytes(content)
     state = {
         "schema": "docwen-publication-progress-v1",
-        "version": version,
+        "version": manifest["version"],
+        "repository": manifest["repository"],
+        "sourceCommit": manifest["sourceCommit"],
         "stage": "draft-verified",
         "pending": None,
         "provenance": "verified",
         "releaseId": 1,
-        "manifestSha256": digest,
-        "assets": {name: {"sha256": digest, "bytes": len(content)} for name in names},
+        "manifestSha256": file_identity(candidate / "candidate.json")["sha256"],
+        "assets": {
+            name: {"id": index, **data}
+            for index, (name, data) in enumerate(publication_assets(candidate, manifest).items(), 1)
+        },
     }
     receipt.write_text(json.dumps(state))
     with pytest.raises(workspace_cleanup.HousekeepingError, match="publication_not_verified"):

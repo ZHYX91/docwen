@@ -1085,31 +1085,57 @@ def _published_candidate_boundary(target: Path, *, workspace: Path, receipt: Pat
     _validate_target_chain(target, boundary=workspace)
     if not _chain_is_plain(receipt, boundary=workspace):
         raise HousekeepingError("publication_receipt_not_plain")
-    state = _read_json_object(receipt)
+    from scripts.release.publication_contract import (
+        MANIFEST_NAME,
+        SOURCE_ROOT,
+        PublicationError,
+        file_identity,
+        publication_assets,
+        read_object,
+        verify_inventory,
+    )
+
+    state = read_object(receipt)
     if state.get("schema") != "docwen-publication-progress-v1" or state.get("stage") != "verified":
         raise HousekeepingError("publication_not_verified")
-    if state.get("pending") is not None or not state.get("releaseId") or state.get("provenance") != "verified":
+    release_id = state.get("releaseId")
+    if (
+        state.get("pending") is not None
+        or type(release_id) is not int
+        or release_id <= 0
+        or state.get("provenance") != "verified"
+    ):
         raise HousekeepingError("publication_identity_incomplete")
     assets = state.get("assets")
-    from scripts.release.publication_contract import CHECKSUM_NAME, PublicationError, package_names
-
-    try:
-        expected_assets = {*package_names(str(state.get("version", ""))), CHECKSUM_NAME}
-    except PublicationError as error:
-        raise HousekeepingError("publication_inventory_incomplete") from error
-    if not isinstance(assets, dict) or set(assets) != expected_assets:
+    if not isinstance(assets, dict) or MANIFEST_NAME in assets or not state.get("version"):
         raise HousekeepingError("publication_inventory_incomplete")
-    if {p.name for p in target.iterdir()} != set(assets) | {"candidate.json"}:
-        raise HousekeepingError("publication_local_inventory_changed")
-    for name, identity in {**assets, "candidate.json": {"sha256": state.get("manifestSha256")}}.items():
-        file = target / name
-        if file.parent != target or not file.is_file() or not _chain_is_plain(file, boundary=target):
+    files = list(target.iterdir())
+    if {p.name for p in files} != set(assets) | {MANIFEST_NAME}:
+        raise HousekeepingError("publication_inventory_incomplete")
+    for file in files:
+        if not _chain_is_plain(file, boundary=target) or not file.is_file() or file.stat().st_nlink != 1:
             raise HousekeepingError("publication_asset_not_plain")
-        if "bytes" in identity and file.stat().st_size != identity["bytes"]:
-            raise HousekeepingError("publication_asset_changed")
-        with file.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if digest != identity.get("sha256"):
+    # Authenticate the original manifest before choosing its inventory contract.
+    if file_identity(target / MANIFEST_NAME)["sha256"] != state.get("manifestSha256"):
+        raise HousekeepingError("publication_asset_changed")
+    try:
+        manifest = verify_inventory(
+            target,
+            repository=state["repository"],
+            version=state["version"],
+            commit=state["sourceCommit"],
+            source=SOURCE_ROOT,
+        )
+    except (PublicationError, KeyError, TypeError, ValueError) as exc:
+        raise HousekeepingError("publication_asset_changed") from exc
+    ids: set[int] = set()
+    for name, identity in publication_assets(target, manifest).items():
+        record = assets[name]
+        asset_id = record.get("id") if isinstance(record, dict) else None
+        if type(asset_id) is not int or asset_id <= 0 or asset_id in ids:
+            raise HousekeepingError("publication_identity_incomplete")
+        ids.add(asset_id)
+        if record != {"id": asset_id, **identity} or type(record["bytes"]) is not int:
             raise HousekeepingError("publication_asset_changed")
     return boundary
 

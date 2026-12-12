@@ -7,6 +7,10 @@ on:
         description: Exact attested Windows producer or full publication candidate ID
         type: string
         required: true
+      artifact_digest:
+        description: Frozen SHA-256 of the selected Actions artifact ZIP
+        type: string
+        required: true
       portable_commit:
         description: Exact portable source SHA (defaults to the selected packaging source SHA)
         type: string
@@ -28,6 +32,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       ARTIFACT_ID: ${{ inputs.artifact_id }}
+      ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
       PORTABLE_COMMIT: ${{ inputs.portable_commit }}
       PYTHONUTF8: "1"
       PYTHONIOENCODING: utf-8
@@ -50,15 +55,25 @@ jobs:
           "portable_commit=$env:PORTABLE_COMMIT" >> $env:GITHUB_OUTPUT
           uv run --no-project python scripts/release/publication_entry.py `
             --source-ref "$env:GITHUB_REF" --commit "$env:GITHUB_SHA" --event workflow_dispatch `
-            --operation verify --artifact-id "$env:ARTIFACT_ID" --github-output "$env:GITHUB_OUTPUT"
+            --operation verify --artifact-id "$env:ARTIFACT_ID" --artifact-digest "$env:ARTIFACT_DIGEST" --github-output "$env:GITHUB_OUTPUT"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Obtain the separate portable source for inventory checks
+        if: steps.identity.outputs.portable_commit != github.sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.identity.outputs.portable_commit }}
+          path: portable-source
+          persist-credentials: false
       - name: Fetch and inspect the exact portable candidate
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ steps.identity.outputs.version }}
+          PORTABLE_SOURCE: ${{ steps.identity.outputs.portable_commit != github.sha && 'portable-source' || '.' }}
         run: |
           uv run --no-project python scripts/release/publication.py fetch-platform `
             --repository "$env:GITHUB_REPOSITORY" --version "$env:RELEASE_VERSION" --commit "${{ steps.identity.outputs.portable_commit }}" `
-            --artifact-id "$env:ARTIFACT_ID" --platform windows --directory "$env:RUNNER_TEMP/publication" `
+            --artifact-id "$env:ARTIFACT_ID" --artifact-digest "$env:ARTIFACT_DIGEST" --platform windows `
+            --source "$env:PORTABLE_SOURCE" --directory "$env:RUNNER_TEMP/publication" `
             --receipt "$env:RUNNER_TEMP/candidate-inspection.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build unsigned Store package from those same portable bytes

@@ -1,0 +1,9 @@
+{
+  "schema": "docwen-acceptance-requirements-v1",
+  "platforms": {
+    "windows": ["portable-gui", "portable-cli", "portable-machine", "msix", "upgrade-recovery", "representative-documents"],
+    "linux": ["gui", "cli", "machine", "upgrade-recovery", "representative-documents"],
+    "macos": ["gui", "cli", "machine", "upgrade-recovery", "representative-documents"],
+    "client": ["offline-install", "protocol-2.0", "protocol-2.1", "archive-identity"]
+  }
+}

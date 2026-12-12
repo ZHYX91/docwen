@@ -181,6 +181,11 @@ def test_release_workflow_builds_each_supported_package_once_and_runs_packaged_g
             "path": "builds/windows",
             "digest-mismatch": "error",
         },
+        {
+            "artifact-ids": "${{ needs.build-client.outputs.artifact_id }}",
+            "path": "builds/client",
+            "digest-mismatch": "error",
+        },
     ]
 
     windows_commands = _commands(windows)
@@ -288,9 +293,22 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
         "operation",
         "artifact_id",
         "resume_artifact_id",
+        "artifact_digest",
+        "acceptance_artifact_id",
+        "acceptance_artifact_digest",
+        "resume_artifact_digest",
         "macos_only",
         "prior_source_run_id",
     }
+    client = jobs["build-client"]
+    assert client["name"] == "Build TypeScript client"
+    assert _commands(client).count("npm pack ") == 1
+    assert "verify_client_archive" in _commands(client)
+    assert '--client-artifact-id "$CLIENT_ID"' in _commands(verify)
+    assert '--acceptance-artifact-digest "$ACCEPTANCE_DIGEST"' in _commands(publish)
+    assert '--resume-artifact-digest "$RESUME_DIGEST"' in _commands(publish)
+    for job in (publish, post):
+        assert _commands(job).count('--artifact-digest "$ARTIFACT_DIGEST"') == 2
     assert "publication.py assemble" in _commands(verify)
     assert "publication.py fetch" in _commands(publish)
     assert "publication.py publish" in _commands(publish)
@@ -382,7 +400,7 @@ def test_release_workflow_publishes_supported_windows_and_ubuntu_assets() -> Non
         (None, "success", False, True, False, True, False),
         *[
             (job, state, False, True, False, False, False)
-            for job in ("identity", "build-windows", "build-linux", "build-macos")
+            for job in ("identity", "build-windows", "build-linux", "build-macos", "build-client")
             for state in ("failure", "cancelled", "skipped")
         ],
     ],

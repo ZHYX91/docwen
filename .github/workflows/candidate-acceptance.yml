@@ -1,0 +1,66 @@
+name: Candidate acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      declaration:
+        description: Maintainer declaration of native results and private receipt digests (compact JSON)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    name: Verify native acceptance declaration
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check default branch and maintainer identities
+        id: identity
+        env:
+          DECLARATION: ${{ inputs.declaration }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -I scripts/release/publication_acceptance_workflow.py
+      - name: Obtain candidate data without executing candidate code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.identity.outputs.commit }}
+          path: candidate-source
+          persist-credentials: false
+      - name: Verify the original candidate and bind the declaration to its bytes
+        env:
+          DECLARATION: ${{ inputs.declaration }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -I scripts/release/publication_acceptance_workflow.py --source candidate-source
+      - name: Attest the maintainer declaration
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: ${{ runner.temp }}/acceptance.json
+      - name: Upload the attested declaration
+        id: receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: docwen-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/acceptance.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 30
+      - name: Record the acceptance identity
+        env:
+          ARTIFACT_ID: ${{ steps.receipt.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.receipt.outputs.artifact-digest }}
+        run: |
+          echo "Acceptance artifact ID: $ARTIFACT_ID" >> "$GITHUB_STEP_SUMMARY"
+          echo "Acceptance artifact digest: $ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"

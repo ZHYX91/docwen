@@ -12,6 +12,18 @@ on:
       artifact_id:
         description: Exact candidate ID to publish or read back; omit only for verify to build a candidate
         type: string
+      artifact_digest:
+        description: SHA-256 of the exact candidate ZIP, required with its ID
+        type: string
+      acceptance_artifact_id:
+        description: Final acceptance declaration artifact ID for publication
+        type: string
+      acceptance_artifact_digest:
+        description: SHA-256 of the final acceptance declaration ZIP
+        type: string
+      resume_artifact_digest:
+        description: SHA-256 of the saved progress ZIP for recovery
+        type: string
       resume_artifact_id:
         description: Saved progress artifact ID for an interrupted publication
         type: string
@@ -62,12 +74,18 @@ jobs:
         env:
           OPERATION: ${{ inputs.operation }}
           ARTIFACT_ID: ${{ inputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
+          ACCEPTANCE_ID: ${{ inputs.acceptance_artifact_id }}
+          ACCEPTANCE_DIGEST: ${{ inputs.acceptance_artifact_digest }}
+          RESUME_DIGEST: ${{ inputs.resume_artifact_digest }}
           RESUME_ID: ${{ inputs.resume_artifact_id }}
           MACOS_ONLY: ${{ inputs.macos_only && 'true' || 'false' }}
         run: >-
           uv run --no-project python scripts/release/publication_entry.py
           --source-ref "$GITHUB_REF" --commit "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME"
           --operation "$OPERATION" --artifact-id "$ARTIFACT_ID" --resume-id "$RESUME_ID"
+          --artifact-digest "$ARTIFACT_DIGEST" --resume-digest "$RESUME_DIGEST"
+          --acceptance-id "$ACCEPTANCE_ID" --acceptance-digest "$ACCEPTANCE_DIGEST"
           --macos-only "$MACOS_ONLY"
           --github-output "$GITHUB_OUTPUT"
       - name: Check whether the selected source checks can be reused
@@ -402,6 +420,62 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  build-client:
+    name: Build TypeScript client
+    needs: [identity, source-checks]
+    if: >-
+      !cancelled() && !inputs.macos_only && needs.identity.result == 'success' &&
+      needs.identity.outputs.build == 'true' && needs.identity.outputs.reused_source_checks != 'true' &&
+      needs.source-checks.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      attempt: ${{ steps.producer.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: packages/machine-client-ts/package.json
+          package-manager-cache: false
+      - name: Build, test and pack the client once
+        id: producer
+        working-directory: packages/machine-client-ts
+        run: |
+          set -euo pipefail
+          manager=$(node -p 'require("./package.json").packageManager')
+          if [[ "npm@$(npm --version)" != "$manager" ]]; then
+            npm install --global --ignore-scripts "$manager"
+          fi
+          test "npm@$(npm --version)" = "$manager"
+          test "$(node -p process.versions.node)" = "$(node -p 'require("./package.json").volta.node')"
+          npm ci --ignore-scripts
+          npm audit
+          npm run check
+          npm pack --ignore-scripts
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Verify the packed files against the selected commit
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.release.publication_client import read_client_source, verify_client_archive
+          frozen = read_client_source(Path.cwd(), os.environ["GITHUB_SHA"])
+          package, = Path("packages/machine-client-ts").glob("*.tgz")
+          result = verify_client_archive(package, frozen)
+          print(package.name, result["integrity"])
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        id: upload
+        with:
+          name: docwen-client-${{ github.run_id }}-${{ github.run_attempt }}
+          path: packages/machine-client-ts/*.tgz
+          if-no-files-found: error
+          retention-days: 30
+
   verify-release:
     # The unused Mac-only source job is skipped in an ordinary release. Override
     # inherited skip propagation while still requiring every actual producer.
@@ -410,11 +484,11 @@ jobs:
       needs.identity.result == 'success' && needs.identity.outputs.build == 'true' &&
       needs.identity.outputs.reused_source_checks != 'true' &&
       needs.build-windows.result == 'success' && needs.build-linux.result == 'success' &&
-      needs.build-macos.result == 'success'
+      needs.build-macos.result == 'success' && needs.build-client.result == 'success'
     outputs:
       artifact_id: ${{ steps.publication.outputs.artifact-id }}
       artifact_digest: ${{ steps.publication.outputs.artifact-digest }}
-    needs: [identity, build-windows, build-linux, build-macos]
+    needs: [identity, build-windows, build-linux, build-macos, build-client]
     env:
       RELEASE_VERSION: ${{ needs.identity.outputs.version }}
     runs-on: ubuntu-24.04
@@ -450,13 +524,25 @@ jobs:
           artifact-ids: ${{ needs.build-windows.outputs.metadata_artifact_id }}
           path: builds/windows
           digest-mismatch: error
+      - name: Download the verified client by artifact ID
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ needs.build-client.outputs.artifact_id }}
+          path: builds/client
+          digest-mismatch: error
       - name: Assemble the exact verified candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLIENT_ID: ${{ needs.build-client.outputs.artifact_id }}
+          CLIENT_DIGEST: ${{ needs.build-client.outputs.artifact_digest }}
+          CLIENT_ATTEMPT: ${{ needs.build-client.outputs.attempt }}
         run: >-
           python scripts/release/publication.py assemble
           --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA"
           --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --source-ref "$GITHUB_REF"
           --source . --builds builds --directory publication
           --windows-manifest builds/windows/windows-candidate.json
+          --client-artifact-id "$CLIENT_ID" --client-artifact-digest "$CLIENT_DIGEST" --client-attempt "$CLIENT_ATTEMPT"
       - name: Attest exact candidate and public assets
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
@@ -509,6 +595,10 @@ jobs:
     env:
       RELEASE_VERSION: ${{ needs.identity.outputs.version }}
       GH_TOKEN: ${{ github.token }}
+      ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
+      ACCEPTANCE_ID: ${{ inputs.acceptance_artifact_id }}
+      ACCEPTANCE_DIGEST: ${{ inputs.acceptance_artifact_digest }}
+      RESUME_DIGEST: ${{ inputs.resume_artifact_digest }}
       RESUME_ARTIFACT_ID: ${{ inputs.resume_artifact_id }}
       ARTIFACT_ID: ${{ inputs.artifact_id }}
     steps:
@@ -516,28 +606,29 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Retrieve the exact candidate from this run or the explicit recovery ID
+      - name: Retrieve the exact candidate by frozen ID and digest
         shell: bash
         run: |
           set -euo pipefail
           [[ "$RELEASE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           python scripts/release/publication.py fetch \
             --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA" \
-            --artifact-id "$ARTIFACT_ID" \
+            --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
             --directory "$RUNNER_TEMP/publication"
       - name: Verify draft assets and publish immutable Release
         run: |
           set -euo pipefail
           resume_args=()
           if [[ -n "$RESUME_ARTIFACT_ID" ]]; then
-            resume_args=(--resume-artifact-id "$RESUME_ARTIFACT_ID")
+            resume_args=(--resume-artifact-id "$RESUME_ARTIFACT_ID" --resume-artifact-digest "$RESUME_DIGEST")
           else
             test "$GITHUB_RUN_ATTEMPT" -eq 1
           fi
           python scripts/release/publication.py publish \
             --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA" \
-            --artifact-id "$ARTIFACT_ID" \
+            --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
             --directory "$RUNNER_TEMP/publication" --receipt "$RUNNER_TEMP/publication-progress.json" \
+            --acceptance-artifact-id "$ACCEPTANCE_ID" --acceptance-artifact-digest "$ACCEPTANCE_DIGEST" \
             --notes CHANGELOG.md "${resume_args[@]}"
       - name: Preserve publication progress, including uncertain writes
         if: always()
@@ -563,7 +654,8 @@ jobs:
     env:
       RELEASE_VERSION: ${{ needs.identity.outputs.version }}
       GH_TOKEN: ${{ github.token }}
-      ARTIFACT_ID: ${{ needs.publish.outputs.artifact_id || inputs.artifact_id }}
+      ARTIFACT_ID: ${{ inputs.artifact_id }}
+      ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -573,13 +665,13 @@ jobs:
         run: >-
           python scripts/release/publication.py fetch
           --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA"
-          --artifact-id "$ARTIFACT_ID"
+          --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST"
           --directory "$RUNNER_TEMP/publication"
       - name: Independently verify immutable hosted bytes and provenance
         run: >-
           python scripts/release/publication.py verify
           --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION" --commit "$GITHUB_SHA"
-          --artifact-id "$ARTIFACT_ID"
+          --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST"
           --directory "$RUNNER_TEMP/publication" --receipt "$RUNNER_TEMP/publication-readback.json"
       - name: Save independent readback receipt
         if: always()

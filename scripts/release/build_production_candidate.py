@@ -30,7 +30,15 @@ if __package__ in {None, ""}:
 
 from scripts.build.package_readme import copy_package_readmes
 from scripts.build.payload_normalization import normalize_packaged_record_files
-from scripts.release.publication_contract import CHECKSUM_NAME, PublicationError, checked_lock_sha256, package_names
+from scripts.release.publication_client import CLIENT_INPUTS, CLIENT_NAME
+from scripts.release.publication_contract import (
+    CHECKSUM_NAME,
+    PublicationError,
+    checked_lock_sha256,
+    file_identity,
+    parse_object,
+    release_asset_names,
+)
 from tools.run_lease import lease_payload, transition
 
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
@@ -296,7 +304,30 @@ def verify_source_contracts(repo: Path, manifest: dict[str, Any], *, commit: str
         match is not None and int(match.group(1)) == product["cliJsonProtocolVersion"],
         "cli_json_protocol_projection_mismatch",
     )
-    expected_assets = [*package_names(version), CHECKSUM_NAME]
+    # The client has its own version and producer. Only the release inventory
+    # is projected into the Windows policy; the offline ZIP remains unchanged.
+    try:
+        inputs = []
+        for name in CLIENT_INPUTS[:2]:
+            raw = subprocess.check_output(
+                ["git", "--no-replace-objects", "cat-file", "blob", f"{commit}:{name}"], cwd=repo, timeout=30
+            )
+            hashes[name] = hashlib.sha256(raw).hexdigest()
+            require(file_identity(repo / name)["sha256"] == hashes[name], f"source_contract_hash_mismatch:{name}")
+            inputs.append(parse_object(raw))
+        package, lock = inputs
+        client_version = package.get("version")
+        require(isinstance(client_version, str), "client_version_missing")
+        assert isinstance(client_version, str)
+        lock_root = lock.get("packages", {}).get("") if isinstance(lock.get("packages"), dict) else None
+        for item in (package, lock, lock_root):
+            require(
+                isinstance(item, dict) and item.get("name") == CLIENT_NAME and item.get("version") == client_version,
+                "client_version_projection_mismatch",
+            )
+        expected_assets = [*release_asset_names(version, client_version), CHECKSUM_NAME]
+    except (OSError, ValueError, PublicationError, subprocess.SubprocessError) as exc:
+        raise ProductionBuildError("invalid_client_release_inputs") from exc
     require(manifest["releaseAssetAllowlist"] == expected_assets, "release_asset_allowlist_drift")
     require(manifest["channels"]["offlineZip"]["assetName"] == expected_assets[0], "offline_asset_name_drift")
     return hashes

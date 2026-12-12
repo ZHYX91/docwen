@@ -16,6 +16,10 @@ Mac 提供 `.app`（含 CLI）和独立 CLI 包；保留 ad-hoc 签名，暂不�
 | macOS 14+ arm64 | Ad-hoc signed app + CLI archives / ad-hoc 签名应用与 CLI 包 | Native arm64 build, deep signature verification, safe archive roundtrip and frozen functionality; interactive Finder/Gatekeeper evidence is separate / 原生构建、签名、归档及冻结功能；Finder/Gatekeeper 交互另验 |
 | macOS Intel | No package / 不提供安装包 | Outside this release target / 不在本次发布范围 |
 
+The [Release workflow](../.github/workflows/release.yml) also ships the [Machine TypeScript client](../packages/machine-client-ts/README.md) as an independently versioned npm archive. Consumers pin the verified archive and its npm integrity. This workflow does not publish to a registry.
+
+[发布工作流](../.github/workflows/release.yml)还提供独立版本的 [Machine TypeScript 客户端](../packages/machine-client-ts/README.md)。消费方固定已验归档和 npm integrity。此流程不向注册表发布。
+
 ## Required contents / 必需内容
 
 - `DocWen.exe` or `DocWenCLI.exe` and PyInstaller `_internal` content.
@@ -54,7 +58,7 @@ Repository settings must enable Immutable Releases and an active no-update/no-de
 tags before a version tag is pushed. 仓库设置必须在推送版本标签前启用 Immutable Releases，并启用禁止更新或
 删除数字 `x.y.z` 标签的 ruleset。
 
-The hosted GitHub Release workflow enforces this deterministic baseline before publishing one Windows archive, two Ubuntu 24.04 x64 archives and two macOS arm64 archives:
+The full verification route runs the following checks before it assembles a release candidate.
 
 1. Shared required source checks (Ruff, test governance, Import-Linter, architecture checks and Pyright for all three targets), the complete Windows suite on two runners with combined source/core/GUI coverage reports, and the union of fast and release tests on Linux and macOS. Ordinary CI and release use this same gate.
 2. Windows package resource/layout verification.
@@ -63,11 +67,10 @@ The hosted GitHub Release workflow enforces this deterministic baseline before p
 5. Manifest-bound deterministic Ubuntu archive construction with fixed `DocWen-<version>-linux-x64.tar.gz` and `DocWenCLI-<version>-linux-x64.tar.gz` names.
 6. CLI and GUI verification against fresh directories extracted from those exact Ubuntu archives.
 7. Native Apple Silicon app/CLI archive construction, ad-hoc signature and archive checks, and functionality on both extracted Mac payloads as detailed below.
-8. One build per release platform, transported by the producing job's exact artifact ID with digest mismatch rejection, followed by Release SHA-256 generation over all five archives. Reproducibility comparisons are optional engineering checks, not a prerequisite for every release.
+8. Build and test the client from its own package lock with the pinned Node and npm versions. Audit the dependency tree and pack once. Verify the original producer ZIP, its single tgz, the internal package metadata, MIT license, README and each pair of JavaScript and declaration files against the expected module inventory.
+9. Transfer each of the four producers' outputs by exact artifact ID. Reject changed bytes and generate the six-line checksum file. Record the client's producer attempt, archive integrity and internal file hashes. Reproducibility comparisons remain optional.
 
-Selected native acceptance uses the exact candidate that will be published. Its scope is chosen for each release and can include: source/package CLI parity; OCR and successful-warning CLI paths; GUI startup, settings, notification/OCR, IPC, and successful-warning paths; plus Office, presentation, and SmartDoc routes on a machine where their external dependencies are actually configured. These environment-sensitive checks are recorded separately and are not falsely attributed to the hosted workflow. Visible notification presentation, target-device rendering, and manual UI inspection remain manual evidence.
-
-托管的 GitHub Release 工作流在发布一个 Windows 压缩包、两个 Ubuntu 24.04 x64 压缩包和两个 macOS arm64 压缩包前执行以下确定性基线：
+原生验收前，完整候选流程依次完成以下检查。
 
 1. 先运行统一必需源码检查（Ruff、测试治理、Import-Linter、架构检查及三个目标平台的 Pyright）；Windows 全量测试按文件分给两台 runner，合并后生成源码/core/GUI 覆盖率报告，Linux 与 macOS 各运行 fast 和 release 测试的并集。普通 CI 与发布使用同一门禁。
 2. 验证 Windows 打包资源与 Layout 资源。
@@ -76,50 +79,94 @@ Selected native acceptance uses the exact candidate that will be published. Its 
 5. 按受版本控制的生产清单确定性构造 Ubuntu 压缩包，并固定为 `DocWen-<version>-linux-x64.tar.gz` 与 `DocWenCLI-<version>-linux-x64.tar.gz`。
 6. 从这两个精确 Ubuntu 压缩包解压到全新目录后，再分别验证 CLI 和 GUI。
 7. 原生 Apple 芯片应用/CLI 归档构建、ad-hoc 签名和归档检查，以及两个 Mac 解压载荷的功能检查，详见下文。
-8. 每个发布平台只构建一次，按构建任务输出的 artifact ID 交接并拒绝传输摘要不匹配，再为五个压缩包生成 Release SHA-256。可复现性比对按需研究，不作为每版前提。
-
-原生验收使用将要发布的同一精确候选，按本版范围选择场景，可包括：源码/打包 CLI 一致性、CLI OCR 与成功警告、GUI 启动、设置、通知/OCR、IPC 与成功警告，以及在外部依赖已真实配置的机器上验证 Office、演示文稿和 SmartDoc 路径。这些环境相关结果单独记录，不能冒充托管工作流已经执行。通知中心可见性、目标设备渲染和人工 UI 检查仍属于人工证据。
-
-Signing and publication are separate release operations. A successfully built unsigned package must not be described as signed or published.
+8. 使用客户端锁文件和固定的 Node、npm 版本安装、审计、构建和测试，只打一次包。核对原生产制品 ZIP 中的唯一 tgz，再核对包身份、MIT 许可、README 和逐模块配对的 JavaScript 及类型声明。
+9. 按四个生产任务各自的精确制品 ID 交接，拒绝任何字节变化。生成六行校验文件，记录客户端生产尝试、归档 integrity 和内部文件摘要。可复现性比对按需进行。
 
 ### Candidate reuse and recovery / 候选复用与恢复
 
-Hosted publishing uses `GITHUB_TOKEN` and does not read administration-only repository settings or require an additional PAT. Publication succeeds only after the hosted Release reports a complete immutable state. One independent read-only verification downloads all six hosted assets and compares their exact bytes and provenance; publishing itself checks the platform inventory, sizes and digests without repeating those downloads.
+A full `docwen-publication-candidate-v3` ZIP contains exactly eight files. The first seven below become public GitHub Release assets. The workflow attests all eight.
 
-Run the Release workflow manually. Build and verify first, then publish the accepted candidate by its exact artifact ID. Pushing a tag does not start publication. The version comes from `pyproject.toml`; a selected numeric tag must match it. Failed, missing, cancelled or skipped required source/build jobs stop publication; configure `Required checks` as a required branch check. The candidate is identified by the producer job's artifact ID and archive digest, with no search of earlier runs. Artifacts are retained for 30 days.
+完整的 `docwen-publication-candidate-v3` ZIP 只含下列八个文件，全部签发来源证明。前七项是 GitHub Release 公开资产。
 
-The `publish` job uses the `release` environment and `GITHUB_TOKEN`. It verifies the candidate's exact run attempt, passed producer jobs, source, inventory and provenance, and confirms that the numeric tag points to that exact source commit. The overall run can still be active, or have failed only during a previous publication attempt. `scripts/release/publication.py` creates a draft, pins every draft asset by size and platform digest, publishes and confirms the complete immutable hosted state. The separate read-only `post-verify` job downloads and verifies all hosted bytes once. `published-awaiting-readback` distinguishes publication from the final `verified` receipt. `candidate.json` is a control record and is not a public Release asset.
+| File / 文件 | Binding / 绑定 |
+| --- | --- |
+| `DocWen-windows-x64.zip` | Windows desktop and CLI / Windows 桌面与命令行 |
+| `DocWen-<version>-linux-x64.tar.gz` | Ubuntu desktop and CLI / Ubuntu 桌面与命令行 |
+| `DocWenCLI-<version>-linux-x64.tar.gz` | Ubuntu CLI / Ubuntu 命令行 |
+| `DocWen-<version>-macos-arm64.tar.gz` | Apple Silicon app and CLI / Apple 芯片应用与命令行 |
+| `DocWenCLI-<version>-macos-arm64.tar.gz` | Apple Silicon CLI / Apple 芯片命令行 |
+| `zhyx91-docwen-machine-client-<client-version>.tgz` | Independent client version / 客户端独立版本 |
+| `SHA256SUMS.txt` | SHA-256 of the six archives in filename order / 按文件名排序的六份归档摘要 |
+| `candidate.json` | Candidate control record, retained in Actions / 候选控制记录，仅随 Actions 制品保留 |
 
-Before merging and publication, select the candidate branch in `Run workflow` and use `operation=verify` with no artifact ID. This runs the same source and package checks and creates an attested candidate without creating a tag or Release. Record its exact artifact ID, use `publication.py fetch-platform` for the selected local platform, and perform the affected native acceptance against those same bytes. After acceptance and merging, select a branch or numeric tag still pointing to that same source commit and run `operation=publish` with that artifact ID. The publisher requires the candidate commit to be on the default branch, an ancestor of it, or have the identical complete Git tree after a squash/rebase merge. It creates the numeric tag at the actual candidate commit, records the accepted default-branch commit and comparison basis, and never relabels or rebuilds the candidate. The manifest records the original build's branch/tag in `origin.sourceRef`, which remains the provenance source ref.
+The [manifest verifier](../scripts/release/publication_contract.py) checks seven source inputs against the selected commit. These are `uv.lock`, the Windows, Linux and macOS production manifests in `release/`, `packages/machine-client-ts/package.json`, its `package-lock.json` and `contracts/conformance-manifest.json`. The [client verifier](../scripts/release/publication_client.py) also checks the Git tree, referenced schemas and fixtures, client sources and toolchain projections. Core takes its version from `pyproject.toml`. The client uses its package version, `volta.node` and `packageManager`.
 
-The default sequence is selected-platform local download and native acceptance, the unchanged cloud full-inventory publication gate, then one independent public readback. Local aggregate `fetch` followed by `inspect` remains available when a complete local inventory is needed for a specific investigation or review; it is not an additional routine release prerequisite. Download and provenance failures retain the artifact/asset subject, exit code (or timeout), and a bounded, redacted stderr reason. These diagnostics do not change verification gates, budgets, retries or reconciliation of uncertain writes.
+[清单校验器](../scripts/release/publication_contract.py)按所选提交核对七项输入，包括 `uv.lock`、`release/` 中三个原生平台的生产清单、客户端的 `package.json` 和 `package-lock.json`，以及 `contracts/conformance-manifest.json`。[客户端校验器](../scripts/release/publication_client.py)还核对 Git 树、引用的 schema 和夹具、客户端源码与工具链。Core 版本取自 `pyproject.toml`，客户端独立读取包版本、`volta.node` 和 `packageManager`。
 
-For independent hosted verification, use `operation=verify` with the candidate `artifact_id` and a selected ref pointing to its source commit. For an interrupted publication, use `operation=publish`, that same candidate ID and the saved `docwen-publication-progress-RUN-ATTEMPT` ID in `resume_artifact_id`. The IDs retrieve their transport digests from GitHub; there is no manual version, run lookup or digest copying. The previous progress owner must have completed. Uncertain tag, draft, upload or publish writes are reconciled by reading before further action. Exact published releases are read-only; matching drafts upload only missing assets. Do not rerun build jobs to recover publication. A manual `publish` without an artifact ID is rejected.
+#### Run the release / 执行发布
 
-For a package-only test, optionally supply `prior_source_run_id` with `operation=verify` and leave `artifact_id` empty. The successful same-repository `tests` run must have an unexpired source receipt for the exact attempt and all required platform jobs. The checked Git tree, lockfile and test workflow must match. A matching run builds and checks the three packages under `docwen-package-only-*` artifact names. Release and Store candidate metadata are reserved for the regular verification route. Missing or mismatched checks fall back to the full checks.
+Dispatch **Release** manually on a branch or matching numeric tag at the exact candidate commit. Pushing a tag never starts a release. Keep each Actions artifact ID with its original ZIP SHA-256. Use 64 lowercase hexadecimal digits, optionally prefixed with `sha256:`. The ZIP digest, manifest digest, package digests and npm integrity are separate values.
 
-For a local host, prefer `publication.py fetch-platform --platform windows` (or `linux`) with the same `--repository`, `--version`, `--commit`, `--artifact-id`, `--directory` and `--receipt` arguments. The workflow uploads a small `docwen-publication-metadata-RUN-ATTEMPT` artifact containing the attested `candidate.json` and checksums. The command resolves only the exact producer run/attempt's metadata and platform artifact IDs, checks every required producer job, verifies archive digests and the selected package against the full manifest, and verifies provenance. It downloads no other platform or aggregate archive. Missing metadata fails explicitly; there is no silent full-download fallback.
+在指向候选提交的分支或同版本数字标签上手动运行 **Release**。推送标签不会触发发布。每个 Actions 制品 ID 都须与原 ZIP 的 SHA-256 成对保存和传入，摘要为 64 位小写十六进制，可带 `sha256:` 前缀。外层 ZIP、清单和各包的摘要以及 npm integrity 分别记录。
 
-An existing complete platform directory is reusable: the command rechecks its bytes, current remote identities, jobs and provenance without downloading it again. Corrupt, partial or mixed directories fail without overwriting files. A `docwen-platform-candidate-v1` receipt proves only the selected platform identity, not native acceptance or a complete publication inventory. Reuse those same bytes across selected GUI and consumer checks. `fetch`/`inspect`, cloud publication and independent hosted verification retain their full-inventory checks; a platform-only directory cannot pass them. All local materialization still requires a caller-owned, leased directory.
+| Operation / 操作 | Inputs / 输入 | Outcome / 结果 |
+| --- | --- | --- |
+| Build / 构建 | `operation=verify`, no IDs or digests / 不填 ID 和摘要 | Full candidate with default options / 默认选项产出完整候选 |
+| Read back / 公开回验 | `operation=verify`, `artifact_id`, `artifact_digest` | Verify the immutable public release / 只读核对不可变发行版 |
+| Publish / 发布 | `operation=publish`, `artifact_id`, `artifact_digest`, `acceptance_artifact_id`, `acceptance_artifact_digest` | Publish the accepted bytes / 发布已验的原包 |
+| Resume / 续发 | Same publish inputs plus `resume_artifact_id`, `resume_artifact_digest` / 原发布参数再加这两项 | Reconcile the interrupted attempt / 核实中断写入后续发 |
+
+1. Run full verification. Save the ID and digest of `docwen-publication-RUN-ATTEMPT`, the source commit and the SHA-256 of the original `candidate.json`. Required jobs must pass. A package-only test may set `prior_source_run_id` on a fresh verify run. Matching, unexpired source checks for the same tree, lock and test workflow produce only `docwen-package-only-*` native outputs. A miss falls back to full checks. Leave this option and `macos_only` unset for a formal candidate.
+2. Run the [required native scenarios](../release/acceptance-requirements.v1.json) against the exact candidate. Confirm native closeout for Windows, Linux, macOS and the client. Cover GUI, CLI, Machine, representative documents, upgrade and recovery, the separately built MSIX, and client installation, archive identity and both protocol views. Keep original receipts private. Supplement the baseline with affected OCR, Office, presentation, SmartDoc, IPC, notification and successful-warning paths. Record visible UI behavior and external dependencies separately.
+3. Use the native evidence aggregator to check the actual files and original receipts. A repository maintainer with `maintain` or `admin` access dispatches [Candidate acceptance](../.github/workflows/candidate-acceptance.yml) on the default branch with the resulting compact JSON string in `declaration`. The [validator](../scripts/release/publication_acceptance.py) binds the repository, commit, tree, both versions, original candidate ID and digest, manifest digest, six archives, requirements digest, native closeout and all per-scenario receipt digests. Missing, failed or skipped results stop publication. The attestation establishes the origin of the maintainer's declaration. The private originals support the actual test claims. Save the ID and digest of `docwen-acceptance-RUN-ATTEMPT`.
+4. After merge, select the original candidate commit again. The publisher checks that the default branch points to it, includes it as an ancestor or has the identical Git tree after a squash or rebase. It verifies all bytes, producer attempts, provenance, the successful acceptance workflow, its signer's run and both actor permissions. It preserves the original `origin.sourceRef` for provenance and creates a missing numeric tag at the original branch candidate commit. An existing tag must point there.
+5. The `release` environment uses `GITHUB_TOKEN`. The publisher binds the draft to the candidate and acceptance record, checks every asset's size and digest and confirms immutability. The `post-verify` job independently downloads the seven hosted assets. Treat `published-awaiting-readback` as incomplete until the `verified` receipt confirms the public bytes and provenance.
+
+1. 完整验证后保存 `docwen-publication-RUN-ATTEMPT` 的 ID、摘要、源码提交与原始 `candidate.json` 的 SHA-256。所有必需任务均须通过。仅测试原生包时，可在新验证中指定 `prior_source_run_id`。同一树、锁和测试工作流的有效源码回执命中后只生成 `docwen-package-only-*` 原生制品，未命中则回到完整检查。正式候选不填此项，也不选 `macos_only`。
+2. 按候选提交中的[必测清单](../release/acceptance-requirements.v1.json)验证原包，确认 Windows、Linux、macOS 与客户端均已完成验收和原生收尾。覆盖 GUI、CLI、Machine、代表性文档、升级恢复、单独构建的 MSIX，以及客户端离线安装、归档身份和两个协议视图。原始回执私下保留。按影响补测 OCR、Office、演示文稿、SmartDoc、IPC、通知及成功警告，另记外部依赖与真实可见效果。
+3. 原生验收汇总程序核对实际文件与原始回执后，由具备 `maintain` 或 `admin` 权限的维护者在默认分支触发 [Candidate acceptance](../.github/workflows/candidate-acceptance.yml)，把脱敏的紧凑 JSON 字符串传入 `declaration`。[校验器](../scripts/release/publication_acceptance.py)绑定仓库、提交、源码树、两个版本、原候选 ID 和摘要、清单摘要、六份归档、必测清单摘要、原生收尾及逐场景回执摘要。缺失、失败或跳过均阻断发布。来源证明覆盖维护者声明的来源和字节，实测结论仍须追溯私有原件。保存 `docwen-acceptance-RUN-ATTEMPT` 的 ID 与摘要。
+4. 合并后仍选择原候选提交。默认分支须指向该提交、包含该祖先提交，或在压缩合并、变基后具有相同的完整 Git 树。发布器重验字节、生产尝试、来源证明、验收工作流结论、签名运行及发起人与重跑者权限。保留原始 `origin.sourceRef` 验证来源。分支候选缺少数字标签时在原提交创建，已有标签必须精确指向该提交。
+5. `release` 环境使用 `GITHUB_TOKEN`。发布器把草稿绑定到候选和验收记录，检查各资产大小与摘要，确认公开后不可变。`post-verify` 独立下载七项公开资产。`published-awaiting-readback` 表示仍待回验，以 `verified` 回执确认公开字节和来源。
+
+#### Recover without rebuilding / 不重建的恢复
+
+Wait for the original progress owner to finish. Select its exact `docwen-publication-progress-RUN-ATTEMPT` ID and digest and reuse the original candidate and acceptance pairs. The [publication session](../scripts/release/publication_session.py) rechecks all three identities and reconciles uncertain tag, draft, upload and publish outcomes by reading first. It fills only missing files in the matching draft. Never overwrite public assets. If a required artifact expires, stop recovery. A replacement candidate needs fresh acceptance. The workflows request 30 days of artifact retention.
+
+原进度所有者须已结束。使用精确的 `docwen-publication-progress-RUN-ATTEMPT` ID 和摘要，并保留原候选、原验收两组参数。[发布会话](../scripts/release/publication_session.py)复核三组身份，先读回结果不明的标签、草稿、上传和发布操作，只补齐匹配草稿缺失的文件。公开资产不得覆盖。所需制品过期即停止恢复，新候选重新验收。工作流申请保留制品 30 天。
+
+Historical `docwen-publication-candidate-v2` inventories have four source inputs and five native archives. Use the compatible retrieval and readback tools for inspection only. The write path rejects v2, including interrupted v2 drafts. A platform receipt or `candidate-verified` inspection cannot authorize publication.
+
+历史 `docwen-publication-candidate-v2` 含四项源输入和五份原生归档。使用相应的提取与公开回验工具只读核查。写入路径拒绝 v2，包括中断的旧草稿。单平台回执或 `candidate-verified` 检查结果均不能授权发布。
+
+#### Retrieve candidate bytes / 取得候选原包
+
+Run from the selected source checkout. Use a leased local directory with a separate receipt path. For the selected platform only, choose `windows`, `linux` or `macos`. The command verifies all required jobs, the attested manifest and checksum file, then the selected native archives. It retrieves the exact producer attempts without downloading the client or other platforms.
+
+在所选源码检出中运行，使用带租约的本地目录，回执路径独立于该目录。单平台可选 `windows`、`linux` 或 `macos`。先核对全部必需作业和带来源证明的清单、校验文件，再按生产尝试提取并核对该平台原包，省去客户端和其他平台归档的下载。
+
+```bash
+python scripts/release/publication.py fetch-platform \
+  --repository "$REPOSITORY" --version "$VERSION" --commit "$COMMIT" \
+  --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
+  --platform "$PLATFORM" --directory "$PLATFORM_DIR" --receipt "$PLATFORM_RECEIPT"
+```
+
+For a complete local inventory including the client, use `fetch` with the same repository, version, commit, ID and digest and a new `--directory`. Run `inspect` with those inputs and a separate `--receipt`. A platform-only directory cannot pass full inspection. Download and provenance diagnostics identify the affected file, timeout or exit code and a bounded redacted error message.
+
+如需包含客户端的完整本地清单，使用 `fetch`，传入同一仓库、版本、提交、ID 和摘要以及新的 `--directory`。用相同参数执行 `inspect` 并另传 `--receipt`。平台目录不能通过全量检查。下载和来源验证失败会记录对象、超时或退出码及脱敏、限长的错误原因。
 
 Transient reads use bounded backoff and honor Retry-After. `fetch-platform` artifact transfers separately bound individual connection socket operations (30 seconds; DNS is bounded by the total deadline), read inactivity (120 seconds), and total transfer time (7200 seconds), configurable through `DOCWEN_PUBLICATION_CONNECT_TIMEOUT`, `DOCWEN_PUBLICATION_IDLE_TIMEOUT`, and `DOCWEN_PUBLICATION_ARTIFACT_TIMEOUT`. All overrides must be finite positive seconds. Transfers report byte progress every 30 seconds and retry up to five times within the total budget, obtaining a fresh signed URL and requesting only remaining bytes. Tokens and signed URLs are never written to the transfer journal or progress output. A server that ignores or contradicts a requested byte range fails closed. A separate, killable Python worker enforces the absolute total budget across DNS, TLS, response headers, body reads and retries. Storage reads honor HTTP CONNECT proxies discovered from environment/system settings, including proxy credentials, HTTPS_PROXY/ALL_PROXY precedence and port-qualified NO_PROXY; non-HTTP proxy transports are rejected explicitly. Proxy authorization is confined to CONNECT and GitHub authorization to the API request. Storage Retry-After is honored within the same budget. Verified archives extract through owned temporary members before atomic no-overwrite promotion; interrupted members are recreated without rewriting verified final members. Transfer journals and receipts use fixed-length temporary names bound to both target filename and content, with atomic no-overwrite promotion. Candidate and receipt storage must support hard links; receipt storage is probed before artifact downloads, with an explicit error for unsupported filesystems. The probe removes its own temporary files and never replaces an existing file. Transfer journals bind both sibling artifact IDs, digests and byte sizes and remain until the final receipt has been written.
 
 An interrupted `fetch-platform` directory can be resumed with the exact same command only when its transfer journal and artifact identity match. Partial bytes are never accepted without the complete archive digest, package inventory, source and provenance checks. Unowned, corrupted or mixed directories remain errors; an already verified directory is revalidated without downloading again. Keep one active writer per candidate directory. This recovery applies to selected-platform retrieval; aggregate `fetch` retains its new-directory contract and 600-second default. Ordinary read recovery and uploads retain their existing 60/600-second defaults, configurable through `DOCWEN_PUBLICATION_READ_BUDGET` and `DOCWEN_PUBLICATION_DATA_TIMEOUT`.
 
-推送标签不会触发发布。发布必须指定已经验收的候选 ID。在候选分支手动运行 `verify` 且不填 artifact ID，只构建候选，不写标签或 Release；默认用 `fetch-platform` 获取所选平台并验收同一字节，验收并合并后，以仍指向该候选源码的分支/标签运行 `publish` 并填写同一候选 ID，由云端执行完整清单发布门，再独立公开回验一次。本地全量 `fetch` 加 `inspect` 仅在特定调查或审查需要完整本地清单时使用，不新增为常规发布前提。发布前确认源码已被默认分支接纳：相同提交、祖先提交，或 squash/rebase 后完整 Git tree 相同。标签始终指向实际构建源码，原始 `sourceRef` 保留用于来源验证，不能把旧产物冒充新提交构建。
-
-下载和来源验证失败保留 artifact/asset 对象、退出码（或超时标记）及经过脱敏、限长的 stderr 原因；不改变验收门、预算、重试及不确定写入的读回核实规则。
-
-手动 `verify` 填候选 ID 是公开 Release 的只读回验。发布中断后用 `publish`、同一候选 ID 和原进度 `resume_artifact_id` 恢复；原所有者必须结束，结果不明的写入先读回核实，精确已发布资产不再写入，匹配草稿只补缺项。真实宿主验收按每版变更范围选择，单独记录证据，不增加永久人工审批门。
-
-本机原生验收优先使用 `publication.py fetch-platform --platform windows`（或 `linux`），并提供同样的 repository、version、commit、artifact-id、directory、receipt 参数。只在指定候选的精确运行及 attempt 内解析小型元数据附件和平台包，核验所有生产任务、归档摘要、完整清单中的所选包身份和来源证明，不下载其他平台或全量归档。缺少元数据时明确失败，不自动改成全量下载。完整本地目录可经重验后复用；有匹配传输记录的中断目录可用原命令续传，未绑定身份、损坏或混杂目录仍拒绝覆盖。下载分别限制单次连接套接字操作30秒、读取停滞120秒和绝对总时限两小时；DNS解析由总时限兜底，最多尝试五次，并每30秒显示字节进度；支持上述环境变量调整，拒绝无限值。续传必须核对HTTP字节范围，完成后仍执行完整摘要及来源核验；传输记录不保存凭据或签名URL。同一候选目录只运行一个写入者。全量 `fetch` 暂保持新目录及600秒默认合同。平台回执只证明所选包身份；真实交互仍需另验，完整发布及公开回验保持全资产门禁。所有本地物化仍须进入调用者持有租约的受管目录。
+单平台下载使用指定运行与尝试的 `docwen-publication-metadata-RUN-ATTEMPT` 和平台制品。元数据缺失时停止。完整目录重验后复用，中断目录只有传输日志和身份一致才能续传。每目录只允许一个写入者，候选与回执存储须支持硬链接。单次连接操作限 30 秒，读取停滞限 120 秒，总时限两小时，最多尝试五次。每 30 秒报告字节进度，续传核对 HTTP 字节范围，日志不保存凭据和签名 URL。上述环境变量可调整限时。全量 `fetch` 使用新目录，默认 600 秒。
 
 ### Independent MSIX channel / 独立 MSIX 渠道
 
-The Windows producer now attests its ZIP and `windows-candidate.json` before
+The Windows producer attests its ZIP and `windows-candidate.json` before
 uploading separate package and metadata artifacts. `publication.py fetch-platform
 --platform windows` also accepts the exact `docwen-windows-<run>-<attempt>` artifact
-ID. It requires the same run's successful source gates and Windows package job,
+ID and digest. It requires the same run's successful source gates and Windows package job,
 checks the immutable artifact digests and both attestations, and emits a scoped
 platform receipt with `candidateKind=windows-producer`. Linux/macOS package jobs
 may still be pending or failed. This receipt supports native acceptance and MSIX;
@@ -127,7 +174,7 @@ it cannot be used as a full publication candidate. Older producers without the
 independent metadata and attestations are rejected, not retroactively certified.
 
 Windows 生产任务在上传前为 ZIP 和 `windows-candidate.json` 分别生成来源证明。
-`fetch-platform --platform windows` 与 MSIX 工作流可直接使用该 Windows 制品的精确 ID，
+`fetch-platform --platform windows` 与 MSIX 工作流可直接使用该 Windows 制品的精确 ID 与摘要，
 核对同一次运行的源码检查、Windows 生产任务、制品摘要及两份来源证明，无需等待其他平台打包。
 回执明确标为 `candidateKind=windows-producer`，只用于 Windows 验收和 MSIX，不满足正式发布门禁。
 缺少独立元数据及证明的旧制品不能走此入口。
@@ -145,13 +192,13 @@ and the complete attested inventory remain mandatory for publication.
 Linux 依赖获取保留固定快照和签名验证，增加每请求3次重试、30秒连接超时，以及索引刷新10分钟、
 安装15分钟的总上限；任一索引刷新失败即退出，不静默使用陈旧索引。
 
-`MSIX candidate` is a separate manual workflow. Select a ref at the portable candidate's source commit and supply its exact `artifact_id`. The workflow fetches and inspects that candidate, then builds the unsigned MSIX directly from its Windows ZIP; it does not rebuild DocWen or gate the portable Release. MSIX metadata binds the portable archive digest, candidate artifact, source commit and provenance receipt. The Store config's source version must match; its package version follows the independent Store channel. Signing, installation acceptance and Store submission are separate operations.
+Dispatch [MSIX candidate](../.github/workflows/msix.yml) with the Windows producer or complete candidate's `artifact_id` and `artifact_digest`. The workflow verifies the portable bytes and builds the unsigned MSIX directly from the Windows ZIP. It records the archive digest, candidate identity, source commit and provenance receipt. The Store config's source version must match. The Store package has an independent version. Verify its build origin and installation for the required Windows `msix` scenario. Signing and Store submission are separate operations. The MSIX remains outside the seven public assets.
 
 `build_msix.py` requires a new work directory, creates an ownership lease and removes that directory after success. It never resets an existing caller directory or overwrites an output package. Local raw work belongs below the governed workspace `temp`; failed or interrupted runs follow bounded retention.
 
 The Store configuration must declare every shipped interface locale exactly once, using hyphenated language tags. The builder verifies this against `i18n/locales` and writes those declarations into the MSIX manifest. Store listing text and screenshots are managed separately in Partner Center. The screenshot renderer uses fictional Markdown/DOCX inputs in each interface language and preserves existing bundled template names; `--input document` and `--input file`, both with `--section none --width 900 --height 780 --device-pixel-ratio 2`, produce the two 1800×1560 showcase views without capturing a cursor. For the Markdown view, `--filter-selected-template` uses the real template search field to show only the selected template; `--show-recent-template` also populates the session history. Review the actual images for layout and language before upload.
 
-`MSIX candidate` 为独立手动流程：选择 portable 候选源码提交对应的分支/标签，填写候选 artifact ID；获取并核验后直接从 Windows ZIP 制作未签名 MSIX，不重新构建产品，也不阻挡 portable 发布。元数据记录 portable 摘要、候选 artifact、源码和来源回执；Store 配置的源码版本必须匹配，包版本按 Store 独立管理。签名、安装验收与商店提交另行执行。工作目录必须全新且带租约，成功清理；不删除调用者原目录，也不覆盖已有包。
+手动运行 [MSIX candidate](../.github/workflows/msix.yml)，传入 Windows 生产制品或完整候选的 `artifact_id` 与 `artifact_digest`。核验后直接从原 Windows ZIP 构建未签名 MSIX，记录归档摘要、候选身份、源码提交和来源回执。Store 配置的源码版本须匹配，包版本独立管理。Windows 必测项 `msix` 须核实包来源与安装结果。签名和商店提交单独执行，MSIX 不列入七项公开资产。工作目录必须全新且带租约，成功后清理，拒绝重置已有目录或覆盖已有包。
 
 The Ubuntu archives are generated only by `scripts/release/linux_archive.py` under `release/linux-production-manifest.v1.json`. The contract fixes the top-level directory, entry order, owner, timestamp, modes, gzip header, generated `manifest.json` and payload `SHA256SUMS.txt`. It permits only manifest-declared relative symlinks to internal regular files and rejects absolute, escaping, dangling, directory-target and cyclic links. The archive helper verifies the completed bytes before publishing them without replacement. Hosted post-extract smoke is package evidence; visible desktop behavior and target-host integration remain separate acceptance evidence.
 
@@ -199,9 +246,11 @@ The release-gate source-tree smoke runs the installed `docwen --help` and `docwe
 
 The two table models total 15,163,177 uncompressed bytes. They reuse the existing CPU ONNX Runtime, NumPy and OpenCV dependencies; neither RapidLayout nor RapidTable is added as a Python runtime dependency. Actual compressed-package and unpacked-payload deltas must be measured from the built candidate. `verify_packaged_cli.py --table-smoke` executes the actual models against the checked mixed-table corpus and verifies the independent off switch.
 
-### Store packaging fixes for an existing portable candidate
+### Store packaging fixes for an existing portable candidate / 复用便携包修复商店打包
 
-The MSIX workflow accepts an optional full `portable_commit` SHA alongside the exact publication `artifact_id`. It defaults to the selected packaging source commit. A packaging-only fix can explicitly select the original portable commit; the normal publication provenance and byte verification still apply. MSIX metadata records `packagingCommit` separately from `sourceCandidate.sourceCommit`. This does not rebuild or replace the portable release.
+The optional full `portable_commit` SHA defaults to the selected packaging commit. For packaging-only changes, supply the original portable SHA alongside the exact artifact ID and digest. A separate checkout supplies the original source inputs for v3 validation. Packaging still runs from the selected workflow commit. MSIX metadata records `packagingCommit` separately from `sourceCandidate.sourceCommit`.
+
+可选的 `portable_commit` 默认为打包提交。仅修复商店打包时，除精确制品 ID 和摘要外，传入便携包原始完整 SHA。流程另行检出原提交供 v3 源输入校验，打包代码仍来自所选工作流提交。元数据分别记录 `packagingCommit` 和 `sourceCandidate.sourceCommit`。
 
 PRI logical resource URIs use `/Files/assets/msix/...`, while physical candidate values must use Windows backslashes. The Windows SDK regression checks each unmodified PRI candidate against the native Appx package reader; a readable PRI dump alone does not establish that Store can resolve its images.
 
@@ -249,15 +298,18 @@ same required static source checks (including all three Pyright targets), runs t
 platform test lane, and exercises the exact Mac build/package job while skipping
 Windows/Linux builds. This mode produces only the Mac platform artifact, never a full
 publication candidate, tag or Release, and cannot be combined with publish/recovery IDs.
-It allows unaffected, already verified platform builds to remain unchanged. The normal
-release path still requires all three successful producers from one exact source/run.
+It allows unaffected, already verified platform builds to remain unchanged. A full
+candidate requires the three native producers and the TypeScript client producer from the same source and run.
 
 After PyInstaller COLLECT, Mac packaging signs framework bundles inside out so their
 resource seals describe the collected framework. Verification uses the framework bundle
 as its subject, checks every Mach-O architecture and the outer app seal, and repeats these
 checks after extraction and execution. Native LaunchServices/Cocoa settings startup,
 six GUI conversions and an isolated-HOME default-profile conversion supplement the
-frozen CLI cases. Software versions and the actual source commit are retained in the receipt.
+frozen CLI cases. Both extracted packages run the Machine stdio checks using isolated profiles.
+Each records the verified document digest. The receipt also identifies the software versions and actual source commit.
+
+两个 Mac 原包解压后分别用隔离配置测试 Machine 标准输入输出协议，记录验证通过的文档摘要。桌面包另验原生 LaunchServices/Cocoa 设置启动、六个 GUI 转换和隔离 HOME 下的默认配置。任一失败均阻断候选。浏览器下载隔离、Gatekeeper 首启、菜单及拖放等交互须另验。仅选 `macos_only=true` 只能验证 Mac 包，不能生成完整候选或发布。
 
 
 ### Final package publication recovery / 最终包提交恢复

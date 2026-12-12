@@ -12,10 +12,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from scripts.release import publication_contract
+from scripts.release.publication_acceptance import verify_acceptance
+from scripts.release.publication_client import verify_client_producer
 from scripts.release.publication_contract import (
     MANIFEST_NAME,
+    SCHEMA,
     WORKFLOW,
     PublicationError,
+    canonical_digest,
     canonical_json,
     command_diagnostic,
     file_identity,
@@ -160,13 +165,18 @@ class ReleaseSession:
         commit: str,
         artifact_id: int,
         artifact_digest: str,
+        acceptance_artifact_id: int | None = None,
+        acceptance_artifact_digest: str | None = None,
     ) -> None:
         self.api = api
         self.directory = directory
         self.receipt = receipt
         self.repository, self.version, self.commit = repository, version, commit
         self.prefix = f"/repos/{repository}"
-        self.manifest = verify_inventory(directory, repository=repository, version=version, commit=commit)
+        self._admitted = False
+        self.manifest = verify_inventory(
+            directory, repository=repository, version=version, commit=commit, source=publication_contract.SOURCE_ROOT
+        )
         self.assets = publication_assets(directory, self.manifest)
         self.identity = {
             "schema": "docwen-publication-progress-v1",
@@ -177,11 +187,26 @@ class ReleaseSession:
             "artifactId": artifact_id,
             "artifactDigest": artifact_digest,
         }
+        if acceptance_artifact_id is not None or acceptance_artifact_digest is not None:
+            require(
+                type(acceptance_artifact_id) is int
+                and acceptance_artifact_id > 0
+                and acceptance_artifact_id != artifact_id
+                and isinstance(acceptance_artifact_digest, str)
+                and canonical_digest(acceptance_artifact_digest) == acceptance_artifact_digest,
+                "invalid acceptance identity",
+            )
+            self.identity.update(
+                acceptanceArtifactId=acceptance_artifact_id, acceptanceArtifactDigest=acceptance_artifact_digest
+            )
         self.state = (
             read_object(receipt) if receipt.exists() else {**self.identity, "stage": "prepared", "pending": None}
         )
         require(
-            all(self.state.get(key) == value for key, value in self.identity.items()),
+            all(
+                self.state.get(key) == value and type(self.state.get(key)) is type(value)
+                for key, value in self.identity.items()
+            ),
             "publication receipt identity mismatch",
         )
         require(receipt.parent.is_dir() and not receipt.is_symlink(), "receipt must be in an existing owned directory")
@@ -202,9 +227,9 @@ class ReleaseSession:
         artifact = self.api.get(f"{self.prefix}/actions/artifacts/{self.identity['artifactId']}")
         require(artifact.get("id") == self.identity["artifactId"], "artifact ID mismatch")
         verify_origin(self.manifest, run, artifact, digest=self.identity["artifactDigest"])
-        verify_candidate_jobs(
-            candidate_jobs(self.api, run_id=origin["runId"], attempt=origin["runAttempt"], commit=self.commit)
-        )
+        jobs = candidate_jobs(self.api, run_id=origin["runId"], attempt=origin["runAttempt"], commit=self.commit)
+        verify_candidate_jobs(jobs)
+        verify_client_producer(self.api, self.manifest, jobs)
 
     def verify_accepted_source(self) -> None:
         """Keep the verified candidate through either an ancestry-preserving or squash merge."""
@@ -255,6 +280,7 @@ class ReleaseSession:
         raise PublicationError("release tag nesting exceeds limit")
 
     def ensure_tag(self) -> None:
+        require(self._admitted, "publication requires native acceptance")
         try:
             self.verify_tag(wait=self.state.get("pending") == "create-tag")
         except ApiError as error:
@@ -291,6 +317,9 @@ class ReleaseSession:
             require(release.get("draft") is False, "release state missing")
 
     def binding(self) -> str:
+        if self.manifest["schema"] == SCHEMA:
+            require("acceptanceArtifactId" in self.identity, "draft requires its original acceptance identity")
+            return f"<!-- docwen-candidate:{self.identity['manifestSha256']} acceptance:{self.identity['acceptanceArtifactId']}:{self.identity['acceptanceArtifactDigest']} -->"
         return f"<!-- docwen-candidate:{self.identity['manifestSha256']} -->"
 
     def load_release(self, *, wait: bool = False) -> dict[str, Any]:
@@ -307,6 +336,7 @@ class ReleaseSession:
     def write_once(
         self, operation: str, method: str, path: str, *, body: object = None, data: bytes | None = None
     ) -> None:
+        require(self._admitted, "publication requires native acceptance")
         pending = self.state.get("pending")
         require(pending in (None, operation), "another publication write requires reconciliation")
         if pending is not None:
@@ -379,8 +409,41 @@ class ReleaseSession:
         return read_with_retry(read, budget=read_budget(), allow_missing=True)
 
     def publish(self, *, notes: str) -> dict[str, Any]:
+        require(self.manifest["schema"] == SCHEMA, "historical candidates are read-only")
+        require(
+            type(self.identity["artifactId"]) is int
+            and self.identity["artifactId"] > 0
+            and canonical_digest(self.identity["artifactDigest"]) == self.identity["artifactDigest"]
+            and "acceptanceArtifactId" in self.identity,
+            "publication requires frozen candidate and acceptance identities",
+        )
+        checked = verify_inventory(
+            self.directory,
+            repository=self.repository,
+            version=self.version,
+            commit=self.commit,
+            source=publication_contract.SOURCE_ROOT,
+        )
+        require(
+            checked == self.manifest
+            and file_identity(self.directory / MANIFEST_NAME)["sha256"] == self.identity["manifestSha256"]
+            and publication_assets(self.directory, checked) == self.assets,
+            "candidate changed before publication",
+        )
         self.verify_source()
         self.verify_provenance()
+        subject = verify_acceptance(self.api, self.manifest, self.identity, source=publication_contract.SOURCE_ROOT)
+        require(self.state.get("acceptanceSha256", subject) == subject, "original acceptance changed")
+        self.save(acceptanceSha256=subject)
+        self.verify_accepted_source()
+        self._admitted = True
+        try:
+            return self._publish_accepted(notes=notes)
+        finally:
+            self._admitted = False
+
+    def _publish_accepted(self, *, notes: str) -> dict[str, Any]:
+        require(self._admitted, "publication requires native acceptance")
         try:
             release = self.load_release(wait=self.state.get("pending") == "create-draft")
         except ApiError as error:
@@ -390,7 +453,6 @@ class ReleaseSession:
         if release is not None and release.get("draft") is False:
             self.save(releaseId=release["id"])
             return self.confirm_published()
-        self.verify_accepted_source()
         self.ensure_tag()
         if release is None:
             self.write_once(
