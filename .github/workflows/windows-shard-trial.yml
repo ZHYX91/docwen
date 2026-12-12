@@ -37,11 +37,11 @@ jobs:
           enable-cache: true
       - &install
         name: Install exact lockfile
-        run: uv sync --frozen --extra test --extra dev --extra lint
+        run: uv sync --locked --extra test --extra dev --extra lint
       - name: Run selected Windows tests with branch coverage
         shell: pwsh
         run: |
-          uv run python tools/qa.py --tests-only --suite full --coverage --windows-shard-trial "$env:TRIAL_GROUP" `
+          uv run --frozen --no-sync python tools/qa.py --tests-only --suite full --coverage --windows-shard-trial "$env:TRIAL_GROUP" `
             --pytest-runtime-root "$env:RUNNER_TEMP/docwen-qa-runtime" --own-pytest-runtime `
             --report-output "$env:RUNNER_TEMP/docwen-qa-reports"
           exit $LASTEXITCODE
@@ -82,7 +82,7 @@ jobs:
       - name: Apply the existing coverage gates to both shards together
         shell: pwsh
         run: |
-          uv run python -m tools.windows_shards.compare merge "$env:RUNNER_TEMP/inputs/trial-shard-apps-plugins-$env:GITHUB_RUN_ATTEMPT" `
+          uv run --frozen --no-sync python -m tools.windows_shards.compare merge "$env:RUNNER_TEMP/inputs/trial-shard-apps-plugins-$env:GITHUB_RUN_ATTEMPT" `
             "$env:RUNNER_TEMP/inputs/trial-shard-remaining-$env:GITHUB_RUN_ATTEMPT" "$env:RUNNER_TEMP/merged"
           exit $LASTEXITCODE
       - name: Save combined coverage and gate results
@@ -109,7 +109,7 @@ jobs:
       - name: Compare test IDs, outcomes, exclusions and executed lines and arcs
         shell: pwsh
         run: |
-          uv run python -m tools.windows_shards.compare "$env:RUNNER_TEMP/inputs/trial-control-$env:GITHUB_RUN_ATTEMPT" `
+          uv run --frozen --no-sync python -m tools.windows_shards.compare "$env:RUNNER_TEMP/inputs/trial-control-$env:GITHUB_RUN_ATTEMPT" `
             "$env:RUNNER_TEMP/inputs/trial-shard-apps-plugins-$env:GITHUB_RUN_ATTEMPT" "$env:RUNNER_TEMP/inputs/trial-shard-remaining-$env:GITHUB_RUN_ATTEMPT" `
             "$env:RUNNER_TEMP/comparison"
           exit $LASTEXITCODE

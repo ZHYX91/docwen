@@ -125,10 +125,10 @@ jobs:
           python-version: "3.12.13"
           enable-cache: true
       - run: brew install libheif
-      - run: uv sync --frozen --extra dev --extra lint --extra test
+      - run: uv sync --locked --extra dev --extra lint --extra test
       - name: Required source checks and native Mac platform selection
         run: >-
-          uv run python tools/qa.py --suite platform
+          uv run --frozen --no-sync python tools/qa.py --suite platform
           --pytest-runtime-root "$RUNNER_TEMP/docwen-macos-qa" --own-pytest-runtime
           --report-output "$RUNNER_TEMP/docwen-macos-source-reports"
       - name: Save native source check reports
@@ -174,7 +174,7 @@ jobs:
           python-version: "3.12.13"
           enable-cache: true
       - name: Prime the exact offline dependency cache
-        run: uv sync --frozen --extra dev
+        run: uv sync --locked --extra dev
       - name: Prime and verify table models
         run: uv run --frozen --no-sync python scripts/build/build.py --prime-models "$env:RUNNER_TEMP/docwen-models"
       - name: Build the authoritative manifest-bound candidate
@@ -297,20 +297,20 @@ jobs:
           path: ${{ runner.temp }}/docwen-release-apt
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
       - name: Install exact lockfile
-        run: uv sync --frozen --extra dev
+        run: uv sync --locked --extra dev
       - name: Build GUI and CLI payloads
-        run: xvfb-run -a uv run python scripts/build/build.py --skip-cython --version "$RELEASE_VERSION"
+        run: xvfb-run -a uv run --frozen --no-sync python scripts/build/build.py --skip-cython --version "$RELEASE_VERSION"
       - name: Create deterministic Linux archives
         shell: bash
         run: |
           set -euo pipefail
           mkdir publication
-          uv run python scripts/release/linux_archive.py \
+          uv run --frozen --no-sync python scripts/release/linux_archive.py \
             --contract release/linux-production-manifest.v1.json \
             --artifact cli-only \
             --payload-root "dist/DocWenCLI_v${RELEASE_VERSION}_linux-x64" \
             --output "publication/DocWenCLI-${RELEASE_VERSION}-linux-x64.tar.gz"
-          uv run python scripts/release/linux_archive.py \
+          uv run --frozen --no-sync python scripts/release/linux_archive.py \
             --contract release/linux-production-manifest.v1.json \
             --artifact gui-cli \
             --payload-root "dist/DocWen_v${RELEASE_VERSION}_linux-x64" \
@@ -326,9 +326,9 @@ jobs:
           gui_dir="extracted-gui/DocWen-${RELEASE_VERSION}-linux-x64"
           (cd "$cli_dir" && sha256sum --check SHA256SUMS.txt)
           (cd "$gui_dir" && sha256sum --check SHA256SUMS.txt)
-          uv run python scripts/release/verify_packaged_cli.py --binary-dir "$cli_dir" --proofread-report-smoke --gongwen-fields-smoke
-          xvfb-run -a uv run python scripts/release/verify_packaged_gui.py --binary-dir "$gui_dir" --settings-smoke
-          xvfb-run -a uv run python scripts/release/verify_packaged_gui.py --binary-dir "$gui_dir" --gongwen-fields-smoke
+          uv run --frozen --no-sync python scripts/release/verify_packaged_cli.py --binary-dir "$cli_dir" --proofread-report-smoke --gongwen-fields-smoke
+          xvfb-run -a uv run --frozen --no-sync python scripts/release/verify_packaged_gui.py --binary-dir "$gui_dir" --settings-smoke
+          xvfb-run -a uv run --frozen --no-sync python scripts/release/verify_packaged_gui.py --binary-dir "$gui_dir" --gongwen-fields-smoke
       - name: Upload verified Linux packages
         id: upload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -398,12 +398,12 @@ jobs:
             *) echo "Unexpected LibreOffice host version" >&2; exit 1 ;;
           esac
       - name: Install exact lockfile
-        run: uv sync --frozen --extra dev
+        run: uv sync --locked --extra dev
       - name: Build GUI and CLI payloads once
-        run: uv run python scripts/build/build.py --skip-cython --version "$RELEASE_VERSION"
+        run: uv run --frozen --no-sync python scripts/build/build.py --skip-cython --version "$RELEASE_VERSION"
       - name: Compose ad-hoc signed app and verify both extracted archives
         run: >-
-          uv run python scripts/release/macos_package.py
+          uv run --frozen --no-sync python scripts/release/macos_package.py
           --output build/macos-publication --report "$RUNNER_TEMP/macos-release-checks.json"
       - name: Preserve failed macos publication for diagnosis
         if: failure()

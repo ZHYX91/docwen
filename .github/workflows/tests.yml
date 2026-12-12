@@ -52,9 +52,9 @@ jobs:
           python-version: "3.12.13"
           enable-cache: true
       - name: Install
-        run: uv sync --frozen --extra lint --extra test
+        run: uv sync --locked --extra lint --extra test
       - name: Required source checks
-        run: uv run python tools/qa.py --skip-pytest
+        run: uv run --frozen --no-sync python tools/qa.py --skip-pytest
 
   tests:
     name: Tests on ${{ matrix.os }}
@@ -82,13 +82,13 @@ jobs:
         run: brew install libheif
       - &install
         name: Install exact lockfile
-        run: uv sync --frozen --extra test --extra dev --extra lint
+        run: uv sync --locked --extra test --extra dev --extra lint
       - name: Run the platform selection once, export compact reports, and clean raw tests
         shell: pwsh
         run: |
           $shardArgs = @()
           if ($env:QA_SHARD) { $shardArgs = @('--coverage', '--windows-shard', $env:QA_SHARD) }
-          uv run python tools/qa.py --tests-only --suite "$env:QA_SUITE" @shardArgs `
+          uv run --frozen --no-sync python tools/qa.py --tests-only --suite "$env:QA_SUITE" @shardArgs `
             --pytest-runtime-root "$env:RUNNER_TEMP/docwen-qa-runtime" --own-pytest-runtime `
             --report-output "$env:RUNNER_TEMP/docwen-qa-reports"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -151,7 +151,7 @@ jobs:
       - name: Verify the complete Windows selection and publish its coverage and visibility reports
         shell: pwsh
         run: |
-          uv run python -m tools.windows_shards.merge_reports "$env:RUNNER_TEMP/apps-plugins" `
+          uv run --frozen --no-sync python -m tools.windows_shards.merge_reports "$env:RUNNER_TEMP/apps-plugins" `
             "$env:RUNNER_TEMP/remaining" "$env:RUNNER_TEMP/docwen-qa-reports"
           exit $LASTEXITCODE
       - name: Upload combined Windows reports

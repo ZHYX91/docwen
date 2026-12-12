@@ -102,8 +102,8 @@ def run_subprocess(timeout: float | None = DEFAULT_SUBPROCESS_TIMEOUT_SECONDS):
     _write_file(
         tmp_path / ".github" / "workflows" / "tests.yml",
         """
-uv run python tools/qa.py --skip-pytest
-uv run python tools/qa.py --tests-only --suite "$QA_SUITE" --coverage --pytest-runtime-root "$RUNNER_TEMP/raw" --own-pytest-runtime --report-output "$RUNNER_TEMP/docwen-qa-reports/"
+uv run --frozen --no-sync python tools/qa.py --skip-pytest
+uv run --frozen --no-sync python tools/qa.py --tests-only --suite "$QA_SUITE" --coverage --pytest-runtime-root "$RUNNER_TEMP/raw" --own-pytest-runtime --report-output "$RUNNER_TEMP/docwen-qa-reports/"
 QA_SUITE: full
 QA_SUITE: platform
 needs: [source-checks, tests, windows]
@@ -112,7 +112,7 @@ DOCWEN_PYTEST_XDIST_WORKERS: "auto"
 libegl1
 PYTHONIOENCODING: utf-8
 PYTHONUTF8: "1"
-uv sync --frozen --extra test --extra dev
+uv sync --locked --extra test --extra dev
 """.strip()
         + (f"\n--cov-fail-under={workflow_cov_fail_under}" if workflow_cov_fail_under is not None else ""),
     )

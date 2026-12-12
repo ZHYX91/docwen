@@ -76,12 +76,14 @@ jobs:
             --source "$env:PORTABLE_SOURCE" --directory "$env:RUNNER_TEMP/publication" `
             --receipt "$env:RUNNER_TEMP/candidate-inspection.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install locked packaging dependencies
+        run: uv sync --locked
       - name: Build unsigned Store package from those same portable bytes
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ steps.identity.outputs.version }}
         run: |
-          uv run --frozen python scripts/release/build_msix.py `
+          uv run --frozen --no-sync python scripts/release/build_msix.py `
             --portable-zip "$env:RUNNER_TEMP/publication/DocWen-windows-x64.zip" `
             --candidate-receipt "$env:RUNNER_TEMP/candidate-inspection.json" `
             --config release/windows-store-msix.v1.json --source-version "$env:RELEASE_VERSION" `

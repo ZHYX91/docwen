@@ -10,6 +10,27 @@ from tools.source_checks import validate_ci_results
 pytestmark = pytest.mark.unit
 
 
+@pytest.mark.parametrize("name", ["tests", "release", "msix", "windows-shard-trial"])
+def test_workflow_project_commands_reuse_a_checked_lockfile(name: str) -> None:
+    path = Path(".github/workflows") / f"{name}.yml"
+    workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    project_runs = 0
+    for job_id, job in workflow["jobs"].items():
+        installed = False
+        for step in job.get("steps", []):
+            for line in step.get("run", "").splitlines():
+                if "uv sync " in line:
+                    assert line.split("uv sync ", 1)[1].split()[0] == "--locked", (job_id, line)
+                    installed = True
+                if "uv run " in line:
+                    command = line.split("uv run ", 1)[1]
+                    if command.startswith("--no-project "):
+                        continue
+                    assert installed and command.startswith("--frozen --no-sync "), (job_id, line)
+                    project_runs += 1
+    assert project_runs
+
+
 def test_default_qa_runs_all_required_source_checks_before_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     commands: list[list[str]] = []
     monkeypatch.setattr(qa, "_scan_private_symbol_usage", lambda _root: 0)

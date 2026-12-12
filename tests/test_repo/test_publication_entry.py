@@ -224,12 +224,13 @@ def test_msix_preserves_portable_source_and_pairs_exact_identity():
     job = workflow["jobs"]["msix"]
     assert job["env"]["ARTIFACT_DIGEST"] == "${{ inputs.artifact_digest }}"
     commands = [s["run"] for s in job["steps"] if "run" in s]
-    assert len(commands) == 3
+    assert len(commands) == 4
     assert all(
         '--artifact-id "$env:ARTIFACT_ID" --artifact-digest "$env:ARTIFACT_DIGEST"' in step for step in commands[:2]
     )
     assert '--source "$env:PORTABLE_SOURCE"' in commands[1]
-    assert '--packaging-commit "$env:GITHUB_SHA"' in commands[2]
+    assert commands[2] == "uv sync --locked"
+    assert '--packaging-commit "$env:GITHUB_SHA"' in commands[3]
     checkout = next(s for s in job["steps"] if s.get("with", {}).get("path") == "portable-source")
     assert checkout["if"] == "steps.identity.outputs.portable_commit != github.sha"
     assert checkout["with"]["persist-credentials"] == "false"

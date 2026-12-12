@@ -29,7 +29,7 @@ def test_vis155_keeps_the_existing_lint_gate_strict_and_reachable() -> None:
     assert ruff["lint"]["select"] == ["E", "F", "I", "W", "UP", "B", "SIM", "C4", "PIE", "RUF", "T20"]
     assert ruff["lint"]["ignore"] == ["E501", "RUF001", "RUF002", "RUF003"]
 
-    assert "uv run python tools/qa.py --skip-pytest" in workflow
+    assert "uv run --frozen --no-sync python tools/qa.py --skip-pytest" in workflow
     qa = _read("tools/qa.py")
     assert '[sys.executable, "-m", "ruff", "format", "--check", "."]' in qa
     assert '[sys.executable, "-m", "ruff", "check", "."]' in qa

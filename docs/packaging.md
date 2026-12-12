@@ -24,7 +24,7 @@ The [Release workflow](../.github/workflows/release.yml) also ships the [Machine
 
 - `DocWen.exe` or `DocWenCLI.exe` and PyInstaller `_internal` content.
 - `configs/`, `templates/`, `models/`, locale files and application assets.
-- The table models are `models/rapidtable/slanet-plus.onnx` (structure) and `models/rapidtable/layout_table.onnx` (localisation). If they are not already present in the source model tree, the production build downloads only these hash-pinned build inputs before PyInstaller packaging, rejects size/digest mismatches, and copies the verified bytes into both GUI and CLI payloads. Packaged/runtime code never downloads models.
+- The table models are `models/rapidtable/slanet-plus.onnx` (structure) and `models/rapidtable/layout_table.onnx` (localisation). Windows prepares these hash-pinned inputs before the offline build. Linux and macOS can download missing models during build preparation. Packaging verifies both digests before copying the models into the GUI and CLI payloads. Packaged applications never download models.
 - The complete `pymupdf-layout` distribution resource manifest under `_internal/pymupdf/layout/resources`, including its ONNX models and YAML descriptors.
 - License, third-party notices and the supported runtime metadata.
 
@@ -54,7 +54,7 @@ Windows 工作流先按生产回执核对 `DocWen-windows-x64.zip`，再解压�
 
 ## Release gates / 发布门禁
 
-Before the offline Windows production build, run `uv sync --frozen --extra dev` and `uv run --frozen --no-sync python scripts/build/build.py --prime-models <new-directory>` with network access. Set `DOCWEN_TABLE_LAYOUT_MODEL` and `DOCWEN_RAPIDTABLE_MODEL` to the absolute paths of `rapidtable/layout_table.onnx` and `rapidtable/slanet-plus.onnx` under that directory. The offline build checks both digests again and stops if either model is missing or changed. Repackaging an accepted portable ZIP as MSIX requires no model download.
+Before the offline Windows production build, run `uv sync --locked --extra dev` and `uv run --frozen --no-sync python scripts/build/build.py --prime-models <new-directory>` with network access. Set `DOCWEN_TABLE_LAYOUT_MODEL` and `DOCWEN_RAPIDTABLE_MODEL` to the absolute paths of `rapidtable/layout_table.onnx` and `rapidtable/slanet-plus.onnx` under that directory. The offline build checks both digests again and stops if either model is missing or changed. Repackaging an accepted portable ZIP as MSIX requires no model download.
 
 Windows 离线生产构建前，先联网执行上述两条命令，使用新目录准备模型，并将两个环境变量分别指向该目录下对应模型的绝对路径。离线构建再次核对两份摘要，缺失或不符时停止。用已验收的便携 ZIP 制作 MSIX 无需重新下载模型。
 

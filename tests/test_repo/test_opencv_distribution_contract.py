@@ -170,7 +170,7 @@ def test_source_maintenance_range_keeps_ci_on_frozen_production_uv() -> None:
         assert source.count(f'version: "{UV_PRODUCTION_VERSION}"') == setup_count
         sync_commands = re.findall(r"(?m)^\s*run:\s*(uv sync[^\r\n]*)$", source)
         assert sync_commands
-        assert all(command.startswith("uv sync --frozen ") for command in sync_commands)
+        assert all(command.startswith("uv sync --locked ") for command in sync_commands)
 
     public_source_docs = [
         ROOT / "README.md",

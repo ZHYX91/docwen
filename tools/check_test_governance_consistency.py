@@ -193,8 +193,8 @@ def main(argv: list[str]) -> int:
     _contains_all(
         workflow_text,
         [
-            "uv run python tools/qa.py --skip-pytest",
-            "uv run python tools/qa.py --tests-only --suite",
+            "uv run --frozen --no-sync python tools/qa.py --skip-pytest",
+            "uv run --frozen --no-sync python tools/qa.py --tests-only --suite",
             "--coverage",
             "--pytest-runtime-root",
             "--own-pytest-runtime",
@@ -206,7 +206,7 @@ def main(argv: list[str]) -> int:
             "libegl1",
             "PYTHONIOENCODING: utf-8",
             'PYTHONUTF8: "1"',
-            "uv sync --frozen --extra test --extra dev",
+            "uv sync --locked --extra test --extra dev",
             "needs: [source-checks, tests, windows]",
             "docwen-qa-reports/",
         ],
