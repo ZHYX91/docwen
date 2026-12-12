@@ -180,14 +180,6 @@ def canonical_bytes(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
 
 
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _validate_contract(manifest: dict[str, Any]) -> None:
     _require_exact_keys(manifest, _CONTRACT_KEYS, "linux_contract")
     _require(manifest["$schema"] == "./linux-production-manifest.v1.schema.json", "linux_contract_schema")
@@ -597,7 +589,7 @@ def _source_status(path: Path, captured: CapturedFile) -> os.stat_result:
 
 def _write_archive(
     payload_root: Path,
-    destination: Path,
+    raw: BinaryIO,
     manifest: Mapping[str, Any],
     artifact: Mapping[str, Any],
     tree: CapturedTree,
@@ -624,66 +616,55 @@ def _write_archive(
     entries.extend((path, "metadata", payload) for path, payload in metadata.items())
     entries.sort(key=lambda item: _utf8_key(item[0]))
 
-    opened = False
-    try:
-        with destination.open("xb") as raw:
-            opened = True
-            with (
-                gzip.GzipFile(
-                    filename=str(policy["gzipHeaderFilename"]),
-                    mode="wb",
-                    compresslevel=int(policy["compressionLevel"]),
-                    fileobj=raw,
-                    mtime=epoch,
-                ) as compressed,
-                tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT) as archive,
-            ):
-                archive.addfile(_tar_info(root_name, mode=directory_mode, epoch=epoch, directory=True))
-                for relative, kind, value in entries:
-                    name = f"{root_name}/{relative}"
-                    if kind == "directory":
-                        archive.addfile(_tar_info(name, mode=directory_mode, epoch=epoch, directory=True))
-                        continue
-                    if kind == "metadata":
-                        if not isinstance(value, bytes):
-                            raise LinuxArchiveError(f"generated_metadata_invalid:{relative}")
-                        payload = value
-                        archive.addfile(
-                            _tar_info(name, mode=regular_mode, epoch=epoch, size=len(payload)), io.BytesIO(payload)
-                        )
-                        continue
-                    if kind == "symlink":
-                        if not isinstance(value, CapturedLink):
-                            raise LinuxArchiveError(f"captured_link_invalid:{relative}")
-                        observed_link = _read_link(payload_root / PurePosixPath(value.path), value.path)
-                        _require(observed_link == value, f"payload_symlink_changed_during_archive:{relative}")
-                        archive.addfile(_tar_link_info(name, value.target, mode=symlink_mode, epoch=epoch))
-                        continue
-                    if not isinstance(value, CapturedFile):
-                        raise LinuxArchiveError(f"captured_file_invalid:{relative}")
-                    captured = value
-                    source = payload_root / PurePosixPath(captured.path)
-                    expected_status = _source_status(source, captured)
-                    if captured.path in artifact["entryPoints"]:
-                        mode = entry_mode
-                    elif captured.mode & 0o111:
-                        mode = executable_mode
-                    else:
-                        mode = regular_mode
-                    with _open_regular(source, expected_status) as source_stream:
-                        reader = _DigestingReader(source_stream)
-                        archive.addfile(_tar_info(name, mode=mode, epoch=epoch, size=captured.size), reader)
-                        _require(
-                            reader.hexdigest() == captured.sha256,
-                            f"payload_changed_during_archive:{captured.path}",
-                        )
-            raw.flush()
-            os.fsync(raw.fileno())
-    except Exception:
-        if opened:
-            with contextlib.suppress(OSError):
-                destination.unlink()
-        raise
+    with (
+        gzip.GzipFile(
+            filename=str(policy["gzipHeaderFilename"]),
+            mode="wb",
+            compresslevel=int(policy["compressionLevel"]),
+            fileobj=raw,
+            mtime=epoch,
+        ) as compressed,
+        tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT) as archive,
+    ):
+        archive.addfile(_tar_info(root_name, mode=directory_mode, epoch=epoch, directory=True))
+        for relative, kind, value in entries:
+            name = f"{root_name}/{relative}"
+            if kind == "directory":
+                archive.addfile(_tar_info(name, mode=directory_mode, epoch=epoch, directory=True))
+                continue
+            if kind == "metadata":
+                if not isinstance(value, bytes):
+                    raise LinuxArchiveError(f"generated_metadata_invalid:{relative}")
+                payload = value
+                archive.addfile(_tar_info(name, mode=regular_mode, epoch=epoch, size=len(payload)), io.BytesIO(payload))
+                continue
+            if kind == "symlink":
+                if not isinstance(value, CapturedLink):
+                    raise LinuxArchiveError(f"captured_link_invalid:{relative}")
+                observed_link = _read_link(payload_root / PurePosixPath(value.path), value.path)
+                _require(observed_link == value, f"payload_symlink_changed_during_archive:{relative}")
+                archive.addfile(_tar_link_info(name, value.target, mode=symlink_mode, epoch=epoch))
+                continue
+            if not isinstance(value, CapturedFile):
+                raise LinuxArchiveError(f"captured_file_invalid:{relative}")
+            captured = value
+            source = payload_root / PurePosixPath(captured.path)
+            expected_status = _source_status(source, captured)
+            if captured.path in artifact["entryPoints"]:
+                mode = entry_mode
+            elif captured.mode & 0o111:
+                mode = executable_mode
+            else:
+                mode = regular_mode
+            with _open_regular(source, expected_status) as source_stream:
+                reader = _DigestingReader(source_stream)
+                archive.addfile(_tar_info(name, mode=mode, epoch=epoch, size=captured.size), reader)
+                _require(
+                    reader.hexdigest() == captured.sha256,
+                    f"payload_changed_during_archive:{captured.path}",
+                )
+    raw.flush()
+    os.fsync(raw.fileno())
 
 
 def _verify_gzip_header(path: Path, policy: Mapping[str, Any]) -> None:
@@ -798,25 +779,59 @@ def _verify_archive(
         raise LinuxArchiveError("archive_verification_failed") from exc
 
 
+def _owned_file(path: Path, original: os.stat_result, links: int, *, label: str) -> os.stat_result:
+    """Never follow a replacement symlink or assume an existing name is still ours."""
+    try:
+        current = path.lstat()
+    except OSError as exc:
+        raise LinuxArchiveError(f"{label}_unavailable") from exc
+    _require(
+        stat.S_ISREG(current.st_mode)
+        and not _is_reparse_point(current)
+        and bool(original.st_ino)
+        and os.path.samestat(original, current)
+        and current.st_nlink == links,
+        f"{label}_identity_changed",
+    )
+    return current
+
+
 def _publish_no_replace(temporary: Path, destination: Path) -> None:
+    """A successful hard link commits the name. Nothing below may roll it back."""
     try:
         os.link(temporary, destination)
     except FileExistsError as exc:
         raise LinuxArchiveError("archive_destination_exists") from exc
     except OSError as exc:
         raise LinuxArchiveError("archive_publish_failed") from exc
-    try:
-        temporary.unlink()
-        if os.name == "posix":
-            descriptor = os.open(destination.parent, os.O_RDONLY)
+
+
+def _sync_publication(directory: Path) -> None:
+    if os.name == "posix":
+        try:
+            descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
                 os.fsync(descriptor)
             finally:
                 os.close(descriptor)
+        except OSError as exc:
+            raise LinuxArchiveError("archive_committed_directory_sync_failed") from exc
+
+
+def _finish_publication(temporary: Path, destination: Path, verified: os.stat_result) -> None:
+    # Persist the new name before removing the old one. A failed first sync
+    # leaves both links for inspection. Never retry a failed unlink by name.
+    _sync_publication(destination.parent)
+    for path, label in ((destination, "archive_committed_destination"), (temporary, "archive_committed_temporary")):
+        current = _owned_file(path, verified, 2, label=label)
+        _require(_identity(current) == _identity(verified), f"{label}_changed")
+    try:
+        temporary.unlink()
     except OSError as exc:
-        with contextlib.suppress(OSError):
-            destination.unlink()
-        raise LinuxArchiveError("archive_publish_durability_failed") from exc
+        raise LinuxArchiveError("archive_committed_temporary_cleanup_failed") from exc
+    _sync_publication(destination.parent)
+    current = _owned_file(destination, verified, 1, label="archive_committed_destination")
+    _require(_identity(current) == _identity(verified), "archive_committed_destination_changed")
 
 
 def build_archive(
@@ -845,30 +860,39 @@ def build_archive(
     embedded_bytes = canonical_bytes(embedded_payload)
     generated = manifest["generatedMetadata"]
     checksums = _checksums(tree, str(generated["payloadManifestPath"]), embedded_bytes)
-    temporary_created = False
-    published = False
-    try:
-        _write_archive(payload_root, temporary, manifest, artifact, tree, embedded_bytes, checksums)
-        temporary_created = True
-        _verify_gzip_header(temporary, manifest["archive"])
-        _verify_archive(temporary, manifest, artifact, tree, embedded_bytes, checksums)
-        _require(_capture_tree(payload_root, artifact, generated) == tree, "payload_changed_during_archive")
-        _publish_no_replace(temporary, destination)
-        published = True
-    except Exception:
-        if temporary_created and os.path.lexists(temporary):
-            with contextlib.suppress(OSError):
+    # Pin the original inode through publication on Linux. Windows requires
+    # the writer closed before unlink and before reading its final timestamp.
+    with temporary.open("xb") as raw:
+        original = os.fstat(raw.fileno())
+        try:
+            _write_archive(payload_root, raw, manifest, artifact, tree, embedded_bytes, checksums)
+            if os.name == "nt":
+                raw.close()
+            verified = _owned_file(temporary, original, 1, label="archive_temporary")
+            _verify_gzip_header(temporary, manifest["archive"])
+            _verify_archive(temporary, manifest, artifact, tree, embedded_bytes, checksums)
+            _require(_capture_tree(payload_root, artifact, generated) == tree, "payload_changed_during_archive")
+            digest = _hash_regular(temporary, verified)
+            current = _owned_file(temporary, original, 1, label="archive_temporary")
+            _require(_identity(current) == _identity(verified), "archive_temporary_changed")
+            _publish_no_replace(temporary, destination)
+        except Exception as exc:
+            try:
+                if os.name == "nt" and not raw.closed:
+                    raw.close()
+                _owned_file(temporary, original, 1, label="archive_temporary")
                 temporary.unlink()
-        if published:
-            with contextlib.suppress(OSError):
-                destination.unlink()
-        raise
+            except (OSError, LinuxArchiveError) as cleanup:
+                raise LinuxArchiveError(f"{exc} (archive_temporary_cleanup_failed:{cleanup})") from exc
+            raise
+        _finish_publication(temporary, destination, verified)
+
     result = {
         "schemaVersion": 1,
         "artifactId": artifact_id,
         "archiveName": destination.name,
-        "bytes": destination.stat().st_size,
-        "sha256": sha256_file(destination),
+        "bytes": verified.st_size,
+        "sha256": digest,
         "payloadManifestSha256": hashlib.sha256(embedded_bytes).hexdigest(),
         "checksumsSha256": hashlib.sha256(checksums).hexdigest(),
         "files": len(tree.files) + 2,

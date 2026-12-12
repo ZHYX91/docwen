@@ -398,19 +398,14 @@ def test_archive_does_not_delete_a_racing_unowned_temporary(tmp_path: Path, monk
     destination = output_parent / str(artifact["archiveName"])
     temporary = destination.with_name(f".{destination.name}.tmp")
 
-    def racing_write(
-        _payload_root: Path,
-        target: Path,
-        _manifest: dict[str, object],
-        _artifact: dict[str, object],
-        _tree: linux_archive.CapturedTree,
-        _embedded_manifest: bytes,
-        _checksums: bytes,
-    ) -> None:
-        target.write_bytes(b"other process temporary")
-        raise FileExistsError(target)
+    original_open = Path.open
 
-    monkeypatch.setattr(linux_archive, "_write_archive", racing_write)
+    def racing_open(path: Path, *args, **kwargs):
+        if path == temporary and args == ("xb",):
+            path.write_bytes(b"other process temporary")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", racing_open)
     with pytest.raises(FileExistsError):
         linux_archive.build_archive(
             contract_path=CONTRACT,
@@ -420,6 +415,127 @@ def test_archive_does_not_delete_a_racing_unowned_temporary(tmp_path: Path, monk
         )
     assert temporary.read_bytes() == b"other process temporary"
     assert not destination.exists()
+
+
+@pytest.mark.parametrize("phase", ["writing", "verification", "link"])
+def test_unpublished_archive_keeps_replaced_temporary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    _contract, artifact, payload = _write_payload(tmp_path)
+    destination = tmp_path / str(artifact["archiveName"])
+    temporary = destination.with_name(f".{destination.name}.tmp")
+    foreign = tmp_path / "unrelated"
+    foreign.write_bytes(b"other process temporary")
+    original_lstat = Path.lstat
+    replaced = False
+
+    def observed(path: Path):
+        return original_lstat(foreign if replaced and path == temporary else path)
+
+    def replace_and_fail(*_args):
+        nonlocal replaced
+        replaced = True
+        raise OSError("synthetic failure")
+
+    monkeypatch.setattr(Path, "lstat", observed)
+    if phase == "writing":
+        monkeypatch.setattr(linux_archive, "_write_archive", replace_and_fail)
+    elif phase == "verification":
+        monkeypatch.setattr(linux_archive, "_verify_gzip_header", replace_and_fail)
+    else:
+        monkeypatch.setattr(linux_archive.os, "link", replace_and_fail)
+    with pytest.raises(linux_archive.LinuxArchiveError, match="archive_temporary_identity_changed"):
+        linux_archive.build_archive(
+            contract_path=CONTRACT, artifact_id="gui-cli", payload_root=payload, destination=destination
+        )
+    assert temporary.exists() and not destination.exists()
+
+
+@pytest.mark.parametrize(
+    ("fault", "error", "attempts"),
+    [
+        ("destination", "archive_committed_destination_identity_changed", 0),
+        ("temporary", "archive_committed_temporary_identity_changed", 0),
+        ("unlink", "archive_committed_temporary_cleanup_failed", 1),
+        ("first_sync", "archive_committed_directory_sync_failed", 0),
+        ("last_sync", "archive_committed_directory_sync_failed", 1),
+        ("late_replacement", "archive_committed_destination_identity_changed", 1),
+    ],
+)
+def test_committed_archive_never_rolls_back_or_retries_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str, error: str, attempts: int
+) -> None:
+    _contract, artifact, payload = _write_payload(tmp_path)
+    destination = tmp_path / str(artifact["archiveName"])
+    temporary = destination.with_name(f".{destination.name}.tmp")
+    foreign = tmp_path / "unrelated"
+    foreign.write_bytes(b"other process file")
+    original_lstat = Path.lstat
+    original_unlink = Path.unlink
+    observed_unlinks = []
+    syncs = 0
+    replaced = None
+
+    def observed(path: Path):
+        return original_lstat(foreign if path == replaced else path)
+
+    def sync(_directory: Path):
+        nonlocal syncs, replaced
+        syncs += 1
+        if fault == "destination" or (fault == "late_replacement" and syncs == 2):
+            replaced = destination
+        elif fault == "temporary":
+            replaced = temporary
+        elif (fault == "first_sync" and syncs == 1) or (fault == "last_sync" and syncs == 2):
+            raise linux_archive.LinuxArchiveError("archive_committed_directory_sync_failed")
+
+    def record_unlink(path: Path, **kwargs):
+        nonlocal replaced
+        observed_unlinks.append(path)
+        if fault == "unlink":
+            replaced = destination
+            raise OSError("synthetic unlink failure after replacement")
+        return original_unlink(path, **kwargs)
+
+    monkeypatch.setattr(Path, "lstat", observed)
+    monkeypatch.setattr(Path, "unlink", record_unlink)
+    monkeypatch.setattr(linux_archive, "_sync_publication", sync)
+    with pytest.raises(linux_archive.LinuxArchiveError, match=error):
+        linux_archive.build_archive(
+            contract_path=CONTRACT, artifact_id="gui-cli", payload_root=payload, destination=destination
+        )
+    assert observed_unlinks == [temporary] * attempts
+    assert destination.exists()
+    assert temporary.exists() == (not attempts or fault == "unlink")
+
+
+def test_committed_archive_closes_directory_on_failed_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    closed: list[int] = []
+    directory = Path("synthetic-parent")
+
+    def open_directory(path: Path, flags: int) -> int:
+        assert path == directory and flags == 7
+        return 17
+
+    def fail_sync(descriptor: int) -> None:
+        assert descriptor == 17
+        raise OSError("directory sync unavailable")
+
+    simulated = SimpleNamespace(
+        name="posix",
+        open=open_directory,
+        O_RDONLY=1,
+        O_DIRECTORY=2,
+        O_NOFOLLOW=4,
+        fsync=fail_sync,
+        close=closed.append,
+    )
+    monkeypatch.setattr(linux_archive, "os", simulated)
+    with pytest.raises(linux_archive.LinuxArchiveError, match="archive_committed_directory_sync_failed"):
+        linux_archive._sync_publication(directory)
+    assert closed == [17]
 
 
 def test_gzip_stream_has_no_filename_and_round_trips(tmp_path: Path) -> None:
