@@ -133,8 +133,20 @@ class FakeGitHub(GitHub):
                     self.hidden_tag_reads = max(0, self.hidden_tag_reads - 1)
                     raise ApiError(404)
                 return copy.deepcopy(self.tag)
+            if "/releases?per_page=100&page=" in path:
+                if self.hidden_reads:
+                    self.hidden_reads -= 1
+                    return []
+                return [copy.deepcopy(self.release)] if self.release else []
+            if "/releases/tags/" in path and (self.release is None or self.release["draft"]):
+                raise ApiError(404)
             if self.release is None or self.hidden_reads:
                 self.hidden_reads = max(0, self.hidden_reads - 1)
+                raise ApiError(404)
+            if path not in {
+                f"/repos/{REPOSITORY}/releases/{self.release['id']}",
+                f"/repos/{REPOSITORY}/releases/tags/{self.release['tag_name']}",
+            }:
                 raise ApiError(404)
             return copy.deepcopy(self.release)
         self.writes.append((method, path))

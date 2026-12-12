@@ -34,6 +34,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request):
             api,
             directory,
             receipt,
+            restored_progress=receipt.read_bytes() if receipt.exists() else None,
             **api.args,
         )
 
@@ -54,6 +55,101 @@ def test_lost_write_response_is_reconciled_without_repeating_the_write(session, 
     assert create().verify_published()["stage"] == "verified"
     assert len(api.downloads) == 7
     assert not any(path.endswith("/immutable-releases") for path in api.reads)
+
+
+@pytest.mark.parametrize(
+    "failure", [None, "duplicate", "missing", "changed-id", "changed-acceptance", "changed-commit"]
+)
+def test_interrupted_draft_without_id_requires_unique_release_and_bound_readback(session, monkeypatch, failure):
+    api, create, receipt, _ = session
+    original = api.request
+
+    def interrupted(method, path, **kwargs):
+        result = original(method, path, **kwargs)
+        if method == "POST" and path.endswith("/releases"):
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(api, "request", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        create().publish(notes="Release notes")
+    pending = read_object(receipt)
+    assert pending["pending"] == "create-draft" and "releaseId" not in pending
+    with pytest.raises(ApiError) as error:
+        api.get(f"/repos/{api.repository}/releases/tags/{VERSION}")
+    assert error.value.status == 404
+    api.reads.clear()
+    api.release["target_commitish"] = "main"
+    if failure == "changed-commit":
+        api.tag = {"object": {"type": "commit", "sha": "f" * 40}}
+
+    def resumed(method, path, **kwargs):
+        result = original(method, path, **kwargs)
+        if "/releases?per_page=" in path:
+            if failure == "missing":
+                return []
+            if path.endswith("page=1"):
+                return [{"tag_name": str(index)} for index in range(99)] + result
+            return result if failure == "duplicate" else []
+        if method == "GET" and path.endswith("/releases/30"):
+            if failure == "changed-id":
+                result["id"] += 1
+            elif failure == "changed-acceptance":
+                result["body"] = result["body"].replace("acceptance:", "acceptance:1")
+        return result
+
+    monkeypatch.setattr(api, "request", resumed)
+    if failure:
+        with pytest.raises(PublicationError):
+            create().publish(notes="Release notes")
+        assert read_object(receipt)["pending"] == "create-draft"
+        assert len(api.writes) == 1
+    else:
+        assert create().publish(notes="Release notes")["stage"] == "published-awaiting-readback"
+        assert any(path.endswith("page=2") for path in api.reads)
+        assert any(path.endswith("/releases/30") for path in api.reads)
+    assert sum(path.endswith("/releases") for _, path in api.writes) == 1
+
+
+def test_receipt_requires_explicit_resume_and_never_rewrites_terminal_result(session):
+    api, create, receipt, _ = session
+    first = create()
+    stale = create()
+    first.publish(notes="Release notes")
+    progress = receipt.read_bytes()
+    with pytest.raises(PublicationError, match="explicit recovery"):
+        ReleaseSession(api, api.directory, receipt, **api.args)
+    with pytest.raises(FileExistsError):
+        stale.save(stage="prepared")
+    assert receipt.read_bytes() == progress
+    current = create()
+    current.verify_published()
+    verified = receipt.read_bytes()
+    with pytest.raises(PublicationError, match="terminal"):
+        current.save(stage="prepared")
+    with pytest.raises(PublicationError, match="terminal"):
+        create()
+    assert receipt.read_bytes() == verified
+
+
+def test_cleanup_blocker_preserves_verified_receipt(session, monkeypatch, capsys):
+    from tools import workspace_cleanup
+
+    api, create, receipt, _ = session
+    create().publish(notes="Release notes")
+    writes = api.writes[:]
+
+    def blocked(directory, path, *, expected_artifact_id, expected_artifact_digest):
+        assert (directory, path) == (api.directory, receipt)
+        assert expected_artifact_id == api.args["artifact_id"]
+        assert expected_artifact_digest == api.args["artifact_digest"]
+        raise workspace_cleanup.HousekeepingError("missing owner")
+
+    monkeypatch.setattr(workspace_cleanup, "plan_published_candidate", blocked)
+    assert create().verify_published()["stage"] == "verified"
+    assert read_object(receipt)["stage"] == "verified"
+    assert "cleanup blocked, candidate retained" in capsys.readouterr().err
+    assert api.writes == writes
 
 
 def test_published_readback_failure_can_resume_without_any_write(session) -> None:
@@ -246,6 +342,7 @@ def test_branch_candidate_creates_its_tag_once_and_reconciles_interruption(
             api,
             directory,
             receipt,
+            restored_progress=receipt.read_bytes() if receipt.exists() else None,
             **api.args,
         )
 

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -13,10 +16,68 @@ from tools import workspace_cleanup
 from tools.workspace_root import initialize_workspace
 
 pytestmark = pytest.mark.unit
+ARTIFACT = {"expected_artifact_id": 124, "expected_artifact_digest": "sha256:" + "b" * 64}
+
+
+class NativeGuard:
+    """The real catalog and process observation live in the private owner tests."""
+
+    def __init__(self, held):
+        self.held = held
+        self.stdin = io.BytesIO()
+        self.returncode = None
+
+    @property
+    def stdout(self):
+        request = self.stdin.getvalue().rstrip(b"\n")
+        assert json.loads(request)["artifactId"] == ARTIFACT["expected_artifact_id"]
+        token = hashlib.sha256(request).hexdigest().encode("ascii")
+        return io.BytesIO(b"held " + token + b"\n" if self.held else b"")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.stdin.close()
+
+    def poll(self):
+        return self.returncode
+
+    def kill(self):
+        self.returncode = 1
+
+    def wait(self, **_):
+        self.returncode = 0
 
 
 @pytest.mark.parametrize(
-    "fault", ["none", "missing-id", "duplicate-id", "zero-release", "extra", "manifest", "package"]
+    "fault",
+    [
+        "none",
+        "missing-id",
+        "duplicate-id",
+        "zero-release",
+        "extra",
+        "manifest",
+        "package",
+        "no-owner",
+        "active",
+        "active-apply",
+        "lease",
+        "recovery",
+        "recovery-apply",
+        "lease-apply",
+        "prior-journal",
+        "owner-change",
+        "artifact-id",
+        "artifact-digest",
+        "missing-artifact-id",
+        "missing-artifact-digest",
+        "missing-pending",
+        "wrong-stage",
+        "blocked-apply",
+        "malformed-id",
+    ],
 )
 def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault):
     source, output, manifest = request.getfixturevalue("assembled")
@@ -32,6 +93,8 @@ def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault)
     }
     state = {
         "schema": "docwen-publication-progress-v1",
+        "artifactId": ARTIFACT["expected_artifact_id"],
+        "artifactDigest": ARTIFACT["expected_artifact_digest"],
         "repository": manifest["repository"],
         "sourceCommit": manifest["sourceCommit"],
         "version": manifest["version"],
@@ -55,10 +118,78 @@ def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault)
         (target / "candidate.json").write_bytes(b"{}")
     elif fault == "package":
         (target / client).write_bytes(b"wrong bytes")
+    elif fault == "artifact-id":
+        state["artifactId"] += 1
+    elif fault == "artifact-digest":
+        state["artifactDigest"] = "sha256:" + "d" * 64
+    elif fault == "malformed-id":
+        state["artifactId"] = True
+    elif fault == "missing-artifact-id":
+        del state["artifactId"]
+    elif fault == "missing-artifact-digest":
+        del state["artifactDigest"]
+    elif fault == "missing-pending":
+        del state["pending"]
+    elif fault == "wrong-stage":
+        state["stage"] = "candidate-verified"
     receipt.write_text(json.dumps(state), encoding="utf-8")
-    if fault == "none":
-        assert workspace_cleanup.plan_published_candidate(target, receipt) is not None
-    else:
+    script = tmp_path / "native-test.mjs"
+    script.write_text("// owner", encoding="ascii")
+    monkeypatch.delenv("DOCWEN_PUBLICATION_GUARD", raising=False)
+    if fault != "no-owner":
+        monkeypatch.setenv("DOCWEN_PUBLICATION_GUARD", str(script))
+    held = fault != "active"
+    guards = []
+
+    def acquire(*args, **kwargs):
+        guard = NativeGuard(held)
+        guards.append(guard)
+        return guard
+
+    monkeypatch.setattr(workspace_cleanup.subprocess, "Popen", acquire)
+    recovery = target.with_name(target.name + ".recovery.json")
+    lease = target.parent / workspace_cleanup.LEASE_NAME
+    if fault == "lease":
+        lease.write_text("{}")
+    if fault == "recovery":
+        recovery.write_text("{}")
+    if fault == "prior-journal":
+        (workspace / "diagnostics" / "old.progress.json").write_text(
+            json.dumps({"schema": "docwen.housekeeping-progress.v1", "pending": {"path": str(target)}})
+        )
+    if fault not in {"none", "active-apply", "lease-apply", "owner-change", "recovery-apply", "blocked-apply"}:
         with pytest.raises(workspace_cleanup.HousekeepingError):
-            workspace_cleanup.plan_published_candidate(target, receipt)
-    assert target.exists()
+            workspace_cleanup.plan_published_candidate(target, receipt, **ARTIFACT)
+    else:
+        saved = workspace_cleanup.plan_published_candidate(target, receipt, **ARTIFACT)
+        assert saved is not None and len(guards) == 1 and guards[0].stdin.closed
+        if fault == "none":
+            return
+        if fault == "active-apply":
+            held = False
+        if fault == "lease-apply":
+            lease.write_text("{}")
+        if fault == "owner-change":
+            script.write_text("// changed", encoding="ascii")
+        if fault == "recovery-apply":
+            recovery.write_text("{}")
+        if fault == "blocked-apply":
+
+            def stop_before_disposition(*args, **kwargs):
+                assert len(guards) == 2 and not guards[-1].stdin.closed
+                raise OSError("synthetic stop before disposition")
+
+            if os.name == "nt":
+                from tools import recycle
+
+                monkeypatch.setattr(recycle, "recycle_directory", stop_before_disposition)
+            else:
+                monkeypatch.setattr(shutil, "rmtree", stop_before_disposition)
+            with pytest.raises(OSError, match="synthetic stop"):
+                workspace_cleanup.apply_saved_plan(saved, workspace_root=workspace)
+            assert guards[-1].stdin.closed
+        else:
+            with pytest.raises(workspace_cleanup.HousekeepingError):
+                workspace_cleanup.apply_saved_plan(saved, workspace_root=workspace)
+            assert not saved.with_suffix(".progress.json").exists()
+    assert target.exists() and receipt.exists()

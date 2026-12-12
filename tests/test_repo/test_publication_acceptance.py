@@ -296,7 +296,7 @@ def test_resume_rejects_another_attested_declaration(admission, tmp_path):
     api.declaration["results"]["client"]["scenarios"]["protocol-2.1"]["receiptSha256"] = "e" * 64
     api.bind_declaration()
     with pytest.raises(PublicationError, match="receipt identity"):
-        ReleaseSession(api, api.directory, receipt, **api.args)
+        ReleaseSession(api, api.directory, receipt, restored_progress=receipt.read_bytes(), **api.args)
     assert api.writes == writes
 
 

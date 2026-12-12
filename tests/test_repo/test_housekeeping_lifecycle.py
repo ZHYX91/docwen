@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -61,7 +62,9 @@ def test_recycle_failure_does_not_fall_back_to_delete(tmp_path: Path, monkeypatc
         workspace_cleanup.apply_saved_plan(saved, workspace_root=workspace)
 
 
-def test_publication_retirement_requires_verified_receipt_and_exact_bytes(tmp_path: Path) -> None:
+def test_publication_retirement_requires_verified_receipt_and_exact_bytes(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(workspace_cleanup, "_publication_owner", lambda: {"path": "synthetic-owner"})
+    monkeypatch.setattr(workspace_cleanup, "_publication_guard", lambda _: nullcontext())
     workspace = initialize_workspace(tmp_path / "runtime", [])
     candidate, manifest = assemble_candidate(workspace / "artifacts")
     (workspace / "diagnostics").mkdir(exist_ok=True)
@@ -69,6 +72,8 @@ def test_publication_retirement_requires_verified_receipt_and_exact_bytes(tmp_pa
     receipt = workspace / "acceptance" / "published.json"
     state = {
         "schema": "docwen-publication-progress-v1",
+        "artifactId": 124,
+        "artifactDigest": "sha256:" + "c" * 64,
         "version": manifest["version"],
         "repository": manifest["repository"],
         "sourceCommit": manifest["sourceCommit"],
@@ -84,15 +89,21 @@ def test_publication_retirement_requires_verified_receipt_and_exact_bytes(tmp_pa
     }
     receipt.write_text(json.dumps(state))
     with pytest.raises(workspace_cleanup.HousekeepingError, match="publication_not_verified"):
-        workspace_cleanup.plan_published_candidate(candidate, receipt)
+        workspace_cleanup.plan_published_candidate(
+            candidate, receipt, expected_artifact_id=124, expected_artifact_digest="sha256:" + "c" * 64
+        )
     state["stage"] = "verified"
     state["assets"]["DocWen-windows-x64.zip"]["bytes"] += 1
     receipt.write_text(json.dumps(state))
     with pytest.raises(workspace_cleanup.HousekeepingError, match="publication_asset_changed"):
-        workspace_cleanup.plan_published_candidate(candidate, receipt)
+        workspace_cleanup.plan_published_candidate(
+            candidate, receipt, expected_artifact_id=124, expected_artifact_digest="sha256:" + "c" * 64
+        )
     state["assets"]["DocWen-windows-x64.zip"]["bytes"] -= 1
     receipt.write_text(json.dumps(state))
-    saved = workspace_cleanup.plan_published_candidate(candidate, receipt)
+    saved = workspace_cleanup.plan_published_candidate(
+        candidate, receipt, expected_artifact_id=124, expected_artifact_digest="sha256:" + "c" * 64
+    )
     assert saved is not None and candidate.exists()
     # A copied or edited verification receipt cannot authorize the saved plan.
     receipt.write_text(json.dumps(state) + "\n")
@@ -100,7 +111,9 @@ def test_publication_retirement_requires_verified_receipt_and_exact_bytes(tmp_pa
         workspace_cleanup.apply_saved_plan(saved, workspace_root=workspace)
     (candidate / "DocWen-windows-x64.zip").write_bytes(b"other")
     with pytest.raises(workspace_cleanup.HousekeepingError, match="publication_asset_changed"):
-        workspace_cleanup.plan_published_candidate(candidate, receipt)
+        workspace_cleanup.plan_published_candidate(
+            candidate, receipt, expected_artifact_id=124, expected_artifact_digest="sha256:" + "c" * 64
+        )
 
 
 @pytest.mark.parametrize("damage", ["missing-mac", "extra", "missing-version"])
@@ -113,6 +126,8 @@ def test_publication_retirement_rejects_incomplete_or_foreign_assets(tmp_path: P
     names = [*package_names("0.20.0"), CHECKSUM_NAME]
     state = {
         "schema": "docwen-publication-progress-v1",
+        "artifactId": 124,
+        "artifactDigest": "sha256:" + "c" * 64,
         "version": "0.20.0",
         "stage": "verified",
         "pending": None,
@@ -128,7 +143,9 @@ def test_publication_retirement_rejects_incomplete_or_foreign_assets(tmp_path: P
         del state["version"]
     receipt.write_text(json.dumps(state))
     with pytest.raises(workspace_cleanup.HousekeepingError, match="publication_inventory_incomplete"):
-        workspace_cleanup.plan_published_candidate(candidate, receipt)
+        workspace_cleanup.plan_published_candidate(
+            candidate, receipt, expected_artifact_id=124, expected_artifact_digest="sha256:" + "c" * 64
+        )
 
 
 @pytest.mark.parametrize("change", ["missing", "interpreter", "prefix", "toolSha256"])

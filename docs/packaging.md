@@ -105,6 +105,10 @@ The [manifest verifier](../scripts/release/publication_contract.py) checks seven
 
 #### Run the release / 执行发布
 
+Before the first dispatch, merge the reviewed Release and Candidate acceptance workflows and their trusted validation code into the default branch. Keep a branch or matching numeric tag pointing at the exact candidate commit through acceptance, publication and recovery. If the candidate branch will move or disappear on merge, preserve a separate branch at that commit first. Dispatch Candidate acceptance only from the default branch.
+
+首次派发前，先将审查通过的 Release 和 Candidate acceptance 工作流及其受信校验代码合入默认分支。验收、发布和恢复期间，须保留指向候选原提交的分支或对应数字标签。如果合并会移动或删除候选分支，先为该提交保留独立分支。完成上述准备后，仅从默认分支派发 Candidate acceptance。
+
 Dispatch **Release** manually on a branch or matching numeric tag at the exact candidate commit. Pushing a tag never starts a release. Keep each Actions artifact ID with its original ZIP SHA-256. Use 64 lowercase hexadecimal digits, optionally prefixed with `sha256:`. The ZIP digest, manifest digest, package digests and npm integrity are separate values.
 
 在指向候选提交的分支或同版本数字标签上手动运行 **Release**。推送标签不会触发发布。每个 Actions 制品 ID 都须与原 ZIP 的 SHA-256 成对保存和传入，摘要为 64 位小写十六进制，可带 `sha256:` 前缀。外层 ZIP、清单和各包的摘要以及 npm integrity 分别记录。
@@ -129,6 +133,10 @@ Dispatch **Release** manually on a branch or matching numeric tag at the exact c
 5. `release` 环境使用 `GITHUB_TOKEN`。发布器把草稿绑定到候选和验收记录，检查各资产大小与摘要，确认公开后不可变。`post-verify` 独立下载七项公开资产。`published-awaiting-readback` 表示仍待回验，以 `verified` 回执确认公开字节和来源。
 
 #### Recover without rebuilding / 不重建的恢复
+
+Use a fresh receipt path for each inspection, publication and readback. Only explicit recovery can advance an unfinished progress record matching the original artifact byte for byte. Preserve terminal receipts unchanged. If draft creation lost its response before saving the ID, the publisher lists releases with draft access, finds a unique matching tag and reads back the ID to confirm the commit, candidate and acceptance binding. An unresolved write stays pending. Never repeat the creation request while its outcome is unknown.
+
+每次检查、发布和回验都使用全新的回执路径。只有显式恢复才能续写与原进度制品内容逐字节一致的未完成记录。终态回执原样保留。创建草稿时若响应丢失且尚未记录 ID，发布器以可见草稿的权限分页查找唯一匹配标签，再按 ID 回读并核对提交、候选和准入绑定。结果不明时保留待核对状态，禁止重复创建。
 
 Wait for the original progress owner to finish. Select its exact `docwen-publication-progress-RUN-ATTEMPT` ID and digest and reuse the original candidate and acceptance pairs. The [publication session](../scripts/release/publication_session.py) rechecks all three identities and reconciles uncertain tag, draft, upload and publish outcomes by reading first. It fills only missing files in the matching draft. Never overwrite public assets. If a required artifact expires, stop recovery. A replacement candidate needs fresh acceptance. The workflows request 30 days of artifact retention.
 

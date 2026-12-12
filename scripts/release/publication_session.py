@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -24,8 +25,8 @@ from scripts.release.publication_contract import (
     canonical_json,
     command_diagnostic,
     file_identity,
+    parse_object,
     publication_assets,
-    read_object,
     require,
     verify_inventory,
     verify_origin,
@@ -167,6 +168,7 @@ class ReleaseSession:
         artifact_digest: str,
         acceptance_artifact_id: int | None = None,
         acceptance_artifact_digest: str | None = None,
+        restored_progress: bytes | None = None,
     ) -> None:
         self.api = api
         self.directory = directory
@@ -199,9 +201,19 @@ class ReleaseSession:
             self.identity.update(
                 acceptanceArtifactId=acceptance_artifact_id, acceptanceArtifactDigest=acceptance_artifact_digest
             )
-        self.state = (
-            read_object(receipt) if receipt.exists() else {**self.identity, "stage": "prepared", "pending": None}
-        )
+        require(receipt.parent.is_dir() and not receipt.is_symlink(), "receipt must be in an existing owned directory")
+        self._checkpoint = restored_progress
+        if restored_progress is None:
+            require(not receipt.exists(), "publication receipt already exists, explicit recovery required")
+            self.state = {**self.identity, "stage": "prepared", "pending": None}
+        else:
+            require(receipt.read_bytes() == restored_progress, "restored progress changed")
+            self.state = parse_object(restored_progress)
+            require(
+                self.state.get("stage")
+                in ("prepared", "tag-confirmed", "draft-created", "draft-verified", "published-awaiting-readback"),
+                "terminal or unknown receipt cannot be resumed",
+            )
         require(
             all(
                 self.state.get(key) == value and type(self.state.get(key)) is type(value)
@@ -209,17 +221,32 @@ class ReleaseSession:
             ),
             "publication receipt identity mismatch",
         )
-        require(receipt.parent.is_dir() and not receipt.is_symlink(), "receipt must be in an existing owned directory")
 
     def save(self, **fields: Any) -> None:
-        self.state.update(fields)
+        require(self.state["stage"] not in {"verified", "candidate-verified"}, "terminal receipt cannot change")
+        updated = {**self.state, **fields}
+        content = canonical_json(updated)
         replacement = self.receipt.with_suffix(".next")
-        require(not replacement.exists(), "publication receipt replacement already exists")
+        require(
+            replacement != self.receipt and not replacement.exists(), "publication receipt replacement already exists"
+        )
         with replacement.open("xb") as stream:
-            stream.write(canonical_json(self.state))
+            stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        replacement.replace(self.receipt)
+        if self._checkpoint is None:
+            try:
+                os.link(replacement, self.receipt)
+            finally:
+                replacement.unlink()
+        else:
+            require(
+                not self.receipt.is_symlink() and self.receipt.read_bytes() == self._checkpoint,
+                "publication receipt changed during session",
+            )
+            replacement.replace(self.receipt)
+        self.state = updated
+        self._checkpoint = content
 
     def verify_source(self) -> None:
         origin = self.manifest["origin"]
@@ -311,10 +338,15 @@ class ReleaseSession:
         )
         known_id = self.state.get("releaseId")
         require(known_id is None or release["id"] == known_id, "release ID changed")
-        if release.get("draft"):
-            require(self.binding() in release.get("body", ""), "draft belongs to another candidate")
-        else:
-            require(release.get("draft") is False, "release state missing")
+        require(type(release.get("draft")) is bool, "release state missing")
+        if release["draft"] or self._admitted:
+            body = release.get("body")
+            require(
+                isinstance(body, str)
+                and [line for line in body.splitlines() if "<!-- docwen-candidate:" in line] == [self.binding()],
+                "draft belongs to another candidate",
+            )
+            # GitHub ignores target_commitish for existing tags. verify_tag checks the actual Git object.
 
     def binding(self) -> str:
         if self.manifest["schema"] == SCHEMA:
@@ -322,12 +354,56 @@ class ReleaseSession:
             return f"<!-- docwen-candidate:{self.identity['manifestSha256']} acceptance:{self.identity['acceptanceArtifactId']}:{self.identity['acceptanceArtifactDigest']} -->"
         return f"<!-- docwen-candidate:{self.identity['manifestSha256']} -->"
 
+    def find_draft(self, deadline: float) -> dict[str, Any] | None:
+        """The tag endpoint omits drafts. Discover a unique ID under the publishing token."""
+
+        def get(path: str) -> Any:
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, "draft lookup budget exhausted")
+            return self.api.request("GET", path, timeout=remaining)
+
+        match = None
+        for page in range(1, 101):
+            path = f"{self.prefix}/releases?per_page=100&page={page}"
+            releases = get(path)
+            require(isinstance(releases, list) and len(releases) <= 100, "invalid release list")
+            for record in releases:
+                require(isinstance(record, dict) and isinstance(record.get("tag_name"), str), "invalid release record")
+                if record["tag_name"] == self.version:
+                    require(match is None, "ambiguous release for candidate tag")
+                    self.validate_release(record)
+                    match = record
+            if len(releases) < 100:
+                break
+        else:
+            raise PublicationError("release listing exceeds recovery limit")
+        if match is None:
+            return None
+        release = get(f"{self.prefix}/releases/{match['id']}")
+        self.validate_release(release)
+        require(release["id"] == match["id"], "release ID changed")
+        return release
+
     def load_release(self, *, wait: bool = False) -> dict[str, Any]:
         release_id = self.state.get("releaseId")
         suffix = str(release_id) if release_id else f"tags/{quote(self.version, safe='')}"
 
         def read(timeout: float) -> dict[str, Any]:
-            result = self.api.request("GET", f"{self.prefix}/releases/{suffix}", timeout=timeout)
+            deadline = time.monotonic() + timeout
+            try:
+                result = self.api.request("GET", f"{self.prefix}/releases/{suffix}", timeout=timeout)
+            except ApiError as error:
+                if error.status != 404 or release_id is not None or not self._admitted:
+                    raise
+                try:
+                    existing = self.find_draft(deadline)
+                except ApiError as lookup:
+                    if lookup.status == 404:
+                        raise PendingRead("release listing or draft unavailable") from lookup
+                    raise
+                if existing is None:
+                    raise
+                return existing
             self.validate_release(result)
             return result
 
@@ -541,7 +617,17 @@ class ReleaseSession:
         )
         from tools.workspace_cleanup import plan_published_candidate
 
-        closeout = plan_published_candidate(self.directory, self.receipt)
+        try:
+            closeout = plan_published_candidate(
+                self.directory,
+                self.receipt,
+                expected_artifact_id=self.identity["artifactId"],
+                expected_artifact_digest=self.identity["artifactDigest"],
+            )
+        except (OSError, ValueError, PublicationError) as error:
+            # HousekeepingError derives from ValueError. Readback already succeeded.
+            print(f"Publication verified; cleanup blocked, candidate retained: {error}", file=sys.stderr)
+            return self.state
         if closeout is not None:
             print(f"Publication verified; candidate cleanup plan: {closeout}", file=sys.stderr)
         return self.state

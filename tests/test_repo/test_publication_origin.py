@@ -105,6 +105,9 @@ def test_fetch_publish_and_independent_readback_reuse_one_exact_candidate(
     assert inspected["stage"] == "candidate-verified"
     assert inspected["origin"]["sourceRef"] == source_ref
     assert inspected["provenance"] == "verified"
+    original = inspection.read_bytes()
+    assert publication.main(["inspect", *common, "--receipt", str(inspection)]) == 1
+    assert inspection.read_bytes() == original
     assert not api.writes and not api.downloads
     if branch_candidate:
         assert api.tag is None
@@ -132,6 +135,11 @@ def test_fetch_publish_and_independent_readback_reuse_one_exact_candidate(
     assert not api.downloads
     writes = api.writes[:]
     assert publication.main(["verify", *common, "--receipt", str(tmp_path / "readback.json")]) == 0
+    readback = tmp_path / "readback.json"
+    original = readback.read_bytes()
+    for operation in ("inspect", "verify"):
+        assert publication.main([operation, *common, "--receipt", str(readback)]) == 1
+        assert readback.read_bytes() == original
     assert api.writes == writes
     assert len(api.downloads) == 7
     assert len(api.provenance) == 32

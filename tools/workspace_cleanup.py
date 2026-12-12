@@ -9,7 +9,9 @@ import shutil
 import stat
 import subprocess
 import sys
-from collections.abc import Sequence
+import threading
+from collections.abc import Iterator, Sequence
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn
@@ -1034,8 +1036,14 @@ def _revalidate_entry(entry: dict[str, Any], *, workspace: Path) -> dict[str, An
     clean_dependencies = source == "clean-deps"
     if source == "published-candidate":
         receipt = Path(str(entry.get("publicationReceipt", "")))
-        boundary = _published_candidate_boundary(path, workspace=workspace, receipt=receipt)
-        if _sha256_bytes(receipt.read_bytes()) != entry.get("publicationReceiptSha256"):
+        boundary, receipt_sha256 = _published_candidate_boundary(
+            path,
+            workspace=workspace,
+            receipt=receipt,
+            artifact_id=entry.get("artifactId"),
+            artifact_digest=entry.get("artifactDigest"),
+        )
+        if receipt_sha256 != entry.get("publicationReceiptSha256"):
             raise HousekeepingError("publication_receipt_changed")
         classified_source = source
     else:
@@ -1078,29 +1086,144 @@ def _unmount_entry_short_drives(entry: dict[str, Any]) -> None:
             raise HousekeepingError(str(error)) from error
 
 
-def _published_candidate_boundary(target: Path, *, workspace: Path, receipt: Path) -> Path:
+def _publication_owner() -> dict[str, str]:
+    # Only an explicitly configured local adapter can speak for consumers.
+    # Neither a plan nor an artifact may select the executable.
+    script = Path(os.environ.get("DOCWEN_PUBLICATION_GUARD", ""))
+    if (
+        not script.is_absolute()
+        or script.suffix != ".mjs"
+        or not _chain_is_plain(script, boundary=Path(script.anchor))
+        or not script.is_file()
+        or script.stat().st_nlink != 1
+    ):
+        raise HousekeepingError("publication_consumer_owner_required")
+    return {"path": str(script), "sha256": _sha256_bytes(script.read_bytes())}
+
+
+def _publication_recovery(target: Path, receipt: Path) -> None:
+    workspace = target.parent.parent
+    if not is_governed_workspace_root(workspace):
+        raise HousekeepingError("publication_workspace_unconfirmed")
+    _assert_no_pending_run_recovery(target)
+    for marker in (
+        target.parent / LEASE_NAME,
+        target.parent / ".docwen-temp-lease.next",
+        workspace / LEASE_NAME,
+        workspace / ".docwen-temp-lease.next",
+        receipt.parent / LEASE_NAME,
+        receipt.parent / ".docwen-temp-lease.next",
+        target.with_name(target.name + ".lease.json"),
+        receipt.with_suffix(".next"),
+    ):
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            continue
+        raise HousekeepingError(f"publication_candidate_still_owned:{marker}")
+    # A previous interrupted apply may be under another plan name.
+    for progress in (workspace / "diagnostics").iterdir():
+        if not progress.name.endswith((".progress.json", ".progress.json.tmp")):
+            continue
+        _validate_plan_path(progress, workspace=workspace, must_exist=True)
+        journal = _read_json_object(progress)
+        if journal.get("schema") != "docwen.housekeeping-progress.v1":
+            continue
+        pending = journal.get("pending")
+        if pending is not None and (
+            not isinstance(pending, dict) or not pending.get("path") or _absolute(Path(pending["path"])) == target
+        ):
+            raise HousekeepingError(f"publication_recovery_pending:{progress}")
+
+
+@contextmanager
+def _publication_guard(entry: dict[str, Any]) -> Iterator[None]:
+    """Keep the native catalog reservation alive through the plan write or disposition."""
+    owner = _publication_owner()
+    if owner != entry.get("publicationOwner"):
+        raise HousekeepingError("publication_consumer_owner_changed")
+    target, receipt = Path(entry["path"]), Path(entry["publicationReceipt"])
+    request = _canonical_json(
+        {
+            key: entry[key]
+            for key in (
+                "path",
+                "publicationReceipt",
+                "publicationReceiptSha256",
+                "artifactId",
+                "artifactDigest",
+                "publicationOwner",
+            )
+        }
+    )
+    with subprocess.Popen(
+        ["node", owner["path"]],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    ) as guard:
+        assert guard.stdin
+        timer = threading.Timer(90, guard.kill)
+        timer.start()
+        try:
+            guard.stdin.write(request + b"\n")
+            guard.stdin.flush()
+            assert guard.stdout
+            response = guard.stdout.readline(128)
+            timer.cancel()
+            if response != b"held " + _sha256_bytes(request).encode("ascii") + b"\n" or guard.poll() is not None:
+                raise HousekeepingError("publication_consumer_active_or_unconfirmed")
+            _publication_recovery(target, receipt)
+            if _sha256_bytes(receipt.read_bytes()) != entry["publicationReceiptSha256"] or guard.poll() is not None:
+                raise HousekeepingError("publication_binding_changed")
+            yield
+        finally:
+            timer.cancel()
+            guard.stdin.close()
+            try:
+                guard.wait(timeout=15)
+            except subprocess.TimeoutExpired as error:
+                guard.kill()
+                raise HousekeepingError("publication_guard_release_unconfirmed") from error
+        if guard.returncode:
+            raise HousekeepingError("publication_guard_release_unconfirmed")
+
+
+def _published_candidate_boundary(
+    target: Path, *, workspace: Path, receipt: Path, artifact_id: int, artifact_digest: str
+) -> tuple[Path, str]:
     boundary = workspace / "artifacts"
     if target.parent != boundary or receipt.parent != workspace / "acceptance":
         raise HousekeepingError("publication_closeout_boundary_mismatch")
     _validate_target_chain(target, boundary=workspace)
-    if not _chain_is_plain(receipt, boundary=workspace):
+    if not _chain_is_plain(receipt, boundary=workspace) or not receipt.is_file() or receipt.stat().st_nlink != 1:
         raise HousekeepingError("publication_receipt_not_plain")
     from scripts.release.publication_contract import (
         MANIFEST_NAME,
         SOURCE_ROOT,
         PublicationError,
         file_identity,
+        parse_object,
         publication_assets,
-        read_object,
         verify_inventory,
     )
 
-    state = read_object(receipt)
+    _publication_recovery(target, receipt)
+    receipt_bytes = receipt.read_bytes()
+    state = parse_object(receipt_bytes)
     if state.get("schema") != "docwen-publication-progress-v1" or state.get("stage") != "verified":
         raise HousekeepingError("publication_not_verified")
     release_id = state.get("releaseId")
     if (
-        state.get("pending") is not None
+        "pending" not in state
+        or state["pending"] is not None
+        or type(artifact_id) is not int
+        or artifact_id <= 0
+        or not isinstance(artifact_digest, str)
+        or not re.fullmatch("sha256:[0-9a-f]{64}", artifact_digest)
+        or type(state.get("artifactId")) is not int
+        or state["artifactId"] != artifact_id
+        or state.get("artifactDigest") != artifact_digest
         or type(release_id) is not int
         or release_id <= 0
         or state.get("provenance") != "verified"
@@ -1137,21 +1260,27 @@ def _published_candidate_boundary(target: Path, *, workspace: Path, receipt: Pat
         ids.add(asset_id)
         if record != {"id": asset_id, **identity} or type(record["bytes"]) is not int:
             raise HousekeepingError("publication_asset_changed")
-    return boundary
+    return boundary, _sha256_bytes(receipt_bytes)
 
 
-def plan_published_candidate(directory: Path, receipt: Path) -> Path | None:
+def plan_published_candidate(
+    directory: Path, receipt: Path, *, expected_artifact_id: int, expected_artifact_digest: str
+) -> Path | None:
     """Plan retirement only for a verified local publication; never delete on publish."""
     target, receipt = _absolute(directory), _absolute(receipt)
     workspace = target.parent.parent
     # Hosted CI artifacts are owned by the runner, not this workspace lifecycle.
     if target.parent.name != "artifacts" or not is_governed_workspace_root(workspace):
         return None
-    boundary = _published_candidate_boundary(target, workspace=workspace, receipt=receipt)
+    boundary, receipt_sha256 = _published_candidate_boundary(
+        target,
+        workspace=workspace,
+        receipt=receipt,
+        artifact_id=expected_artifact_id,
+        artifact_digest=expected_artifact_digest,
+    )
     print(f"[housekeeping] scan: {target}", file=sys.stderr)
     identity = _snapshot_tree(target)
-    if any(_lease_process_alive(lease) for lease in identity["leases"]):
-        raise HousekeepingError("publication_candidate_still_owned")
     if os.name == "nt":
         _bind_recycle_payload(identity, target)
     plan = {
@@ -1168,13 +1297,17 @@ def plan_published_candidate(directory: Path, receipt: Path) -> Path | None:
                 "reason": "immutable_publication_verified",
                 "identity": identity,
                 "publicationReceipt": str(receipt),
-                "publicationReceiptSha256": _sha256_bytes(receipt.read_bytes()),
+                "artifactId": expected_artifact_id,
+                "artifactDigest": expected_artifact_digest,
+                "publicationOwner": _publication_owner(),
+                "publicationReceiptSha256": receipt_sha256,
             }
         ],
     }
     plan["planFingerprint"] = _plan_fingerprint(plan)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    return save_plan(plan, workspace / "diagnostics" / f"publication-closeout-{stamp}.json")
+    with _publication_guard(plan["entries"][0]):
+        return save_plan(plan, workspace / "diagnostics" / f"publication-closeout-{stamp}.json")
 
 
 def apply_saved_plan(plan_path: Path, *, workspace_root: Path) -> dict[str, Any]:
@@ -1190,12 +1323,14 @@ def apply_saved_plan(plan_path: Path, *, workspace_root: Path) -> dict[str, Any]
     lock = workspace / "diagnostics" / "housekeeping-apply.lock"
     for path in (progress, lock):
         _validate_plan_path(path, workspace=workspace, must_exist=path.exists() or path.is_symlink())
-    with exclusive_apply(lock):
+    with exclusive_apply(lock), ExitStack() as guards:
         journal = ApplyJournal(progress, str(plan["planFingerprint"]))
-        return _apply_with_journal(plan, plan_path=plan_path, journal=journal)
+        return _apply_with_journal(plan, plan_path=plan_path, journal=journal, guards=guards)
 
 
-def _apply_with_journal(plan: dict[str, Any], *, plan_path: Path, journal: ApplyJournal) -> dict[str, Any]:
+def _apply_with_journal(
+    plan: dict[str, Any], *, plan_path: Path, journal: ApplyJournal, guards: ExitStack
+) -> dict[str, Any]:
     disposition = plan.get("disposition", "delete")
     if disposition not in {"delete", "recycle"}:
         raise HousekeepingError("unsupported_disposition")
@@ -1205,6 +1340,10 @@ def _apply_with_journal(plan: dict[str, Any], *, plan_path: Path, journal: Apply
     entries = plan.get("entries")
     if not isinstance(entries, list):
         raise HousekeepingError("plan_entries_must_be_list")
+    if any(entry.get("source") == "published-candidate" for entry in entries) and (
+        len(entries) != 1 or (os.name == "nt" and disposition != "recycle")
+    ):
+        raise HousekeepingError("publication_closeout_scope_mismatch")
     if (
         os.name == "nt"
         and disposition != "recycle"
@@ -1260,6 +1399,8 @@ def _apply_with_journal(plan: dict[str, Any], *, plan_path: Path, journal: Apply
     for index, entry in enumerate(remaining, start=len(completed) + 1):
         print(f"[housekeeping] apply {index}/{len(entries)}: {entry['path']}", file=sys.stderr)
         _revalidate_entry(entry, workspace=workspace)
+        if entry["source"] == "published-candidate":
+            guards.enter_context(_publication_guard(entry))
         path = _absolute(Path(str(entry["path"])))
         journal.begin(path)
         try:

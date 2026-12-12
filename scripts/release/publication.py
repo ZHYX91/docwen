@@ -102,7 +102,7 @@ def verify_production_input(api: GitHub, args: argparse.Namespace, producer: dic
 
 def restore_progress(
     api: GitHub, *, artifact_id: int, digest: str, receipt: Path, commit: str, expected: dict[str, object] | None = None
-) -> None:
+) -> bytes:
     prefix = f"/repos/{api.repository}"
     metadata = api.get(f"{prefix}/actions/artifacts/{artifact_id}")
     require(
@@ -153,11 +153,13 @@ def restore_progress(
         )
     require(state.get("sourceCommit") == commit, "progress receipt source mismatch")
     content = canonical_json(state)
+    require(not receipt.is_symlink(), "progress receipt must not be a link")
     if receipt.exists():
         require(receipt.read_bytes() == content, "existing progress receipt differs")
     else:
         with receipt.open("xb") as stream:
             stream.write(content)
+    return content
 
 
 def release_notes(path: Path, version: str) -> str:
@@ -378,8 +380,9 @@ def main(argv: list[str] | None = None) -> int:
             v3 = read_object(args.directory / MANIFEST_NAME).get("schema") == SCHEMA
             require(not v3 or explicit_digest, "explicit candidate digest required")
             require(args.operation != "publish" or v3, "historical candidates are read-only")
+            restored_progress = None
             if args.operation == "publish" and args.resume_artifact_id is not None:
-                restore_progress(
+                restored_progress = restore_progress(
                     api,
                     artifact_id=args.resume_artifact_id,
                     digest=args.resume_artifact_digest,
@@ -407,6 +410,7 @@ def main(argv: list[str] | None = None) -> int:
                 artifact_digest=args.artifact_digest,
                 acceptance_artifact_id=getattr(args, "acceptance_artifact_id", None),
                 acceptance_artifact_digest=getattr(args, "acceptance_artifact_digest", None),
+                restored_progress=restored_progress,
             )
             if args.operation == "publish":
                 source_url = f"https://github.com/{args.repository}/blob/{args.commit}/SOURCE_CODE.txt"
