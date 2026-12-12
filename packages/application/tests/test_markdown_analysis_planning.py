@@ -1,5 +1,7 @@
 """The application verifies the entire projection before opening linked resources."""
 
+import errno
+from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -316,3 +318,63 @@ def test_analysis_rejects_empty_binding_with_unused_input_without_opening_it(tmp
     with pytest.raises(ConversionServiceError) as err:
         service.plan(bound)
     assert err.value.code == "unused_linked_input"
+
+
+@pytest.mark.parametrize("failure", ["write", "close", "short", "locked", "replaced", "exists"])
+def test_analysis_staging_failure_respects_file_ownership(tmp_path, monkeypatch, failure):
+    service, _, port, request = _setup(tmp_path)
+    task = service.accept(service.plan(request).plan_id)
+    output = Path(request.output.staging_root) / "markdown-resource-requests.json"
+    original_open = Path.open
+    original_unlink = Path.unlink
+
+    @contextmanager
+    def fail_output(path, mode="r", *args, **kwargs):
+        if path != output or mode != "xb":
+            with original_open(path, mode, *args, **kwargs) as stream:
+                yield stream
+            return
+        if failure == "exists":
+            path.write_bytes(b"other")
+        with original_open(path, mode, *args, **kwargs) as stream:
+            write = stream.write
+
+            def partial(data):
+                count = write(data[:4])
+                if failure == "short":
+                    return count
+                raise OSError(errno.ENOSPC, str(path))
+
+            if failure in {"write", "short", "locked"}:
+                patch.setattr(stream, "write", partial)
+            yield stream
+        if failure == "replaced":
+            other = tmp_path / "other.json"
+            other.write_bytes(b"other")
+            other.replace(path)
+        raise OSError(errno.EIO, str(path))
+
+    def deny_cleanup(path, *args, **kwargs):
+        if path == output:
+            raise PermissionError(str(path))
+        return original_unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", fail_output)
+        if failure == "locked":
+            patch.setattr(Path, "unlink", deny_cleanup)
+        with pytest.raises(ConversionServiceError) as err:
+            service.execute_accepted(task)
+
+    assert err.value.code == "analysis_output_failed"
+    assert err.value.details == ({"staging_cleanup_failed": True} if failure in {"locked", "replaced"} else {})
+    assert port.last is not None
+    assert str(output) not in repr(err.value.to_dict())
+    if failure in {"exists", "replaced"}:
+        assert output.read_bytes() == b"other"
+    elif failure == "locked":
+        assert output.read_bytes() == port.last.to_bytes()[:4]
+    else:
+        assert not list(output.parent.iterdir())
+        retry = service.execute_accepted(service.accept(service.plan(request).plan_id))
+        assert retry.state == "completed" and output.read_bytes() == port.last.to_bytes()

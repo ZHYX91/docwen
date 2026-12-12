@@ -1,6 +1,9 @@
 """Source-first admission for the two Machine Markdown operations."""
 
+import os
+import stat
 from collections.abc import Callable
+from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -135,17 +138,41 @@ def analyze_request(
     return analysis
 
 
+def _discard_partial_analysis(path: Path, opened: os.stat_result | None) -> bool:
+    """Never follow or remove a replacement at the requested output name."""
+    try:
+        current = path.lstat()
+        if not (opened and opened.st_ino and stat.S_ISREG(current.st_mode) and os.path.samestat(opened, current)):
+            return False
+        path.unlink()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def analysis_artifact(task_id: str, staging_root: Path, analysis: MarkdownAnalysis) -> ConversionResult:
     """Return only the canonical private analysis file through normal Bundle commit."""
     payload = analysis.to_bytes()
     path = staging_root / "markdown-resource-requests.json"
+    created = False
+    opened = None
     try:
-        with path.open("xb") as stream:
-            stream.write(payload)
+        with ExitStack() as handles, path.open("xb") as stream:
+            created = True
+            opened = os.fstat(stream.fileno())
+            if os.name == "posix":
+                # Pin the inode through a failing close, even if another writer
+                # unlinks and recreates the name before the stream exits.
+                handles.callback(os.close, os.dup(stream.fileno()))
+            if stream.write(payload) != len(payload):
+                raise OSError("Incomplete Markdown analysis write.")
     except OSError as exc:
-        raise ConversionServiceError(
-            "conversion_failed", "analysis_output_failed", "Cannot stage Markdown analysis."
-        ) from exc
+        error = ConversionServiceError("conversion_failed", "analysis_output_failed", "Cannot stage Markdown analysis.")
+        if created and not _discard_partial_analysis(path, opened):
+            error.details["staging_cleanup_failed"] = True
+        raise error from exc
     artifact = ArtifactManifest(
         artifact_id="analysis",
         kind="primary",
