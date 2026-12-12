@@ -245,6 +245,87 @@ def test_closeout_rejects_unsafe_evidence_before_cleanup(tmp_path: Path, relativ
     assert not list((workspace / "acceptance").iterdir())
 
 
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ("unleased-root", "root_changed"),
+        ("cloned-root", "root_changed"),
+        ("no-marker", "lease_changed"),
+        ("marker-digest", "lease_changed"),
+        ("marker-copy", "input_changed"),
+        ("evidence-copy", "input_changed"),
+        ("evidence-digest", "input_changed"),
+        ("after-save", "input_changed"),
+        ("another-plan", "plan_changed"),
+    ],
+)
+def test_closeout_binds_original_run_before_apply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, error: str
+) -> None:
+    workspace = _workspace(tmp_path)
+    run = _leased_run(workspace, state="retained-failure")
+    marker = run / workspace_cleanup.LEASE_NAME
+    summary = run / "summary.log"
+    original = marker.read_bytes()
+    create = workspace_cleanup.create_plan
+    save = workspace_cleanup.save_plan
+
+    def plan_with_change(**kwargs):
+        if change in {"unleased-root", "cloned-root"}:
+            run.rename(tmp_path / "original-run")
+            run.mkdir()
+            if change == "cloned-root":
+                marker.write_bytes(original)
+            summary.write_bytes(b"passed\n")
+        elif change == "no-marker":
+            marker.rename(tmp_path / "original-marker")
+        elif change == "marker-digest":
+            marker.write_bytes(original + b" ")
+        elif change in {"marker-copy", "evidence-copy"}:
+            path = marker if change == "marker-copy" else summary
+            old = path.rename(tmp_path / "original-file")
+            path.write_bytes(old.read_bytes())
+        elif change == "evidence-digest":
+            summary.write_bytes(b"failed\n")
+        plan = create(**kwargs)
+        if change in {"unleased-root", "no-marker"}:
+            assert plan["entries"][0]["identity"]["leases"] == []
+        return plan
+
+    def save_with_change(plan, path):
+        if change == "another-plan":
+            plan = create(workspace_root=workspace, explicit_targets=(run,), reason="another plan")
+        saved = save(plan, path)
+        if change == "after-save":
+            summary.write_bytes(b"failed\n")
+        return saved
+
+    monkeypatch.setattr(workspace_cleanup, "create_plan", plan_with_change)
+    monkeypatch.setattr(workspace_cleanup, "save_plan", save_with_change)
+    monkeypatch.setattr(workspace_cleanup, "apply_saved_plan", lambda *a, **kw: pytest.fail("unexpected apply"))
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match=error):
+        acceptance_closeout.close_run(
+            workspace_root=workspace,
+            run_root=run,
+            candidate_id="changed",
+            gate="test",
+            subject_name="candidate.zip",
+            subject_sha256="0" * 64,
+            subject_bytes=0,
+            result="failed",
+            reason="original failure",
+            evidence_files=("summary.log",),
+        )
+    payload = json.loads((workspace / "acceptance/changed--test.json").read_text())
+    assert payload["cleanupStage"] == "preflight"
+    assert error in payload["cleanupError"]
+    assert payload["originalLease"] == json.loads(original)
+    assert payload["result"] == "failed" and payload["reason"] == "original failure"
+    assert payload["evidence"][0]["text"] == "passed\n"
+    assert payload["rawRunRemoved"] is False and payload["runSummary"] is None
+    assert summary.exists()
+
+
 def test_preflight_failure_keeps_evidence_and_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace = _workspace(tmp_path)
     run = _leased_run(workspace, state="completed-success")
