@@ -5,19 +5,6 @@
 
 ## Unreleased / 未发布
 
-## 0.24.3
-
-- Keep inline images in the surrounding text and preserve image hyperlinks when converting between Word and Markdown. The Machine interface can round-trip inline Base64 images.
-- Word 与 Markdown 往返转换时，行内图片留在原文位置，带超链接的图片保留链接。Machine 接口支持内嵌 Base64 图片往返转换。
-- Apply the specified image dimensions in block quotes even when the image markup spans multiple lines.
-- 识别引用块中跨行书写的图片尺寸，并按指定尺寸插入图片。
-- Use explicit heading IDs to link to the intended heading in Word when multiple headings share a title.
-- 多个标题同名时，可用显式标题 ID 在 Word 中跳转到指定标题。
-- Preserve the association between figures, tables and their anchors when exporting image OCR to Markdown.
-- 导出含图片 OCR 的 Markdown 时，保留图表与各自锚点的关联。
-- Keep OCR text for ordinary and hyperlinked images inside the original list item when exporting Word to Markdown, preserving numbering and nested items.
-- Word 导出 Markdown 时，普通图片和带超链接图片的 OCR 文本留在原列表项内，保留列表编号和嵌套层级。
-
 ## 0.24.2
 
 - Read long vertically merged Word tables without recursive lookup during conversion, proofreading, and official-document extraction.

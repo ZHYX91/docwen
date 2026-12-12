@@ -256,12 +256,12 @@ Node instruction. `image_mode` controls Markdown presentation only and does not 
 an exported image is a Bundle resource.
 
 Base64 images use `ocr_placement=main_md`. Specify `image_md` with a separate-file image mode to receive OCR fragments.
-An image inside a hyperlink keeps its reference in the link label when resources are preserved. In primary
-Markdown, OCR for a visible image in a paragraph follows that paragraph at its original list or quote level,
-including paragraphs in content controls. If omitting the image leaves its paragraph empty, the recognized
-text occupies the paragraph's place. Ordinary images in a table keep their OCR in the original cell. For a
-linked table image, OCR follows the table and its block ID. With `image_md`, the separate OCR fragment
-contains the recognized content and the primary Markdown keeps the linked image.
+An image inside a hyperlink keeps its reference in the link label when resources are preserved. OCR in the
+primary Markdown follows the containing paragraph or table at the same list or quote level, or follows the content
+control. If hiding the image leaves its paragraph empty, the recognized text occupies that paragraph's place,
+including its list position or quote depth. For a table with a block ID, the ID stays attached to the table before any
+recognized text. With `image_md`, the separate
+OCR fragment contains the recognized content and the primary Markdown keeps the linked image.
 
 With the default `image_mode=file`, authenticated DOCX captions bound to images and ordinary image anchors keep their image owner in
 the primary Markdown in all six observable combinations (`recognize_text=false` with either preservation value, plus
