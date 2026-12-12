@@ -201,30 +201,32 @@ def test_windows_can_be_accepted_while_linux_build_failed_but_cannot_be_publishe
     assert api.downloads == downloads
 
 
-def test_public_fetch_platform_dispatches_exact_windows_producer(producer) -> None:
+@pytest.mark.parametrize("explicit", [True, False])
+def test_public_fetch_platform_dispatches_exact_windows_producer(producer, explicit) -> None:
     api, _, output, receipt = producer
-    assert (
-        publication.main(
-            [
-                "fetch-platform",
-                "--repository",
-                REPOSITORY,
-                "--version",
-                VERSION,
-                "--commit",
-                COMMIT,
-                "--artifact-id",
-                "22",
-                "--platform",
-                "windows",
-                "--directory",
-                str(output),
-                "--receipt",
-                str(receipt),
-            ]
-        )
-        == 0
-    )
+    assert publication.main(
+        [
+            "fetch-platform",
+            "--repository",
+            REPOSITORY,
+            "--version",
+            VERSION,
+            "--commit",
+            COMMIT,
+            "--artifact-id",
+            "22",
+            *(["--artifact-digest", api.artifact["digest"]] if explicit else []),
+            "--platform",
+            "windows",
+            "--directory",
+            str(output),
+            "--receipt",
+            str(receipt),
+        ]
+    ) == (0 if explicit else 1)
+    if not explicit:
+        assert not api.downloads and not receipt.exists() and not output.exists()
+        return
     assert json.loads(receipt.read_text())["candidateKind"] == "windows-producer"
     assert not api.writes
 

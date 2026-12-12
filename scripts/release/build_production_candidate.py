@@ -466,7 +466,18 @@ def capture_payload(payload: Path) -> list[dict[str, object]]:
     require(payload.is_dir(), "payload_missing")
     rows: list[dict[str, object]] = []
     folded: dict[str, str] = {}
-    for path in sorted(payload.rglob("*"), key=lambda item: item.relative_to(payload).as_posix().encode("utf-8")):
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    require(not payload.is_symlink() and not payload.is_junction(), "payload_root_link_forbidden")
+    entries: list[Path] = []
+    for current, directories, files in os.walk(payload, followlinks=False, onerror=fail):
+        for name in directories + files:
+            entry = Path(current) / name
+            require(not entry.is_junction(), f"payload_link_forbidden:{entry.relative_to(payload)}")
+            entries.append(entry)
+    for path in sorted(entries, key=lambda item: item.relative_to(payload).as_posix().encode("utf-8")):
         relative = path.relative_to(payload).as_posix()
         require(not path.is_symlink(), f"payload_link_forbidden:{relative}")
         require(path.is_file() or path.is_dir(), f"payload_nonregular_forbidden:{relative}")

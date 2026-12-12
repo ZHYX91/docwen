@@ -596,3 +596,22 @@ def test_retained_build_never_advertises_reclaimable_success(tmp_path, monkeypat
     work.finish_work(keep=True)
     assert observed == ["retained-manual"]
     work.verify()
+
+
+def test_inventory_stops_on_unreadable_subtree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "payload"
+    child = root / "assets"
+    child.mkdir(parents=True)
+    (root / "entry").write_bytes(b"entry")
+    (child / "model").write_bytes(b"model")
+    scan = os.scandir
+
+    def denied(path):
+        if Path(path) == child:
+            raise PermissionError("cannot inventory assets")
+        return scan(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", denied)
+        with pytest.raises(PermissionError, match="cannot inventory assets"):
+            production.capture_payload(root)

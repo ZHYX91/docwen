@@ -19,7 +19,11 @@ def inventory(root: Path) -> dict[str, dict[str, Any]]:
     require(root.is_dir() and not root.is_symlink(), "plain payload directory required")
     resolved_root = root.resolve(strict=True)
     records: dict[str, dict[str, Any]] = {}
-    for current, directories, files in os.walk(root, followlinks=False):
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for current, directories, files in os.walk(root, followlinks=False, onerror=fail):
         for name in sorted(directories + files):
             path = Path(current) / name
             relative = path.relative_to(root).as_posix()

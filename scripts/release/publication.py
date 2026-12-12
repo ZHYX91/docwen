@@ -384,6 +384,7 @@ def main(argv: list[str] | None = None) -> int:
                 from scripts.release.windows_candidate import fetch as fetch_windows
 
                 require(args.platform == "windows", "Windows producer cannot supply another platform")
+                require(explicit_digest, "Windows producer requires an explicit artifact digest")
                 selected_fetch = fetch_windows
             result = selected_fetch(
                 api,
