@@ -154,7 +154,7 @@ class TestImageToMarkdownMdFileLinkStyle:
             )
             assert "![[sample_ocr.md]]" in primary_md
             assert "[[sample_ocr.md]]" in primary_md  # contained within ![[ ]]
-            assert "[sample_ocr.md](sample_ocr.md)" not in primary_md
+            assert r"[sample\_ocr.md](sample_ocr.md)" not in primary_md
 
     def test_md_file_link_style_wiki_link(self, sample_png_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """``wiki_link`` produces ``[[file.md]]`` (no ``!``) for the
@@ -218,7 +218,7 @@ class TestImageToMarkdownMdFileLinkStyle:
             primary_md = Path(next(a for a in result.artifacts if a.kind == "primary").staging_path).read_text(
                 encoding="utf-8"
             )
-            assert "[sample_ocr.md](sample_ocr.md)" in primary_md
+            assert r"[sample\_ocr.md](sample_ocr.md)" in primary_md
             assert "![[sample_ocr.md]]" not in primary_md
             assert "[[sample_ocr.md]]" not in primary_md
 
@@ -258,7 +258,7 @@ class TestImageToMarkdownMdFileLinkStyle:
                 encoding="utf-8"
             )
             # markdown_embed falls back to markdown_link for .md files
-            assert "[sample_ocr.md](sample_ocr.md)" in primary_md
+            assert r"[sample\_ocr.md](sample_ocr.md)" in primary_md
             assert "![[sample_ocr.md]]" not in primary_md
 
 
@@ -293,8 +293,7 @@ class TestFormatMdFileLink:
         from docwen_core.markdown_utils import format_md_file_link
 
         result = format_md_file_link("file[name].md", style="wiki_embed")
-        assert "[" not in result.replace("!", "").replace("[[", "").replace("]]", "")
-        assert "filenamemd" in result.lower().replace(".", "").replace("!", "").replace("[", "").replace("]", "")
+        assert result == "![[file%5Bname%5D.md]]"
 
     def test_format_md_file_link_sanitizes_fs_illegal_chars(self) -> None:
         from docwen_core.markdown_utils import format_md_file_link

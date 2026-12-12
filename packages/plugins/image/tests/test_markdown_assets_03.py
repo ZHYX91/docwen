@@ -14,19 +14,7 @@ pytestmark = [pytest.mark.golden, pytest.mark.contract]
 
 
 class TestImageToMarkdownHrefNormalization:
-    """Verify the image→Markdown converter's href normalisation reuses the
-    shared ``docwen_core.links.normalize_link_target`` (F-G2-004).
-
-    The old ``_normalize_href`` performed four operations:
-    1. URL-decode (``%20`` → `` ``)
-    2. Replace backslashes (``\\`` → ``/``)
-    3. Strip leading slashes
-    4. (optionally) extract path from full URL via ``urlparse``
-
-    The shared ``normalize_link_target`` now covers steps 1–3.  These
-    tests prove the normalisation chain works end-to-end through the
-    image converter.
-    """
+    """Separate decoded authored references from producer-owned filenames."""
 
     # ── Core unit: normalize_link_target ──────────────────────────────
 
@@ -81,32 +69,32 @@ class TestImageToMarkdownHrefNormalization:
         assert normalize_link_target("./sample.png") == "./sample.png"
         assert normalize_link_target("./subdir/file.md") == "./subdir/file.md"
 
-    # ── Integration: image converter uses shared normalisation ────────
+    @pytest.mark.parametrize("style", ["wiki_link", "wiki_embed", "markdown_link", "markdown_embed"])
+    def test_generated_image_name_is_encoded_exactly_once(self, sample_png_path: Path, style: str) -> None:
+        from docwen_plugin_image.to_markdown.converter import ImageToMarkdownConverter
 
-    def test_converter_uses_shared_normalize_link_target(self, sample_png_path: Path) -> None:
-        """The image converter imports ``normalize_link_target`` from
-        ``docwen_core.links``, not from a plugin-private copy."""
-        import ast
-        from pathlib import Path as P
-
-        converter_file = P(__file__).parent.parent / "src" / "docwen_plugin_image" / "to_markdown" / "converter.py"
-        tree = ast.parse(converter_file.read_text(encoding="utf-8"))
-
-        # Check that normalize_link_target is imported from docwen_core.links
-        imports_from_core_links = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module == "docwen_core.links":
-                for alias in node.names:
-                    imports_from_core_links.append(alias.name)
-
-        assert "normalize_link_target" in imports_from_core_links, (
-            f"Converter must import normalize_link_target from docwen_core.links; "
-            f"found core links imports: {imports_from_core_links}"
-        )
+        source = sample_png_path.with_name("Q%20[1]#2.png")
+        source.write_bytes(sample_png_path.read_bytes())
+        with tempfile.TemporaryDirectory() as staging:
+            context = _build_fake_context(
+                str(source),
+                staging,
+                "md",
+                {"image_mode": "file", "image_link_style": style, "to_md_enable_ocr": False},
+            )
+            result = ImageToMarkdownConverter().convert(context)
+            assert result.success
+            image = next(item for item in result.artifacts if item.kind == "image")
+            assert image.suggested_name == source.name
+            text = Path(result.artifacts[0].staging_path).read_text(encoding="utf-8")
+            expected = "Q%2520%5B1%5D%232.png"
+            if style.startswith("wiki_"):
+                assert f"[[{expected}]]" in text
+            else:
+                assert f"](./{expected})" in text
 
     def test_converter_file_mode_produces_normalized_link(self, sample_png_path: Path) -> None:
-        """In ``file`` mode with markdown_embed style, the output link
-        target is normalised through ``normalize_link_target`` (F-G2-004)."""
+        """Markdown image links retain the producer's relative path."""
         from docwen_plugin_image.to_markdown.converter import (
             ImageToMarkdownConverter,
         )
@@ -125,7 +113,6 @@ class TestImageToMarkdownHrefNormalization:
             result = ImageToMarkdownConverter().convert(context)
             assert result.success is True
             md_text = Path(result.artifacts[0].staging_path).read_text(encoding="utf-8")
-            # markdown_embed path goes through normalize_link_target('./sample.png')
             assert "![sample](./sample.png)" in md_text
             # No backslashes, no percent-encoding, no leading slashes in target
             assert "\\" not in md_text[md_text.index("![sample](") :]

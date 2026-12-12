@@ -311,10 +311,10 @@ class TestFormatSanitizedImageLink:
         result = format_sanitized_image_link("my image.png", style="wiki_link")
         assert result == "[[my image.png]]"
 
-    def test_wiki_strips_sensitive_chars(self) -> None:
-        """Wiki-sensitive characters [ ] | # ^ are stripped."""
+    def test_wiki_encodes_sensitive_chars(self) -> None:
+        """Link spelling is reversible for all filesystem-legal characters."""
         result = format_sanitized_image_link("img [test] #1.png", style="wiki_embed")
-        assert result == "![[img test 1.png]]"
+        assert result == "![[img %5Btest%5D %231.png]]"
 
     def test_wiki_strips_pipe(self) -> None:
         # | is FS-illegal → replaced with _ by sanitize_filename,

@@ -274,12 +274,12 @@ class TestSpreadsheetImageLinkFormatting:
         link = format_sanitized_image_link("chart.png", style="markdown_embed")
         assert link == "![chart.png](chart.png)"
 
-    def test_wiki_link_strips_special_chars(self) -> None:
+    def test_wiki_link_encodes_special_chars(self) -> None:
         link = format_sanitized_image_link(
             "chart [Q1] #final.png",
             style="wiki_embed",
         )
-        assert link == "![[chart Q1 final.png]]"
+        assert link == "![[chart %5BQ1%5D %23final.png]]"
 
     def test_markdown_link_url_encodes(self) -> None:
         link = format_sanitized_image_link("图表 2024.png", style="markdown_embed")

@@ -13,6 +13,8 @@ import re
 import string
 import urllib.parse
 
+from docwen_core.text.markdown_literal import escape_markdown_literal
+
 logger = logging.getLogger(__name__)
 
 # ── Sanitization patterns ────────────────────────────────────────────────
@@ -52,98 +54,33 @@ def sanitize_for_wiki_link(name: str) -> str:
 _VALID_LINK_STYLES = frozenset({"wiki_embed", "wiki_link", "markdown_embed", "markdown_link"})
 
 
+# A generated filename is already the artifact's declared identity. Escape
+# Wiki delimiters, including literal percent signs, rather than deleting them.
+_WIKI_FILENAME_ESCAPES = str.maketrans({char: f"%{ord(char):02X}" for char in "%[]|#^&"})
+
+
 def format_sanitized_image_link(
     filename: str,
     style: str = "wiki_embed",
 ) -> str:
-    """Format an image link with style-dependent filename sanitization.
-
-    **Wiki styles** (``wiki_embed``, ``wiki_link``):
-        The *filename* is sanitised via :func:`sanitize_for_wiki_link` and
-        wrapped in ``![[...]]`` or ``[[...]]``.
-
-    **Markdown styles** (``markdown_embed``, ``markdown_link``):
-        The *filename* is sanitised via :func:`sanitize_filename`, then
-        URL-encoded via :func:`urllib.parse.quote`, and wrapped in
-        ``![...](...)`` or ``[...](...)``.
-
-    .. note::
-
-        This function differs from :func:`docwen_core.export_semantics.format_image_link`
-        which accepts ``(alt, target, style)`` without applying filename
-        sanitization.  Use this function when the *filename* itself is the
-        link target (common in image-to-Markdown converters).  Use the
-        export_semantics version when *alt* and *target* are independently
-        controlled (e.g. data URIs or user-supplied alt text).
-
-    Args:
-        filename: Raw image filename (may contain spaces, special chars).
-        style: One of ``"wiki_embed"``, ``"wiki_link"``,
-               ``"markdown_embed"``, ``"markdown_link"``.
-
-    Returns:
-        The formatted link string.
-    """
+    """Link a producer-owned filename using its portable filesystem spelling."""
     if style not in _VALID_LINK_STYLES:
         logger.debug("Unknown link style %r, falling back to wiki_embed", style)
         style = "wiki_embed"
 
-    if style in ("wiki_embed", "wiki_link"):
-        safe = sanitize_for_wiki_link(filename)
-        prefix = "!" if style == "wiki_embed" else ""
-        result = f"{prefix}[[{safe}]]"
-    else:
-        safe_fs = sanitize_filename(filename)
-        safe_url = urllib.parse.quote(safe_fs)
-        result = f"![{safe_fs}]({safe_url})" if style == "markdown_embed" else f"[{safe_fs}]({safe_url})"
-
-    logger.debug("Formatted image link: %r → %r (style=%s)", filename, result, style)
-    return result
+    name = sanitize_filename(filename)
+    prefix = "!" if style.endswith("_embed") else ""
+    if style.startswith("wiki_"):
+        return f"{prefix}[[{name.translate(_WIKI_FILENAME_ESCAPES)}]]"
+    return f"{prefix}[{escape_markdown_literal(name)}]({urllib.parse.quote(name)})"
 
 
 def format_md_file_link(
     filename: str,
     style: str = "wiki_embed",
 ) -> str:
-    """Format a Markdown-file link in the requested *style*.
-
-    **Wiki styles** (``wiki_embed``, ``wiki_link``):
-        The *filename* is sanitised via :func:`sanitize_for_wiki_link` and
-        wrapped in ``![[...]]`` or ``[[...]]``.
-
-    **Markdown styles** (``markdown_embed``, ``markdown_link``):
-        The *filename* is sanitised via :func:`sanitize_filename` and
-        wrapped in ``[...](...)``.  ``markdown_embed`` falls back to a
-        standard link because Markdown cannot natively embed a .md file.
-
-    .. note::
-
-        Unlike :func:`format_sanitized_image_link`, this function does NOT
-        apply URL percent-encoding — .md file links use the filename as-is
-        (the filename itself is the link text for non-wiki styles).
-
-    Args:
-        filename: Raw .md filename (may contain spaces, special chars).
-        style: One of ``"wiki_embed"``, ``"wiki_link"``,
-               ``"markdown_embed"``, ``"markdown_link"``.
-
-    Returns:
-        The formatted link string.
-    """
-    if style not in _VALID_LINK_STYLES:
-        logger.debug("Unknown link style %r, falling back to wiki_embed", style)
-        style = "wiki_embed"
-
-    if style in ("wiki_embed", "wiki_link"):
-        safe = sanitize_for_wiki_link(filename)
-        prefix = "!" if style == "wiki_embed" else ""
-        result = f"{prefix}[[{safe}]]"
-    else:
-        safe_fs = sanitize_filename(filename)
-        result = f"[{safe_fs}]({safe_fs})"
-
-    logger.debug("Formatted md file link: %r → %r (style=%s)", filename, result, style)
-    return result
+    """Link a generated Markdown file. Only Wiki syntax can embed a note."""
+    return format_sanitized_image_link(filename, "markdown_link" if style == "markdown_embed" else style)
 
 
 def encode_markdown_table_cell(value: str) -> str:

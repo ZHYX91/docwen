@@ -14,7 +14,7 @@ from docwen_core.export_semantics import (
     get_markdown_export_modes,
     resolve_markdown_request_policy,
 )
-from docwen_core.links import format_image_placeholder, normalize_link_target
+from docwen_core.links import format_image_placeholder
 from docwen_core.markdown_utils import (
     format_sanitized_image_link,
     sanitize_filename,
@@ -496,8 +496,9 @@ class ImageToMarkdownConverter:
                 if image_style in ("wiki_embed", "wiki_link"):
                     link = format_sanitized_image_link(image_filename, style=image_style)
                 else:
-                    target = normalize_link_target("./" + image_filename)
-                    link = format_image_link(context.request.source_stem, target, style=image_style)
+                    link = format_image_link(
+                        context.request.source_stem, "./" + image_filename, style=image_style, raw_resource_path=True
+                    )
             else:
                 raise ValueError(f"Unexpected state: image_mode={image_mode!r}, keep_images={keep_images!r}")
 
