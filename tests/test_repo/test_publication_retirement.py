@@ -80,6 +80,8 @@ class NativeGuard:
         "missing-pending",
         "wrong-stage",
         "blocked-apply",
+        "nested-interruption",
+        "nested-interruption-tmp",
         "malformed-id",
         "handshake-extra",
         "handshake-lease",
@@ -187,6 +189,8 @@ def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault)
         "owner-change",
         "recovery-apply",
         "blocked-apply",
+        "nested-interruption",
+        "nested-interruption-tmp",
     }:
         with pytest.raises(workspace_cleanup.HousekeepingError):
             workspace_cleanup.plan_published_candidate(target, receipt, **ARTIFACT)
@@ -203,7 +207,14 @@ def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault)
             script.write_text("// changed", encoding="ascii")
         if fault == "recovery-apply":
             recovery.write_text("{}")
-        if fault == "blocked-apply":
+        if fault == "blocked-apply" or fault.startswith("nested-interruption"):
+            if fault.startswith("nested-interruption"):
+                nested = workspace / "diagnostics" / "nested" / "review"
+                nested.mkdir(parents=True)
+                sibling = saved
+                saved = workspace_cleanup.save_plan(
+                    workspace_cleanup.load_plan(sibling, workspace_root=workspace), nested / "run.json"
+                )
 
             def stop_before_disposition(*args, **kwargs):
                 assert len(guards) == 2 and not guards[-1].stdin.closed
@@ -218,6 +229,19 @@ def test_verified_client_retirement(tmp_path: Path, monkeypatch, request, fault)
             with pytest.raises(OSError, match="synthetic stop"):
                 workspace_cleanup.apply_saved_plan(saved, workspace_root=workspace)
             assert guards[-1].stdin.closed
+            if fault.startswith("nested-interruption"):
+                progress = saved.with_suffix(".progress.json")
+                if fault.endswith("-tmp"):
+                    progress = progress.rename(progress.with_suffix(".json.tmp"))
+                original = progress.read_bytes()
+                assert json.loads(original)["pending"]["path"] == str(target)
+                with pytest.raises(workspace_cleanup.HousekeepingError, match="publication_recovery_pending"):
+                    workspace_cleanup.plan_published_candidate(target, receipt, **ARTIFACT)
+                with pytest.raises(workspace_cleanup.HousekeepingError, match="publication_recovery_pending"):
+                    workspace_cleanup.apply_saved_plan(sibling, workspace_root=workspace)
+                assert progress.read_bytes() == original
+                assert not sibling.with_suffix(".progress.json").exists()
+                assert len(guards) == 2
         else:
             if fault.startswith("handshake-"):
                 monkeypatch.setattr(

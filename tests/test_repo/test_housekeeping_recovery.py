@@ -128,7 +128,10 @@ def test_cleanup_failure_preserves_successful_run_outcome(tmp_path: Path) -> Non
     assert payload["finishedAt"]
 
 
-def test_fresh_automatic_scan_does_not_bypass_recorded_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("relative", ["refused.json", "nested/plan.json"])
+def test_fresh_automatic_scan_does_not_bypass_recorded_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str
+) -> None:
     workspace, saved, roots = _plan(tmp_path)
     # Add a dead successful lease before taking the new saved identity.
     payload = run_lease.lease_payload(roots[0], owner="docwen.test", kind="scratch")
@@ -138,7 +141,9 @@ def test_fresh_automatic_scan_does_not_bypass_recorded_refusal(tmp_path: Path, m
     plan = workspace_cleanup.create_plan(
         workspace_root=workspace, explicit_targets=[roots[0]], reason="controlled refusal", disposition="delete"
     )
-    saved = workspace_cleanup.save_plan(plan, saved.with_name("refused.json"))
+    destination = saved.parent / relative
+    destination.parent.mkdir(exist_ok=True)
+    saved = workspace_cleanup.save_plan(plan, destination)
 
     def refuse(*args, **kwargs):
         raise PermissionError("controlled refusal")
@@ -149,6 +154,29 @@ def test_fresh_automatic_scan_does_not_bypass_recorded_refusal(tmp_path: Path, m
     preview = workspace_cleanup.create_plan(workspace_root=workspace)
     assert not preview["entries"]
     assert preview["observations"]["skipped"][0]["reason"] == "previous_apply_outcome_unconfirmed"
+
+
+def test_progress_scan_refuses_redirect_before_descent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace, _, _ = _plan(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    redirect = workspace / "diagnostics" / "redirect"
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(redirect))
+    else:
+        redirect.symlink_to(outside, target_is_directory=True)
+    scan = os.scandir
+
+    def checked_scan(directory):
+        assert Path(directory) == workspace / "diagnostics"
+        return scan(directory)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", checked_scan)
+        with pytest.raises(workspace_cleanup.HousekeepingError, match="linked_diagnostics_entry"):
+            list(workspace_cleanup._pending_apply_targets(workspace))
 
 
 def test_failed_terminal_recording_holds_expired_active_run(tmp_path, monkeypatch):

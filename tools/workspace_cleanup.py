@@ -739,6 +739,51 @@ def _bypass_observations(workspace: Path) -> list[dict[str, Any]]:
     return observations
 
 
+def _pending_apply_targets(workspace: Path) -> Iterator[tuple[Path, Path]]:
+    """Search the same plain diagnostics subtree accepted by save_plan and apply_saved_plan."""
+    root = _diagnostics_root(workspace)
+    try:
+        root.lstat()
+    except FileNotFoundError:
+        return
+    directories = [root]
+    while directories:
+        directory = directories.pop()
+        if not _chain_is_plain(directory, boundary=workspace):
+            raise HousekeepingError(f"unsafe_progress_directory:{directory}")
+        with os.scandir(directory) as entries:
+            for item in entries:
+                metadata = item.stat(follow_symlinks=False)
+                path = Path(item.path)
+                if _is_link_or_reparse(metadata):
+                    raise HousekeepingError(f"linked_diagnostics_entry:{path}")
+                if stat.S_ISDIR(metadata.st_mode):
+                    directories.append(path)
+                    continue
+                if not os.path.normcase(item.name).endswith((".progress.json", ".progress.json.tmp")):
+                    continue
+                _validate_plan_path(path, workspace=workspace, must_exist=True)
+                # Windows DirEntry.stat omits the file ID and link count.
+                metadata = path.lstat()
+                if metadata.st_nlink != 1:
+                    raise HousekeepingError(f"linked_apply_progress:{path}")
+                with plain_reader(path, metadata) as stream:
+                    journal = json.load(stream)
+                if not isinstance(journal, dict):
+                    raise HousekeepingError(f"invalid_apply_progress:{path}")
+                if journal.get("schema") != "docwen.housekeeping-progress.v1":
+                    continue
+                if "pending" not in journal:
+                    raise HousekeepingError(f"invalid_apply_progress:{path}")
+                pending = journal["pending"]
+                if pending is None:
+                    continue
+                target = pending.get("path") if isinstance(pending, dict) else None
+                if not isinstance(target, str) or not Path(target).is_absolute():
+                    raise HousekeepingError(f"invalid_pending_target:{path}")
+                yield path, _absolute(Path(target))
+
+
 def _automatic_lease_candidates(
     *,
     workspace: Path,
@@ -748,17 +793,11 @@ def _automatic_lease_candidates(
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     discovered: list[tuple[Path, dict[str, Any], Path]] = []
     skipped: list[dict[str, str]] = []
-    pending_targets: set[str] = set()
-    for progress in (workspace / "diagnostics").glob("*.progress.json"):
-        try:
-            _validate_plan_path(progress, workspace=workspace, must_exist=True)
-            record = _read_json_object(progress)
-            if record.get("schema") == "docwen.housekeeping-progress.v1" and record.get("pending"):
-                pending_targets.add(os.path.normcase(str(record["pending"]["path"])))
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            # An unreadable progress record may contain a prior refusal. Do not
-            # create a fresh automatic plan that bypasses that unknown outcome.
-            return [], [{"path": str(progress), "reason": f"unreadable_apply_progress:{error}"}]
+    try:
+        pending_targets = {os.path.normcase(str(target)) for _, target in _pending_apply_targets(workspace)}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        # A prior refusal cannot be ruled out when the inventory is incomplete.
+        return [], [{"path": str(_diagnostics_root(workspace)), "reason": f"unreadable_apply_progress:{error}"}]
     for managed_root in _managed_roots(workspace):
         if not managed_root.exists():
             continue
@@ -1124,17 +1163,8 @@ def _publication_recovery(target: Path, receipt: Path) -> None:
             continue
         raise HousekeepingError(f"publication_candidate_still_owned:{marker}")
     # A previous interrupted apply may be under another plan name.
-    for progress in (workspace / "diagnostics").iterdir():
-        if not progress.name.endswith((".progress.json", ".progress.json.tmp")):
-            continue
-        _validate_plan_path(progress, workspace=workspace, must_exist=True)
-        journal = _read_json_object(progress)
-        if journal.get("schema") != "docwen.housekeeping-progress.v1":
-            continue
-        pending = journal.get("pending")
-        if pending is not None and (
-            not isinstance(pending, dict) or not pending.get("path") or _absolute(Path(pending["path"])) == target
-        ):
+    for progress, pending in _pending_apply_targets(workspace):
+        if pending == target:
             raise HousekeepingError(f"publication_recovery_pending:{progress}")
 
 
