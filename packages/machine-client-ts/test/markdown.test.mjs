@@ -300,3 +300,48 @@ for (const [prefix, name, label] of [["![[", "photo.png", "|300"], ["![[", "phot
     }
   });
 }
+
+test("a title cannot supply an inline image destination", async () => {
+  const mark = '![x [text] \\]](a.png "caption ](b.png details")';
+  const { report, parse } = await example([mark]);
+  for (const target of ["a.png", "b.png"]) {
+    const offset = mark.indexOf(target);
+    report.requests = [{
+      id: "r1", segment_id: "s1", kind: "image", syntax: "inline", token_sha256: sha256(mark),
+      range: span(0, mark.length), target_range: span(offset, offset + target.length), target,
+    }];
+    if (target === "a.png") await parse();
+    else await assert.rejects(parse(), MarkdownError);
+  }
+});
+
+for (const [syntax, mark] of [["full", "![x][Some  P]"], ["shortcut", "![Some P]"], ["collapsed", "![Some P][]"]]) {
+  test(syntax + " reference must match the claimed definition label", async () => {
+    const text = mark + "\n\n[some p]: a.png\n[q]: b.png";
+    const { report, parse } = await example([text]);
+    for (const target of ["a.png", "b.png"]) {
+      const offset = text.indexOf(target);
+      report.requests = [{
+        id: "r1", segment_id: "s1", kind: "image", syntax, token_sha256: sha256(mark),
+        range: span(0, mark.length), target_range: span(offset, offset + target.length), target,
+        definition_range: span(text.lastIndexOf("[", offset), offset + target.length),
+      }];
+      if (target === "a.png") await parse();
+      else await assert.rejects(parse(), MarkdownError);
+    }
+  });
+}
+
+test("a shared definition compares escaped brackets and quoted continuation lines", async () => {
+  const mark = "![x][A\\] B]";
+  const definition = "> [a\\]\r\n> b]: <pic.png>";
+  const text = mark + " " + mark + "\n\n" + definition;
+  const { report, parse } = await example([text]);
+  const offset = text.indexOf("pic.png");
+  report.requests = [0, mark.length + 1].map((start, index) => ({
+    id: "r" + (index + 1), segment_id: "s1", kind: "image", syntax: "full", token_sha256: sha256(mark),
+    range: span(start, start + mark.length), target_range: span(offset, offset + 7), target: "pic.png",
+    definition_range: span(text.indexOf(definition), text.length),
+  }));
+  assert.equal((await parse()).requests.length, 2);
+});

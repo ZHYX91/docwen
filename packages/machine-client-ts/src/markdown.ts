@@ -133,7 +133,7 @@ function validateRequests(requests: readonly unknown[], parts: readonly SourceSe
 
 function readAnalysis(
   bytes: Uint8Array, source: VerifiedText, parts: readonly SourceSegment[], effective: JsonObject,
-): { report: Omit<MarkdownAnalysis, "analysis_sha256">; ranges: readonly Span[] } {
+): { report: Omit<MarkdownAnalysis, "analysis_sha256">; ranges: readonly Span[]; labels: Map<number, string> } {
   const data = object(parseJsonObject(bytes),
     "schema grammar source consumption markdown_extensions source_segments requests");
   requireThat(data.schema === schema && data.grammar === grammar);
@@ -150,11 +150,13 @@ function readAnalysis(
   requireThat(Array.isArray(data.requests));
   requireThat(data.requests.length <= 16384, "markdown_analysis_limit");
   const ranges = toUtf16Ranges(source, validateRequests(data.requests, parts));
+  const labels = new Map<number, string>();
   // Each definition is checked once, even for many uses of the same image.
   for (let i = data.requests.length * 2; i < ranges.length; i += 2) {
-    checkDestination(source.text, ranges[i + 1]!, ranges[i]!, false);
+    const destination = ranges[i + 1]!;
+    labels.set(destination.start, checkDestination(source.text, destination, ranges[i]!));
   }
-  return { report: data as Omit<MarkdownAnalysis, "analysis_sha256">, ranges };
+  return { report: data as Omit<MarkdownAnalysis, "analysis_sha256">, ranges, labels };
 }
 
 function escaped(text: string, offset: number): boolean {
@@ -163,23 +165,42 @@ function escaped(text: string, offset: number): boolean {
   return (offset - i) % 2 === 1;
 }
 
-// Check the source delimiters without resolving a URI, unescaping the
-// destination or substituting the optional title for the destination.
-function checkDestination(text: string, destination: Span, outer: Span, inline: boolean) {
+// Inspect only the supplied token. Core requires balanced brackets inside code
+// spans and treats an even run of backslashes before ] as another opening.
+function labelEnd(token: string, start: number): number {
+  let depth = 1;
+  for (let i = start + 1; i < token.length; i++) {
+    if (token[i] === "\\") {
+      i++;
+    } else if (token[i] === "[" || (token[i] === "]" && token[i - 1] === "\\")) {
+      depth++;
+    } else if (token[i] === "]" && --depth === 0) return i;
+  }
+  throw new MarkdownError("invalid_markdown_analysis");
+}
+
+function referenceKey(label: string): string {
+  // Match Core's case and whitespace folding on the logical label.
+  return label.replace(/(\r\n?|\n)[ \t>]+/gu, "$1").replace(/[\p{White_Space}\u001c-\u001f]+/gu, " ")
+    .replace(/^ | $/gu, "").toLowerCase().toUpperCase();
+}
+
+function checkDestination(text: string, destination: Span, outer: Span, close?: number): string {
   const angle = text[destination.start - 1] === "<";
   const start = destination.start - Number(angle);
   const end = destination.end + Number(angle);
+  const inline = close !== undefined;
   const limit = outer.end - Number(inline);
   requireThat(start >= outer.start && end <= limit);
   const prefix = text.slice(outer.start, start);
+  let label = "";
   if (inline) {
-    // Core retains the original offsets of a continued block quote.
-    requireThat(/\]\([ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.test(prefix));
+    requireThat(prefix[close + 1] === "(" && /^[ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.test(prefix.slice(close + 2)));
   } else {
-    // Reference destinations may continue on the next quoted line.
-    let separator = prefix.indexOf("]:");
-    while (separator >= 0 && escaped(prefix, separator)) separator = prefix.indexOf("]:", separator + 2);
-    requireThat(separator > 0 && /^[ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.test(prefix.slice(separator + 2)));
+    const match = /^[ \t>]*\[((?:[^\[\]\\]|\\.)*)\]:[ \t]*(?:(?:\r\n?|\n)[ \t>]*)?$/u.exec(prefix);
+    requireThat(match);
+    label = referenceKey(match[1]!);
+    requireThat(label.length > 0);
   }
   const raw = text.slice(destination.start, destination.end);
   if (angle) requireThat(text[destination.end] === ">" && !/[<>\r\n]/u.test(raw));
@@ -190,10 +211,11 @@ function checkDestination(text: string, destination: Span, outer: Span, inline: 
     }
   }
   requireThat(end === limit || /[ \t\r\n]/u.test(text[end]!));
+  return label;
 }
 
 // Check the claimed slices. Markdown destination escaping and entities belong to Core.
-function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, destination: Span, checked: Set<number>): string {
+function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, destination: Span, labels: ReadonlyMap<number, string>, checked: Set<number>): string {
   const token = text.slice(mark.start, mark.end);
   requireThat(!escaped(text, mark.start));
   if (item.syntax === "wiki") {
@@ -215,12 +237,20 @@ function validateToken(text: string, item: MarkdownResourceRequest, mark: Span, 
     }
   } else {
     requireThat(token.startsWith("![") && token.endsWith(item.syntax === "inline" ? ")" : "]"));
+    const close = labelEnd(token, 1);
     if (item.syntax === "inline") {
       requireThat(destination.start >= mark.start + 4 && destination.end < mark.end);
-      checkDestination(text, destination, mark, true);
+      checkDestination(text, destination, mark, close);
+    } else {
+      const suffix = token.slice(close + 1);
+      if (item.syntax === "shortcut") requireThat(!suffix);
+      if (item.syntax === "collapsed") requireThat(suffix === "[]");
+      if (item.syntax === "full") {
+        requireThat(suffix.startsWith("[") && suffix.length > 2 && labelEnd(suffix, 0) === suffix.length - 1);
+      }
+      const label = item.syntax === "full" ? suffix.slice(1, -1) : token.slice(2, close);
+      requireThat(referenceKey(label) === labels.get(destination.start));
     }
-    if (item.syntax === "collapsed") requireThat(token.endsWith("][]"));
-    if (item.syntax === "full") requireThat(token.includes("][") && !token.endsWith("][]"));
     // Uses of the same definition already have identical ranges and targets.
     if (item.definition_range) {
       if (checked.has(item.definition_range.start)) return token;
@@ -255,10 +285,10 @@ export async function parseMarkdownAnalysis(
     if (error instanceof MarkdownError) throw error;
     throw new MarkdownError("invalid_markdown_analysis");
   }
-  const { report, ranges } = parsed;
+  const { report, ranges, labels } = parsed;
   const checked = new Set<number>();
   for (const [i, request] of report.requests.entries()) {
-    const token = validateToken(source.text, request, ranges[2 * i]!, ranges[2 * i + 1]!, checked);
+    const token = validateToken(source.text, request, ranges[2 * i]!, ranges[2 * i + 1]!, labels, checked);
     const hash = await sha256(encoder.encode(token));
     signal?.throwIfAborted();
     requireThat(hash === request.token_sha256, "markdown_source_mismatch");
