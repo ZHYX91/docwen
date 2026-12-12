@@ -245,7 +245,7 @@ class TestBuildImageMarkdown:
             del model_dir
             assert source_format == "png"
             calls.append((Path(image_path).name, ocr_language or "", current_locale))
-            return core_ocr.OcrOutcome(core_ocr.OcrStatus.SUCCESS, text="LAYOUT HTML OCR")
+            return core_ocr.OcrOutcome(core_ocr.OcrStatus.SUCCESS, text="LAYOUT HTML OCR [link](x) <b>")
 
         monkeypatch.setattr(core_ocr, "run_ocr_outcome", fake_ocr)
 
@@ -270,7 +270,7 @@ class TestBuildImageMarkdown:
             current_locale="de_DE",
         )
 
-        assert "LAYOUT HTML OCR" in result
+        assert "LAYOUT HTML OCR &#91;link&#93;(x) &lt;b&gt;" in result
         assert calls == [(next(out_dir.iterdir()).name, "latin", "de_DE")]
 
     def test_ocr_failure_preserves_local_image_link(

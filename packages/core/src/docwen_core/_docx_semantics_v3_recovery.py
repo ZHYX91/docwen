@@ -623,6 +623,11 @@ class DocxSemanticsV3Recovery:
         )
         return spans
 
+    def fenced_source_omits_closer(self, paragraph_element: Any) -> bool:
+        """An authenticated omitted closer needs an EOF or a natural container boundary."""
+        item = self._fenced_sources_by_paragraph.get(paragraph_element)
+        return item is not None and item[0].closing_state == "omitted_eof"
+
     def render_fenced_source(self, paragraph_element: Any) -> str | None:
         """Recover an exact authored fence only from authenticated carrier evidence."""
 

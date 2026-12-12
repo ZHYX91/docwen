@@ -476,7 +476,7 @@ class TestPptxToMd:
 
         monkeypatch.setattr(
             "docwen_core.text.ocr.run_ocr_outcome",
-            lambda _path, **_kwargs: OcrOutcome(OcrStatus.SUCCESS, text="PPTX OCR inline"),
+            lambda _path, **_kwargs: OcrOutcome(OcrStatus.SUCCESS, text="PPTX OCR inline\r\n[link](x) <b>"),
         )
         _plugin, task_mgr, _ws_mgr = pipeline
 
@@ -497,7 +497,7 @@ class TestPptxToMd:
         markdown_artifact = next(artifact for artifact in result.artifacts if artifact.is_primary)
         content = Path(markdown_artifact.staging_path).read_text(encoding="utf-8")
         assert r"![slide1\_img1.png](data:image/png;base64," in content
-        assert "> PPTX OCR inline" in content
+        assert "> PPTX OCR inline\n> &#91;link&#93;(x) &lt;b&gt;" in content
         assert [artifact for artifact in result.artifacts if artifact.kind == "image"] == []
         assert [artifact for artifact in result.artifacts if artifact.kind == "auxiliary"] == []
 

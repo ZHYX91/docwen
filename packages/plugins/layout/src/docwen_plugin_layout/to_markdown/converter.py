@@ -34,6 +34,7 @@ from docwen_core.text.ocr import (
     ocr_diagnostic_code,
     run_ocr_outcome,
 )
+from docwen_core.text.ocr_markdown import escape_ocr_text
 from docwen_core.text.table_recognition import enrich_ocr_table_structure
 from docwen_plugin_layout._common import file_size, new_artifact_id, request_source_format
 
@@ -623,7 +624,7 @@ class LayoutToMarkdownConverter:
                 for page_number, outcome in enumerate(page_outcomes, start=1):
                     location = f"{Path(input_path).name}:page-{page_number}"
                     page_path = context.workspace.create_artifact_path("auxiliary", ".md")
-                    page_text = (outcome.structured_markdown or outcome.recognized_text).rstrip()
+                    page_text = (outcome.structured_markdown or escape_ocr_text(outcome.recognized_text)).rstrip()
                     Path(page_path).write_text(f"{page_text}\n" if page_text else "", encoding="utf-8")
                     page_artifact = ArtifactManifest(
                         artifact_id=new_artifact_id(),

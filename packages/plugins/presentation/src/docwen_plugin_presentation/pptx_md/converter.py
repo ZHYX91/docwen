@@ -29,6 +29,7 @@ from docwen_core.errors import CancellationRequested
 from docwen_core.markdown_utils import encode_markdown_table_cell
 from docwen_core.text.markdown_literal import escape_markdown_literal
 from docwen_core.text.ocr import report_ocr_outcome
+from docwen_core.text.ocr_markdown import escape_ocr_text
 from docwen_plugin_presentation.pptx_md.request_policy import (
     PresentationMarkdownRequestPolicy,
     build_presentation_markdown_request_policy,
@@ -838,10 +839,10 @@ class PptxToMarkdownConverter:
                                         if ocr_title:
                                             ocr_lines.append(f"> **{ocr_title}**")
                                             ocr_lines.append(">")
-                                        for ocr_line in ocr_text.split("\n"):
+                                        for ocr_line in ocr_text.splitlines():
                                             stripped = ocr_line.strip()
                                             if stripped:
-                                                ocr_lines.append(f"> {escape_markdown_literal(stripped)}")
+                                                ocr_lines.append(f"> {escape_ocr_text(stripped)}")
                                             else:
                                                 ocr_lines.append(">")
                                         if ocr_lines:

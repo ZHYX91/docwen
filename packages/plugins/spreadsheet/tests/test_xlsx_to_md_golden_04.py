@@ -240,7 +240,7 @@ class TestSpreadsheetToMdPipeline:
                 ocr.OcrOutcome(ocr.OcrStatus.INITIALIZATION_FAILED, message="private init detail"),
                 ocr.OcrOutcome(ocr.OcrStatus.RECOGNITION_FAILED, message="private recognition detail"),
                 ocr.OcrOutcome(ocr.OcrStatus.NO_TEXT),
-                ocr.OcrOutcome(ocr.OcrStatus.SUCCESS, text="later spreadsheet OCR"),
+                ocr.OcrOutcome(ocr.OcrStatus.SUCCESS, text="later spreadsheet OCR | [link](x) <b>"),
             ]
         )
         calls: list[str] = []
@@ -280,7 +280,7 @@ class TestSpreadsheetToMdPipeline:
             encoding="utf-8"
         )
         assert "spreadsheet base content" in markdown
-        assert "later spreadsheet OCR" in markdown
+        assert r"later spreadsheet OCR \| &#91;link&#93;(x) &lt;b&gt;" in markdown
         assert len(calls) == 6
         warnings = [
             event.payload

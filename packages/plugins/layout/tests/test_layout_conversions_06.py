@@ -274,7 +274,7 @@ class TestPreprocessChain:
         monkeypatch.setattr(
             converter_module,
             "run_ocr_outcome",
-            lambda _path, **_kwargs: _ocr_success("ONLY OCR"),
+            lambda _path, **_kwargs: _ocr_success("ONLY OCR\n[link](x) <b>"),
         )
 
         with tempfile.TemporaryDirectory() as staging:
@@ -292,7 +292,8 @@ class TestPreprocessChain:
             assert "ONLY OCR" not in md_text
             assert "page-1.png" not in md_text
             assert not any(artifact.kind == "image" for artifact in result.artifacts)
-            assert Path(_page_fragments(result)[0].staging_path).read_text(encoding="utf-8") == "ONLY OCR\n"
+            page = Path(_page_fragments(result)[0].staging_path).read_text(encoding="utf-8")
+            assert page == "ONLY OCR\n&#91;link&#93;(x) &lt;b&gt;\n"
 
     def test_direct_page_ocr_helper_preserves_typed_model_failure(
         self,

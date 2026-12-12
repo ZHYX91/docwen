@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from html import unescape
+
 from ._layout_conversions_support import (
     Any,
     Path,
@@ -288,10 +290,13 @@ class TestPreprocessChain:
         markdown = markdown_path.read_text(encoding="utf-8")
         assert "![[image-pages.xps-0001-00.png]]" in markdown
         assert "![[image-pages.xps-0002-00.png]]" in markdown
-        assert "OCR::image-pages.xps-0001-00" not in markdown
-        assert "OCR::image-pages.xps-0002-00" not in markdown
-        assert ("OCR::" in markdown) is expected["primary_contains_ocr"]
-        assert [Path(artifact.staging_path).read_text(encoding="utf-8") for artifact in page_fragments] == [
+        visible = unescape(markdown)
+        assert "OCR::image-pages.xps-0001-00" not in visible
+        assert "OCR::image-pages.xps-0002-00" not in visible
+        assert ("OCR::" in visible) is expected["primary_contains_ocr"]
+        fragments = [Path(artifact.staging_path).read_text(encoding="utf-8") for artifact in page_fragments]
+        assert all("_ocr_page_" not in text for text in fragments)
+        assert [unescape(text) for text in fragments] == [
             "OCR::_ocr_page_1\n",
             "OCR::_ocr_page_2\n",
         ]

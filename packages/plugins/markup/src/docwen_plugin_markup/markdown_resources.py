@@ -29,6 +29,7 @@ from docwen_core.text.ocr import (
     report_ocr_outcome,
     run_ocr_outcome,
 )
+from docwen_core.text.ocr_markdown import escape_ocr_text
 from docwen_plugin_markup._common import new_artifact_id
 
 
@@ -408,5 +409,5 @@ def _format_inline_ocr_block(ocr_text: str, ocr_title: str) -> str:
         lines.append(">")
     for line in ocr_text.splitlines():
         stripped = line.strip()
-        lines.append(f"> {stripped}" if stripped else ">")
+        lines.append(f"> {escape_ocr_text(stripped)}" if stripped else ">")
     return "\n".join(lines)

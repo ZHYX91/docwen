@@ -30,7 +30,9 @@ from docx.oxml.ns import qn
 from docwen_core.conversion_loss import ConversionLoss, LossCollector, loss_text
 from docwen_core.errors import CancellationRequested
 from docwen_core.text.ocr import report_ocr_outcome
+from docwen_core.text.ocr_markdown import escape_ocr_text
 from docwen_plugin_document.shared.heading_navigation import HeadingNavigationIndex
+from docwen_plugin_document.to_markdown.image_ocr import ImageOcrState
 from docwen_plugin_document.to_markdown.metadata import build_yaml_header, extract_title_metadata
 
 if TYPE_CHECKING:
@@ -90,7 +92,7 @@ def _format_main_ocr_blockquote(ocr_text: str, title: str) -> str:
     lines: list[str] = []
     if title:
         lines.append(f"> {title}")
-    lines.extend(f"> {line}" for line in ocr_text.splitlines())
+    lines.extend(f"> {line}" for line in escape_ocr_text(ocr_text).splitlines())
     return "\n".join(lines)
 
 
@@ -261,6 +263,7 @@ class DocxToMarkdownConverter:
         self._formula_diagnostics: list[ConversionLoss] = []
         self._loss_messages: dict[str, str] = {}
         self._table_role_overrides: dict[Any, tuple[int, int]] = {}
+        self._image_ocr = ImageOcrState()
         self._pending_artifacts: list[Any] = []
         self._pending_primary_path: str | None = None
         self._conversion_lock = RLock()
@@ -297,6 +300,7 @@ class DocxToMarkdownConverter:
                 return self._convert_once(context)
             finally:
                 self._heading_navigation = None
+                self._image_ocr = ImageOcrState()
 
     def _convert_once(self, context: PluginExecutionContext) -> Any:
         """Run the DOCX → Markdown conversion.
@@ -636,10 +640,14 @@ class DocxToMarkdownConverter:
         lines: list[str] = []
         exact_fenced_fragments: dict[str, str] = {}
 
-        def _append_exact_fenced_fragment(authored: str) -> None:
+        omitted_fences: set[str] = set()
+
+        def _append_exact_fenced_fragment(authored: str, *, omitted: bool) -> None:
             token = f"\0DOCWEN-FENCED-SOURCE-{len(exact_fenced_fragments):08d}\0"
             if token in authored:
                 raise ValueError("fenced source collides with the internal recovery token")
+            if omitted:
+                omitted_fences.add(token)
             exact_fenced_fragments[token] = authored
             lines.extend((token, ""))
 
@@ -897,7 +905,9 @@ class DocxToMarkdownConverter:
                         code_markdown = code_block_acc.finalize()
                         if code_markdown:
                             lines.extend((code_markdown, ""))
-                    _append_exact_fenced_fragment(exact_fenced_source)
+                    _append_exact_fenced_fragment(
+                        exact_fenced_source, omitted=self._semantic_v3_recovery.fenced_source_omits_closer(child)
+                    )
                     nested_prefix: str | None = None
                     for group_position, group in enumerate(anchor_groups):
                         if (
@@ -1272,7 +1282,10 @@ class DocxToMarkdownConverter:
             if prev_blank and normalized:
                 previous = normalized[-1]
                 previous_quote, current_quote = _quote_prefix(previous), _quote_prefix(line)
-                if previous_quote is not None and current_quote is not None and previous_quote[0] == current_quote[0]:
+                if previous in omitted_fences:
+                    # A quoted blank would continue the open code block.
+                    normalized.append("")
+                elif previous_quote is not None and current_quote is not None and previous_quote[0] == current_quote[0]:
                     common_prefix = current_quote[0] + ">" * min(previous_quote[1], current_quote[1])
                     # A fenced block establishes its own boundary, and list
                     # siblings at the same quote depth stay a tight list.
@@ -1298,8 +1311,12 @@ class DocxToMarkdownConverter:
         # Append note definitions block if notes exist
         definitions = self._note_extractor.build_definitions_block()
         if definitions:
-            normalized.append("")
-            normalized.extend(definitions.splitlines())
+            if normalized and normalized[-1] in omitted_fences:
+                # Keep the raw EOF terminal, including when earlier segments own notes.
+                normalized[-1:-1] = [*definitions.splitlines(), ""]
+            else:
+                normalized.append("")
+                normalized.extend(definitions.splitlines())
 
         note_losses = self._note_extractor.definition_loss_counts()
         note_definition_loss_count = sum(note_losses.values())
@@ -1313,6 +1330,10 @@ class DocxToMarkdownConverter:
             needle = token + "\n"
             if markdown.count(needle) != 1:
                 raise ValueError("fenced source recovery token lost its unique output position")
+            if token in omitted_fences and not markdown.endswith(needle) and not authored.endswith(("\r", "\n")):
+                # The original segment had no EOL. Retain a separate line for
+                # the inter-block separator without manufacturing a closer.
+                authored += "\n"
             markdown = markdown.replace(needle, authored, 1)
         if any(token in markdown for token in exact_fenced_fragments):
             raise ValueError("fenced source recovery left an internal token in output")
@@ -1409,8 +1430,9 @@ class DocxToMarkdownConverter:
                     table_indent = " " * self._list_indent_spaces * (table_list_context_level + 1)
                     tbl_lines = [f"{table_indent}{line}" if line else line for line in tbl_lines]
                 lines.extend(tbl_lines)
-                if table_ocr and tbl_lines:
-                    _append_ocr_blocks(lines, table_ocr, prefix=_ocr_container_prefix(tbl_lines[0]))
+                if table_ocr:
+                    prefix = _ocr_container_prefix(tbl_lines[0]) if tbl_lines else ""
+                    _append_ocr_blocks(lines, table_ocr, prefix=prefix)
                 stats["tables"] += 1
                 stats["images"] += tbl_images
                 if table_list_context_level is None:
@@ -2724,30 +2746,49 @@ class DocxToMarkdownConverter:
 
         Returns image references or sidecar links and the updated sequence.
         Body and content-control paragraphs defer OCR until their visible runs render.
-        Inside a table, unlinked images keep OCR in their original cells.
+        Table OCR follows the owning table, with a path to its anchor cell.
         """
         from docwen_core.detection import detect_content_format
         from docwen_core.text.ocr import run_ocr_outcome
         from docwen_core.text.table_recognition import (
             enrich_ocr_table_structure,
+            request_table_options,
         )
 
         md_style = self._request_policy.export.md_file_link_style
+        tables_enabled, strategy, check = request_table_options(context)
         for i, info in enumerate(infos):
-            outcome = run_ocr_outcome(
-                info.path,
-                source_format=detect_content_format(str(info.path)).format,
-                ocr_language=ocr_language,
-                current_locale=current_locale,
-            )
-            outcome, table_outcome = enrich_ocr_table_structure(info.path, outcome, context=context)
-            if table_outcome.fallback_required:
-                context.progress.report_diagnostic(
-                    "warning",
-                    "Table structure recognition failed; plain OCR text was retained.",
-                    code=table_outcome.diagnostic_code,
-                    location=str(info.path),
+            if check:
+                check()
+            img_seq += 1
+            source_format = detect_content_format(str(info.path)).format
+            key = self._image_ocr.key(info.path, source_format, ocr_language, current_locale, tables_enabled)
+            cached = self._image_ocr.results.get(key)
+            if cached is None:
+                outcome = run_ocr_outcome(
+                    info.path,
+                    source_format=source_format,
+                    ocr_language=ocr_language,
+                    current_locale=current_locale,
                 )
+                outcome, table_outcome = enrich_ocr_table_structure(info.path, outcome, context=context)
+                self._image_ocr.results[key] = outcome, table_outcome
+            else:
+                outcome, table_outcome = cached
+                if table_outcome.recognized_table and table_outcome.merge_strategy != strategy:
+                    table_outcome = replace(table_outcome, merge_strategy=strategy)
+                    outcome = replace(outcome, table_structure=table_outcome)
+            if check:
+                check()
+            if table_outcome.fallback_required:
+                locations = [f"image {img_seq}, crop {crop}" for crop in table_outcome.failed_crops]
+                for location in locations or [f"image {img_seq}"]:
+                    context.progress.report_diagnostic(
+                        "warning",
+                        "Table structure recognition failed. Plain OCR text was retained.",
+                        code=table_outcome.diagnostic_code,
+                        location=location,
+                    )
             _report_ocr_best_effort(
                 context.progress,
                 outcome.status,
@@ -2761,7 +2802,6 @@ class DocxToMarkdownConverter:
             linked = _image_is_inside_hyperlink(info)
             if ocr_placement == "image_md":
                 keep_reference = retain_image_owner or linked
-                img_seq += 1
                 sidecar_stem = f"{main_stem}__img_{img_seq:03d}_ocr"
                 sidecar_text, repl_link = build_image_ocr_sidecar(
                     sidecar_stem=sidecar_stem,
@@ -2806,17 +2846,20 @@ class DocxToMarkdownConverter:
                     ocr_text, self._request_policy.ocr_blockquote_title
                 )
                 source = info.source_element
-                if (
-                    primary_ocr_by_image is not None
-                    and source is not None
-                    and (linked or next(source.iterancestors(qn("w:tbl")), None) is None)
-                ):
+                cell_path = self._image_ocr.cell_path(source)
+                if cell_path:
+                    ocr_block = f"**{cell_path} · OCR {img_seq}**\n\n{ocr_block}"
+                    if "/" in cell_path:
+                        context.progress.report_diagnostic(
+                            "warning",
+                            "Nested table OCR was placed after the outer table.",
+                            code="OCR-NESTED-TABLE-LAYOUT",
+                            location=f"{cell_path} · OCR {img_seq}",
+                        )
+                if primary_ocr_by_image is not None and source is not None:
                     primary_ocr_by_image[source] = ocr_block
-                elif linked:
-                    deferred_ocr.append(ocr_block)
                 else:
-                    separator = "\n\n" if ocr_markdown else "\n"
-                    img_refs[i] = img_refs[i].rstrip("\n") + separator + ocr_block + "\n\n"
+                    deferred_ocr.append(ocr_block)
 
         return img_refs, img_seq
 
@@ -2978,7 +3021,7 @@ class DocxToMarkdownConverter:
         _depth: int = 0,
         table_merge_strategy: str = "fill",
         preserve_formatting: bool = True,
-        paragraph_image_renderer: Callable[[Any], list[str]] | None = None,
+        prepare_paragraph_images: Callable[[Any], None] | None = None,
         image_renderer: Callable[[Any], str] | None = None,
     ) -> str:
         """Extract formatted text from a table cell (``<w:tc>``).
@@ -3006,7 +3049,7 @@ class DocxToMarkdownConverter:
                     para_by_element=para_by_element,
                     _depth=_depth + 1,
                     table_merge_strategy=table_merge_strategy,
-                    paragraph_image_renderer=paragraph_image_renderer,
+                    prepare_paragraph_images=prepare_paragraph_images,
                     image_renderer=image_renderer,
                 )
                 if nested_lines:
@@ -3018,7 +3061,8 @@ class DocxToMarkdownConverter:
                 continue
             para_elem = child
             para = (para_by_element or {}).get(id(para_elem))
-            image_refs = paragraph_image_renderer(para_elem) if paragraph_image_renderer is not None else []
+            if prepare_paragraph_images is not None:
+                prepare_paragraph_images(para_elem)
             _MATH_NS = OMML_NS["m"]
             if (
                 para_elem.find(f".//{{{_MATH_NS}}}oMath") is not None
@@ -3090,7 +3134,6 @@ class DocxToMarkdownConverter:
                 )
                 if text.strip():
                     cell_text_parts.append(text.strip())
-            cell_text_parts.extend(ref.strip() for ref in image_refs if ref.strip())
         # Markdown tables cannot contain literal newlines. Preserve distinct
         # Word paragraphs (and any multi-line nested content) as HTML breaks,
         # matching the readable old-system table-cell contract.
@@ -3107,7 +3150,7 @@ class DocxToMarkdownConverter:
         para_by_element: dict[int, Any] | None = None,
         _depth: int = 0,
         table_merge_strategy: str = "fill",
-        paragraph_image_renderer: Callable[[Any], list[str]] | None = None,
+        prepare_paragraph_images: Callable[[Any], None] | None = None,
         image_renderer: Callable[[Any], str] | None = None,
     ) -> tuple[list[str], int]:
         """Process a ``<w:tbl>`` element into a Markdown table.
@@ -3156,7 +3199,7 @@ class DocxToMarkdownConverter:
                 preserve_formatting=(
                     self._preserve_table_header_formatting if row_index == 0 else self._preserve_formatting
                 ),
-                paragraph_image_renderer=paragraph_image_renderer,
+                prepare_paragraph_images=prepare_paragraph_images,
                 image_renderer=image_renderer,
             ),
             strategy="marker" if use_merge_markers else table_merge_strategy,
@@ -3199,8 +3242,9 @@ class DocxToMarkdownConverter:
         """Render a table while projecting each image into its owning cell."""
         image_count = 0
         deferred_ocr: list[str] = []
+        primary_ocr_by_image: dict[Any, str] = {}
 
-        def _render_paragraph_images(paragraph_element: Any) -> list[str]:
+        def _prepare_paragraph_images(paragraph_element: Any) -> None:
             nonlocal image_count, img_seq
             refs, infos = self._process_images_for_output(
                 paragraph_element,
@@ -3219,19 +3263,15 @@ class DocxToMarkdownConverter:
                         ocr_placement,
                         context,
                         deferred_ocr=deferred_ocr,
+                        primary_ocr_by_image=primary_ocr_by_image,
                         ocr_language=ocr_language,
                         current_locale=current_locale,
                     )
             finally:
                 if not preserve_resources:
                     self._discard_unpreserved_images(infos)
-            remaining_refs: list[str] = []
             for info, reference in zip(infos, refs, strict=True):
-                if _image_is_inside_hyperlink(info):
-                    self._inline_image_refs[info.source_element] = self._inline_image_reference(reference)
-                else:
-                    remaining_refs.append(reference)
-            return remaining_refs
+                self._inline_image_refs[info.source_element] = self._inline_image_reference(reference)
 
         previous_image_refs = self._inline_image_refs
         self._inline_image_refs = {}
@@ -3240,7 +3280,12 @@ class DocxToMarkdownConverter:
                 tbl_element,
                 para_by_element=para_by_element,
                 table_merge_strategy=table_merge_strategy,
-                paragraph_image_renderer=_render_paragraph_images,
+                prepare_paragraph_images=_prepare_paragraph_images,
+                image_renderer=partial(
+                    self._render_inline_images_with_ocr,
+                    primary_ocr_by_image=primary_ocr_by_image,
+                    deferred_ocr=deferred_ocr,
+                ),
             )
         finally:
             self._inline_image_refs = previous_image_refs

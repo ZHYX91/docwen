@@ -208,7 +208,7 @@ class TestImageConverterUtilityConsumption:
         monkeypatch.setattr(
             converter_mod,
             "run_ocr_outcome",
-            lambda _path, **_kwargs: _ocr_success("一、标题：正文内容\n二、说明：补充信息"),
+            lambda _path, **_kwargs: _ocr_success("一、标题：正文内容\n二、说明：补充信息\n[title]: <b> | [link](x)"),
         )
 
         with tempfile.TemporaryDirectory() as staging:
@@ -229,6 +229,7 @@ class TestImageConverterUtilityConsumption:
             # the heading portion as bold inside the blockquote.
             assert "> **一、标题：**" in md_text
             assert "正文内容" in md_text
+            assert r"> **&#91;title&#93;:** &lt;b&gt; \| &#91;link&#93;(x)" in md_text
 
     def test_generate_basic_yaml_frontmatter_consumed_by_converter(self, sample_png_path: Path) -> None:
         """The converter replaces ad-hoc YAML string concatenation with

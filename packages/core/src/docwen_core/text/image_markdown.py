@@ -17,6 +17,7 @@ from docwen_core.detection import detect_content_format
 from docwen_core.export_semantics import MarkdownExportSemantics, format_image_link
 from docwen_core.formats import CATEGORY_IMAGE, get_category, get_media_type
 from docwen_core.markdown_utils import format_md_file_link
+from docwen_core.text.ocr_markdown import escape_ocr_text
 from docwen_core.yaml_tools import generate_basic_yaml_frontmatter
 
 logger = logging.getLogger(__name__)
@@ -252,7 +253,7 @@ def build_image_ocr_sidecar(
     if ocr_blockquote_title:
         ocr_lines.append(f"> **{ocr_blockquote_title}**")
         ocr_lines.append(">")
-    for line in ocr_text.splitlines():
+    for line in escape_ocr_text(ocr_text).splitlines():
         stripped = line.strip()
         if not stripped:
             ocr_lines.append(">")

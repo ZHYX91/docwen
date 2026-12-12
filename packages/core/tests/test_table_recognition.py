@@ -10,6 +10,7 @@ import pytest
 
 from docwen_core.text import table_recognition as tables
 from docwen_core.text.ocr import OcrOutcome, OcrStatus, OcrTextRegion
+from docwen_core.text.ocr_markdown import render_ocr_table
 
 pytestmark = pytest.mark.unit
 
@@ -96,6 +97,7 @@ def test_failed_crop_falls_back_without_discarding_other_table(inference, monkey
     monkeypatch.setattr(slanet, "infer_table_structure", partial)
     result = tables.recognize_table_markdown("mixed.png", _outcome())
     assert result.table_count == 1 and result.message
+    assert result.failed_crops == ((0, 150, 120, 230),)
     assert "Between\n\nName\n\nValue\n\nBeta\n\n20\n\nFootnote" in result.markdown
 
 
@@ -131,13 +133,15 @@ def test_missing_or_corrupt_explicit_model_is_unavailable(tmp_path, payload):
     assert result.markdown == ""
 
 
-@pytest.mark.parametrize("strategy,covered", [("fill", "Value"), ("empty", ""), ("marker", "&lt;")])
+@pytest.mark.parametrize("strategy,covered", [("fill", "Value"), ("empty", ""), ("marker", "<")])
 def test_merged_cells_use_existing_export_strategy(strategy, covered):
-    result = tables._html_table_to_markdown(
+    table = tables._parse_table(
         "<table><tr><td rowspan='2'>Item</td><td colspan='2'>Value</td></tr>"
         "<tr><td>Current</td><td>Previous</td></tr><tr><td>Income</td><td>10</td><td>9</td></tr></table>",
-        merge_strategy=strategy,
+        tuple(range(7)),
     )
+    assert table is not None
+    result = render_ocr_table(table, strategy)
     assert f"| Item | Value | {covered} |" in result
     assert "| Income | 10 | 9 |" in result
 
@@ -150,7 +154,9 @@ def test_html_like_ocr_is_literal_text_not_markup():
         {0: [0], 1: [1], 2: [2], 3: [3]},
         [("Value <alpha>", 1.0), ("literal &lt;tag&gt;", 1.0), ("A|B", 1.0), ("10", 1.0)],
     )
-    result = tables._html_table_to_markdown(raw)
+    table = tables._parse_table(raw, tuple(range(4)))
+    assert table is not None
+    result = render_ocr_table(table, "fill")
     assert "Value &lt;alpha&gt;" in result
     assert "literal &amp;lt;tag&amp;gt;" in result
     assert "A\\|B" in result
@@ -177,7 +183,7 @@ def test_request_option_overrides_frozen_config(configured, requested, expected)
     context = SimpleNamespace(
         request=SimpleNamespace(options=options, config_snapshot={"ocr": {"recognize_tables": configured}})
     )
-    assert tables._request_table_options(context)[0] is expected
+    assert tables.request_table_options(context)[0] is expected
 
 
 def test_context_disable_skips_model_resolution(monkeypatch):
@@ -202,7 +208,7 @@ def test_request_merges_and_cancellation_are_forwarded():
         request=SimpleNamespace(options={"table_merge_strategy": "empty"}, config_snapshot={}),
         cancellation=token.view(),
     )
-    _, strategy, check = tables._request_table_options(context)
+    _, strategy, check = tables.request_table_options(context)
     assert strategy == "empty"
     assert check is not None
     token.cancel()
@@ -234,3 +240,37 @@ def test_ruled_grid_crop_keeps_empty_cells_and_ignores_blank_margin():
         cv2.line(image, (x, 80), (x, 200), (0, 0, 0), 1)
     assert refine_ruled_table_bounds(image, [(15, 25, 475, 202)]) == [(16, 76, 475, 205)]
     assert refine_ruled_table_bounds(np.full_like(image, 255), [(15, 25, 475, 202)]) == [(15, 25, 475, 202)]
+
+
+def test_mixed_ocr_blocks_retain_sources_and_only_grids_create_tables(inference):
+    from dataclasses import replace
+
+    from markdown_it import MarkdownIt
+
+    original = _outcome()
+    payload = r"![x](https://example.org) ![[a|b]] <img> \| *text*"
+    regions = list(original.regions)
+    for index in (0, 2, 5, 7, 10):
+        regions[index] = replace(regions[index], text=payload + "\r\n- item")
+    outcome = replace(original, regions=tuple(regions), text="\n".join(region.text for region in regions))
+    enriched, result = tables.enrich_ocr_table_structure("mixed.png", outcome)
+    assert result.blocks[0] is regions[0] and result.blocks[-1] is regions[10]
+    assert [block.region_indexes for block in result.blocks if isinstance(block, tables.OcrTable)] == [
+        (1, 2, 3, 4),
+        (6, 7, 8, 9),
+    ]
+    markdown = enriched.structured_markdown
+    assert "[[" not in markdown and "<img>" not in markdown
+    rendered = MarkdownIt().enable("table").render(markdown)
+    assert rendered.count("<table>") == 2 and rendered.count("<th>") == 4
+    assert all(tag not in rendered for tag in ("<a ", "<img", "<ul>", "<em>"))
+    assert rendered.count(html.escape(payload, quote=False)) == 5
+    disabled, _ = tables.enrich_ocr_table_structure("mixed.png", enriched, enabled=False)
+    assert not disabled.structured_markdown and disabled.recognized_text == outcome.text
+
+
+def test_merge_markers_are_distinct_from_ocr_literals():
+    table = tables._parse_table("<tr><td colspan='2'>&lt;</td></tr><tr><td>^</td><td>A</td></tr>", (0, 1, 2))
+    assert table
+    assert render_ocr_table(table, "marker") == "| &lt; | < |\n| --- | --- |\n| &#94; | A |"
+    assert render_ocr_table(table, "fill").startswith("| &lt; | &lt; |")

@@ -255,7 +255,7 @@ def test_converter_main_ocr_uses_runtime_injected_localized_fallback(
     assert "> fallback OCR text" in markdown
 
 
-def test_table_images_and_ocr_remain_in_exact_cells_across_nested_content(
+def test_table_images_keep_cells_and_ocr_follows_table_with_nested_cell_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -330,13 +330,18 @@ def test_table_images_and_ocr_remain_in_exact_cells_across_nested_content(
     assert names[0] in left_cell and names[1] in left_cell
     assert names[2] not in left_cell
     assert left_cell.index(names[0]) < left_cell.index("left-after") < left_cell.index(names[1])
-    assert "OCR-left-first" in left_cell and "OCR-left-second" in left_cell
-    assert names[2] in right_cell and "OCR-right" in right_cell
+    assert names[2] in right_cell
     assert names[0] not in right_cell and names[1] not in right_cell
 
     nested_line = next(line for line in table_lines if "nested" in line)
     assert names[3] in nested_line
-    assert "OCR-nested" in nested_line
+    assert all("OCR-" not in line for line in table_lines)
+    tail = markdown.split(nested_line, 1)[1]
+    for index, (cell, text) in enumerate(
+        (("R2C1", "left-first"), ("R2C1", "left-second"), ("R2C2", "right"), ("R3C1 / R1C1", "nested")), 1
+    ):
+        assert f"**{cell} · OCR {index}**\n\n> OCR-{text}" in tail
+        assert markdown.count(f"OCR-{text}") == 1
     assert all(not any(name in line for name in names) for line in markdown.splitlines() if not line.startswith("|"))
 
 
@@ -427,3 +432,94 @@ def test_document_degraded_ocr_outcomes_warn_and_continue_later_images(
     ]
     assert all(location for _level, _message, _code, location in progress.diagnostics)
     assert all("private" not in message for _level, message, _code, _location in progress.diagnostics)
+
+
+@pytest.mark.parametrize("placement", ["main_md", "image_md"])
+@pytest.mark.parametrize("strategy", ["fill", "empty", "marker", None])
+def test_repeated_table_image_ocr_reuses_inference_and_projects_safe_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, placement: str, strategy: str | None
+) -> None:
+    from html import escape
+
+    from markdown_it import MarkdownIt
+    from PIL import Image
+
+    from docwen_core.text import ocr, table_recognition
+
+    recognize_tables = strategy is not None
+    picture = tmp_path / "repeated.png"
+    Image.new("RGB", (4, 4)).save(picture)
+    doc = Document()
+    table = doc.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "Header"
+    for col in range(2):
+        table.cell(1, col).paragraphs[0].add_run().add_picture(str(picture))
+    path = tmp_path / "repeated.docx"
+    doc.save(str(path))
+    config = _request_policy()
+    config["export"]["to_md_ocr_placement_mode"] = placement
+    context = _context(
+        tmp_path,
+        path,
+        request_id="repeat",
+        config=config,
+        options={
+            "to_md_keep_images": False,
+            "to_md_enable_ocr": True,
+            "recognize_tables": recognize_tables,
+            "table_merge_strategy": strategy or "fill",
+        },
+    )
+    calls = []
+    text = "![[secret|alias]] [x](https://example.org) <tag> | A"
+    region = ocr.OcrTextRegion((), text, 0.99)
+
+    def recognize(*args, **kwargs):
+        calls.append("ocr")
+        return ocr.OcrOutcome(ocr.OcrStatus.SUCCESS, text=text + "\r\n1. list\n| --- |")
+
+    def recognize_grid(*args, **kwargs):
+        if not table_recognition.request_table_options(kwargs["context"])[0]:
+            return table_recognition.TableRecognitionOutcome(table_recognition.TableRecognitionStatus.DISABLED)
+        calls.append("grid")
+        grid = table_recognition._parse_table(
+            f"<tr><td>{escape(text)}</td><td colspan='2'>Header</td></tr><tr><td>B</td><td>2</td><td>3</td></tr>",
+            (1, 2, 3, 4, 5),
+        )
+        second = table_recognition._parse_table(
+            "<tr><td>C</td><td>D</td></tr><tr><td>E</td><td>F</td></tr>", (7, 8, 9, 10)
+        )
+        assert grid and second
+        return table_recognition.TableRecognitionOutcome(
+            table_recognition.TableRecognitionStatus.SUCCESS,
+            blocks=(region, grid, region, second),
+            message="Partial failure",
+            failed_crops=((10, 20, 30, 40),),
+            merge_strategy=table_recognition.request_table_options(kwargs["context"])[1],
+        )
+
+    monkeypatch.setattr(ocr, "run_ocr_outcome", recognize)
+    monkeypatch.setattr(table_recognition, "recognize_table_markdown", recognize_grid)
+    result = DocumentPlugin().convert(context)
+    primary = _markdown_from_result(result)
+    assert calls == (["ocr", "grid"] if recognize_tables else ["ocr"])
+    sidecars = [
+        Path(item.staging_path).read_text(encoding="utf-8") for item in result.artifacts if item.metadata.get("ocr")
+    ]
+    if placement == "image_md":
+        assert len(sidecars) == 2 and "secret" not in primary
+        bodies = sidecars
+    else:
+        assert not sidecars
+        assert primary.index("Header") < primary.index("R2C1 · OCR 1") < primary.index("R2C2 · OCR 2")
+        bodies = [primary.split("R2C1 · OCR 1", 1)[1]]
+    for body in bodies:
+        assert "[[" not in body and "<tag>" not in body
+        rendered = MarkdownIt().enable("table").render(body)
+        count = 2 if placement == "main_md" else 1
+        if strategy:
+            covered = {"fill": "Header", "empty": "", "marker": "<"}[strategy]
+            assert body.count(f"| Header | {covered} |") == count
+        assert rendered.count("<table>") == (2 * count if recognize_tables else 0)
+        assert rendered.count(escape(text)) == count * (3 if recognize_tables else 1)
+        assert "<a " not in rendered and "<ol>" not in rendered
