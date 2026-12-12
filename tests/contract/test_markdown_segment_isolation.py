@@ -182,7 +182,7 @@ def test_real_segment_navigation_and_notes(tmp_path):
     ]
     assert len(set(bookmarks)) == len(bookmarks) == 2
     assert anchors == [bookmarks[0]] * 3 + [bookmarks[1]] * 3
-    assert "MD2DOCX-NAVIGATION-UNRESOLVED" in [item.code for item in diagnostics]
+    assert "docwen.markdown.navigation.unresolved" in [item.code for item in diagnostics]
     assert "Missing Block" in "".join(p.text for p in doc.paragraphs)
     markdown = _read(path)
     for text in ("[^1]: foot-alpha", "[^2]: foot-beta", "[^endnote:1]: end-alpha", "[^endnote:2]: end-beta"):
@@ -241,3 +241,22 @@ def test_same_title_has_distinct_navigation_with_or_without_semantic_ids(tmp_pat
     if suffixes[0]:
         markdown = _read(path)
         assert markdown.index("^one") < markdown.index("^two")
+
+
+def test_same_link_in_separate_segments_reports_only_unresolved_occurrences(tmp_path):
+    md = "[same](#one)"
+    wiki = "[[#one|same]]"
+    before = "# One\r\n\r\n" + md + " " + wiki
+    after = "\ufeff---\r\ntitle: Second\r\n---\r\n> - 😀 \\* `" + md + "` [other](https://example.org) "
+    repeated = md + " " + wiki + " " + md
+    second = after + repeated
+    diagnostics = _write(tmp_path / "links.docx", before, second)
+    source = _source(before, second)
+    warnings = [d for d in diagnostics if d.code == "docwen.markdown.navigation.unresolved"]
+    cursor = len(before) + 2 + len(after)
+    assert len(warnings) == 3
+    for warning, token in zip(warnings, [md, wiki, md], strict=True):
+        assert warning.source == source.source
+        assert warning.range is not None and warning.range.start == cursor
+        assert source.text[cursor : warning.range.end] == token
+        cursor += len(token) + 1

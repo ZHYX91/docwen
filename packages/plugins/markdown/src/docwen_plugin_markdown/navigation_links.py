@@ -17,6 +17,8 @@ from docwen_core.export_semantics import LinkRuntimeConfig
 from docwen_core.links import encode_markdown_angle_destination, markdown_heading_ranges, markdown_source_owners
 from docwen_core.links.resource_occurrences import wiki_embed_uses_authored_heading
 from docwen_core.markdown_extensions import MarkdownExtensions
+from docwen_core.markdown_projection import MarkdownProjection
+from docwen_core.models.semantic_document import SemanticGeneratedSource, SemanticMarkdownSource
 from docwen_core.text.heading_numbering import WORD_JOINER
 from docwen_plugin_markdown.mistune_extensions import create_extended_markdown
 from docwen_plugin_markdown.renderer_inlines import extract_text_content, plain_link_label
@@ -63,7 +65,9 @@ class DocxNavigationLinks:
         self._external_source: dict[str, str] = {}
         self.hints: dict[str, str] = {}
         self.targets: dict[tuple[str, str], str] = {}
-        self.unresolved_count = 0
+        self.projection: MarkdownProjection | None = None
+        self.origins: dict[str, SemanticMarkdownSource | SemanticGeneratedSource] = {}
+        self.unresolved: dict[str, SemanticMarkdownSource | None] = {}
         self._segment = ""
         self._explicit_counts: Counter[tuple[str, str]] = Counter()
         self.nodes: dict[int, tuple[str, str]] = {}
@@ -81,7 +85,9 @@ class DocxNavigationLinks:
                 node["_docwen_navigation_segment"] = self._segment
             self.end_segment(node.get("children", []))
 
-    def mark_heading_ids(self, source: str, extensions: MarkdownExtensions) -> str:
+    def mark_heading_ids(
+        self, source: str, extensions: MarkdownExtensions, *, projection: MarkdownProjection | None = None
+    ) -> str:
         """Mint private tokens from authored ATX headings before link processing."""
         if "{#" not in source:
             return source
@@ -116,9 +122,12 @@ class DocxNavigationLinks:
             self._heading_markers[marker] = (match.group(1), match.group())
             self._explicit_counts[self._segment, match.group(1)] += 1
             chunks.extend((source[cursor:start], " ", marker))
+            if projection:
+                projection.edit(start, heading.text_end, " " + marker)
             cursor = heading.text_end
         chunks.append(source[cursor:])
-        return "".join(chunks)
+        result = "".join(chunks)
+        return projection.finish(result) if projection else result
 
     def attach_heading_ids(self, nodes: list[dict[str, Any]]) -> None:
         """Consume declarations on ATX nodes and recover literal text elsewhere."""
@@ -155,21 +164,43 @@ class DocxNavigationLinks:
         visit(nodes)
 
     def issue(self, label: str, target: str, original: str, syntax: str) -> str:
+        origin = self.projection.current_link if self.projection else None
         if not target.startswith("#"):
             destination = encode_markdown_angle_destination(target)
-            if syntax != "markdown" or "![" not in original:
+            if not origin and (syntax != "markdown" or "![" not in original):
                 return f"[{label}](<{destination}>)"
             # Carry the wrapper through image materialization without modifying its URL.
             token = f"{self.prefix}source{len(self._external_source)}"
+            if origin:
+                self.origins[token] = origin
             self._external_source[token] = original
             return f'[{label}](<{destination}> "{token}")'
         mode = self.config.wiki_hyperlink_fallback if syntax == "wiki" else self.config.markdown_hyperlink_fallback
         visible = plain_link_label(label)
         fallback = target if mode == "extract_address" else visible if mode == "extract_text" else original
         token = self.prefix + str(len(self.links))
+        if origin:
+            self.origins[token] = origin
         self.links[token] = _NavigationLink(self._segment, unquote(target[1:]), mode, fallback, original)
         self.hints[token] = target
         return f"[{label}](<{token}>)"
+
+    def attach_sources(self, nodes: list[dict[str, Any]]) -> None:
+        """Recover occurrence identity before freezing, including links inside notes."""
+        for node in nodes:
+            if node.get("type") == "link":
+                attrs = node.get("attrs", {})
+                source = self.origins.get(attrs.get("url")) or self.origins.get(attrs.get("title"))
+                if source:
+                    node["_markdown_source"] = source
+                    title = attrs.get("title")
+                    if title in self._external_source and "![" not in self._external_source[title]:
+                        attrs.pop("title")
+            self.attach_sources(node.get("children", []))
+
+    @property
+    def unresolved_count(self) -> int:
+        return len(self.unresolved)
 
     def unique_headings(self, nodes: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
         """Use the same ambiguity and explicit-ID rules during planning and binding."""
@@ -259,5 +290,6 @@ class DocxNavigationLinks:
             return None
         anchor = self.targets.get((entry.segment, entry.fragment))
         if anchor is None:
-            self.unresolved_count += 1
+            origin = self.origins.get(target)
+            self.unresolved[target] = origin if isinstance(origin, SemanticMarkdownSource) else None
         return NavigationResolution(anchor, entry.fallback_mode, entry.fallback_text)

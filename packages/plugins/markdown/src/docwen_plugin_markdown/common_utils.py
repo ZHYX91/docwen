@@ -17,6 +17,7 @@ from typing import Any
 
 from docwen_core.links import markdown_heading_ranges, restore_table_safe_breaks
 from docwen_core.markdown_extensions import MarkdownExtensions
+from docwen_core.markdown_projection import MarkdownProjection
 from docwen_core.models.file_inspection import FILE_INSPECTION_METADATA_KEY, DetectionMethod
 from docwen_core.models.request import ConversionRequest
 from docwen_core.text.heading_numbering import (
@@ -90,6 +91,7 @@ def remove_md_numbering(
     rules: Any = (),
     extended_headings: bool = False,
     structural_tables: bool = False,
+    projection: MarkdownProjection | None = None,
     removed_prefix_marker: Callable[[str], str] | None = None,
 ) -> str:
     """Remove heading numbering patterns from Markdown headings."""
@@ -101,15 +103,20 @@ def remove_md_numbering(
         result.append(content[cursor : heading.text_start])
         original = content[heading.text_start : heading.text_end]
         prefix, cleaned = strip_heading_prefix(original, rules=rules)
+        marker = ""
         if prefix:
             title = cleaned.lstrip(" \t")
             if title and removed_prefix_marker is not None:
-                result.append(removed_prefix_marker(prefix + cleaned[: len(cleaned) - len(title)]))
+                marker = removed_prefix_marker(prefix + cleaned[: len(cleaned) - len(title)])
+                result.append(marker)
             cleaned = title
+        if projection:
+            projection.edit(heading.text_start, heading.text_end - len(cleaned), marker)
         result.append(cleaned)
         cursor = heading.text_end
     result.append(content[cursor:])
-    return "".join(result)
+    output = "".join(result)
+    return projection.finish(output) if projection else output
 
 
 def add_md_numbering(
@@ -120,6 +127,7 @@ def add_md_numbering(
     extended_headings: bool = False,
     structural_tables: bool = False,
     added_prefixes: list[str] | None = None,
+    projection: MarkdownProjection | None = None,
     prefix_marker: Callable[[str, str], str] | None = None,
 ) -> str:
     """Add heading numbering using one exact configured scheme.
@@ -149,6 +157,7 @@ def add_md_numbering(
         structural_tables=structural_tables,
         added_prefixes=added_prefixes,
         prefix_marker=prefix_marker,
+        projection=projection,
     )
 
 
@@ -159,6 +168,7 @@ def _apply_numbering(
     extended_headings: bool = False,
     structural_tables: bool = False,
     added_prefixes: list[str] | None = None,
+    projection: MarkdownProjection | None = None,
     prefix_marker: Callable[[str, str], str] | None = None,
 ) -> str:
     """Apply a ``HeadingFormatter`` to all heading lines in Markdown content.
@@ -177,14 +187,17 @@ def _apply_numbering(
         prefix = formatted[: len(formatted) - len(heading_text)] if heading_text else formatted
         if added_prefixes is not None:
             added_prefixes.append(prefix)
-        if formatted and heading.requires_separator:
-            result.append(" ")
+        inserted = " " if formatted and heading.requires_separator else ""
         if prefix_marker is not None and prefix:
-            result.append(prefix_marker(prefix, heading_text))
+            inserted += prefix_marker(prefix, heading_text)
+        result.append(inserted)
+        if projection:
+            projection.edit(heading.text_start, heading.text_start, inserted + prefix)
         result.append(formatted)
         cursor = heading.text_end
     result.append(content[cursor:])
-    return "".join(result)
+    output = "".join(result)
+    return projection.finish(output) if projection else output
 
 
 # ── MD → Spreadsheet helpers ──────────────────────────────────────────

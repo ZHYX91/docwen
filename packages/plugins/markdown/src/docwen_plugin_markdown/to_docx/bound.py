@@ -27,6 +27,7 @@ from docwen_core.markdown_analysis import (
     SourceSegment,
     validate_bindings,
 )
+from docwen_core.markdown_projection import MarkdownProjection
 from docwen_core.models.file_ref import FileRef
 from docwen_core.models.result import DiagnosticRange
 from docwen_core.models.semantic_document import SemanticMarkdownSource
@@ -125,6 +126,7 @@ class BoundMarkdown:
         links: LinkRuntimeConfig,
         *,
         cleanup_rules: HeadingCleanupRules | None,
+        projection: MarkdownProjection | None = None,
     ) -> str:
         from docwen_plugin_markdown.to_docx.analysis import segment_edits
         from docwen_plugin_markdown.to_docx.segments import shielded_range
@@ -152,6 +154,8 @@ class BoundMarkdown:
             while edit is not None and edit.start < stop:
                 if edit.start < cursor or edit.end > stop:
                     raise MarkdownAnalysisError("bound_source_changed")
+                if projection:
+                    projection.edit(edit.start, edit.end, edit.replacement)
                 pieces.extend((text[cursor : edit.start], edit.replacement))
                 if edit.warning:
                     # The warning belongs to the original snapshot, not the shielded projection.
@@ -216,9 +220,12 @@ class BoundMarkdown:
                 )
             emit_until(span.start)
             pieces.append(replacement)
+            if projection:
+                projection.edit(span.start, span.end, replacement)
             cursor = span.end
         emit_until(len(text))
-        return "".join(pieces)
+        result = "".join(pieces)
+        return projection.finish(result) if projection else result
 
     def field_links(self, value: str, issue: Callable[[str, str], str]) -> str:
         def emit(match: re.Match[str]) -> str:

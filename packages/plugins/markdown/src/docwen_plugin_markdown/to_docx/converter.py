@@ -34,6 +34,7 @@ from docwen_core.links import (
 )
 from docwen_core.links.missing_references import missing_image_references
 from docwen_core.markdown_extensions import MarkdownExtensions, resolve_markdown_extensions
+from docwen_core.markdown_projection import MarkdownProjection
 from docwen_core.models.artifact import (
     ARTIFACT_KIND_PRIMARY,
     ArtifactManifest,
@@ -43,6 +44,8 @@ from docwen_core.models.result import (
     ConversionErrorInfo,
     ConversionMetrics,
     ConversionResult,
+    DiagnosticRange,
+    DiagnosticSource,
 )
 from docwen_core.models.semantic_document import (
     SemanticBibliographyFragment,
@@ -648,6 +651,7 @@ def _prepare_source_body(
     *,
     render_body: bool,
     declared_inputs: bool,
+    projection: MarkdownProjection | None = None,
     navigation_links: DocxNavigationLinks | None = None,
     cancellation_check: Callable[[], None],
 ) -> tuple[dict[str, Any], str, DocxNavigationLinks]:
@@ -659,9 +663,15 @@ def _prepare_source_body(
     navigation_links = navigation_links or DocxNavigationLinks(
         link_config, allow_implicit=declared_inputs or "![[" not in md_body
     )
+    if projection:
+        projection.edit(0, len(source) - len(render_source), "")
+        projection.finish(render_source)
     if render_body and not extensions.captions_references:
         body_start = len(render_source) - len(md_body)
-        md_body = navigation_links.mark_heading_ids(render_source, extensions)[body_start:]
+        md_body = navigation_links.mark_heading_ids(render_source, extensions, projection=projection)[body_start:]
+    if projection:
+        projection.edit(0, len(projection.text) - len(md_body), "")
+        projection.finish(md_body)
     return yaml_dict, md_body, navigation_links
 
 
@@ -771,11 +781,26 @@ def _parse_segments(
         cancellable.check()
         segment = bound.source.segments[index] if bound else None
         semantic_v3_plan = plans[index] if plans else None
+        projection = None
+        if semantic_v3_plan and render_body:
+            base = segment.range.start if segment else 0
+            original = authored_content[base : segment.range.end] if segment else authored_content
+            identity = semantic_v3_plan.analysis.projection["source"]
+            projection = MarkdownProjection(original, identity["input_id"], identity["sha256"], base)
+            previous = 0
+            for start, end, delta in semantic_v3_plan.edits:
+                projection.edit(start, end, semantic_v3_plan.shielded_source[start + previous : end + delta])
+                previous = delta
+            projection.finish(semantic_v3_plan.shielded_source)
         if segment and bound:
             assert navigation_links is not None
             navigation_links.begin_segment(segment.id)
             content = bound.project(
-                segment, semantic_v3_plan, link_config, cleanup_rules=cleanup_rules if remove_numbering else None
+                segment,
+                semantic_v3_plan,
+                link_config,
+                projection=projection,
+                cleanup_rules=cleanup_rules if remove_numbering else None,
             )
         else:
             assert semantic_v3_plan is not None
@@ -803,6 +828,7 @@ def _parse_segments(
                 extended_headings=extensions.extended_headings,
                 structural_tables=extensions.structural_tables,
                 removed_prefix_marker=numbering_provenance.mark_removed,
+                projection=projection,
             )
         if render_body and add_num and numbering_text:
             content = add_md_numbering(
@@ -812,6 +838,7 @@ def _parse_segments(
                 extended_headings=extensions.extended_headings,
                 structural_tables=extensions.structural_tables,
                 prefix_marker=numbering_provenance.mark,
+                projection=projection,
             )
         segment_yaml, md_body, navigation_links = _prepare_source_body(
             content,
@@ -820,6 +847,7 @@ def _parse_segments(
             render_body=render_body,
             declared_inputs=declared_resource_resolver is not None,
             navigation_links=navigation_links,
+            projection=projection,
             cancellation_check=cancellable.check,
         )
         if not index:
@@ -839,9 +867,11 @@ def _parse_segments(
         image_scope = secrets.token_urlsafe(24)
         image_sources: dict[str, tuple[str, str]] = {}
         cancellable.check()
+        navigation_links.projection = projection
         md_body = process_markdown_links(
             link_source,
             resource_source_path,
+            projection=projection,
             include_front_matter=False,
             link_config=link_config,
             target_format="docx",
@@ -864,6 +894,7 @@ def _parse_segments(
             ),
         )
         cancellable.check()
+        navigation_links.projection = None
         origins = (
             {key: bound.origins[original] for key, (original, _) in image_sources.items() if original in bound.origins}
             if bound
@@ -911,6 +942,7 @@ def _parse_segments(
         raw_ast = parse_markdown_text(
             md_body, auto_link_bare_url=False, extensions=extensions, consume_initial_bom=False
         )
+        navigation_links.attach_sources(raw_ast)
         restore_authored_image_nodes(raw_ast, image_sources, origins=origins)
         unanchored_number_comments += annotate_numbering_prefixes(
             raw_ast,
@@ -1641,7 +1673,20 @@ class MdToDocxConverter:
                                     range=request.range,
                                 )
                             )
-            if navigation_links.unresolved_count:
+            for origin in sorted(
+                (item for item in navigation_links.unresolved.values() if item), key=lambda item: item.start
+            ):
+                diagnostics.append(
+                    ConversionDiagnostic(
+                        level="warning",
+                        code="docwen.markdown.navigation.unresolved",
+                        message="Internal link could not be resolved and was rendered as text.",
+                        evidence_schema=DIAGNOSTIC_EVIDENCE_SCHEMA,
+                        source=DiagnosticSource(origin.input_id, origin.sha256),
+                        range=DiagnosticRange(origin.start, origin.end),
+                    )
+                )
+            if None in navigation_links.unresolved.values():
                 diagnostics.append(
                     ConversionDiagnostic(
                         level="warning",

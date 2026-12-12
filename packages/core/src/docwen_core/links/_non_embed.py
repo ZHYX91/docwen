@@ -53,6 +53,8 @@ from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.links._resolver import resolve_file_path
 from docwen_core.links._wiki import match_wiki_embed, match_wiki_link
 from docwen_core.markdown_math import DISPLAY_MATH_START, display_math_closer, match_formula
+from docwen_core.markdown_projection import MarkdownProjection, Run
+from docwen_core.models.semantic_document import SemanticMarkdownSource
 from docwen_core.yaml_tools import yaml_front_matter_end
 
 logger = logging.getLogger(__name__)
@@ -625,6 +627,7 @@ def _map_visible_markdown(
     text: str,
     transform: Callable[[str], str],
     *,
+    projection: MarkdownProjection | None = None,
     protect_bare_urls: bool = True,
     protect_source_comments: bool = False,
     include_front_matter: bool = True,
@@ -643,7 +646,9 @@ def _map_visible_markdown(
     active_tokens: set[str] = set()
     nonce = secrets.token_hex(16)
 
-    def mask(value: str, *, comment: bool = False, container_prefix: str = "") -> str:
+    captured: dict[str, tuple[str, str, int, tuple[Run, ...]]] = {}
+
+    def mask(value: str, offset: int, *, comment: bool = False, container_prefix: str = "") -> str:
         index = len(protected)
         # Comment tokens are re-scanned by the block lexer. They must not
         # introduce HTML block authority over adjacent authored lines.
@@ -661,6 +666,9 @@ def _map_visible_markdown(
         # footnote grammar owns a 1..4-space continuation even when a following
         # tab makes that physical line look like four-column indented code.
         placeholder = leading + token + line_endings
+        if projection:
+            captured[token] = (placeholder, value, len(leading), tuple(projection.slice(offset, offset + len(value))))
+            projection.edit(offset, offset + len(value), placeholder)
         protected[placeholder] = value
         active_tokens.add(token)
         return placeholder
@@ -682,10 +690,12 @@ def _map_visible_markdown(
             check_cancelled()
             if owner.kind == "comment":
                 comment_parts.append(text[cursor : owner.start])
-                comment_parts.append(mask(text[owner.start : owner.end], comment=True))
+                comment_parts.append(mask(text[owner.start : owner.end], owner.start, comment=True))
                 cursor = owner.end
         comment_parts.append(text[cursor:])
         comment_masked = "".join(comment_parts)
+        if projection:
+            projection.finish(comment_masked)
     check_cancelled()
     reference_definitions: dict[str, MarkdownReferenceDefinition] = {}
     source_prefixes: dict[int, int] = {}
@@ -696,26 +706,39 @@ def _map_visible_markdown(
         references=reference_definitions,
         source_prefixes=source_prefixes,
     )
+    if projection:
+        for key, definition in reference_definitions.items():
+            origin = projection.origin(definition.start, definition.end)
+            if isinstance(origin, SemanticMarkdownSource):
+                projection.definitions.setdefault(key, (origin.start, origin.end))
     block_parts: list[str] = []
     block_offset = 0
     for segment, is_protected in block_segments:
         prefix_length = source_prefixes.get(block_offset, 0)
-        block_parts.append(mask(segment, container_prefix=segment[:prefix_length]) if is_protected else segment)
+        block_parts.append(
+            mask(segment, block_offset, container_prefix=segment[:prefix_length]) if is_protected else segment
+        )
         block_offset += len(segment)
     block_masked = "".join(block_parts)
+    if projection:
+        projection.finish(block_masked)
     check_cancelled()
     reference_token = _ACTIVE_REFERENCE_LABELS.set(frozenset(reference_definitions))
     definitions_token = _ACTIVE_REFERENCE_DEFINITIONS.set(reference_definitions)
     try:
-        inline_masked = "".join(
-            mask(segment) if is_protected else segment
-            for segment, is_protected in split_markdown_inline_segments(
-                block_masked,
-                protect_bare_urls=protect_bare_urls,
-                structural_tables=structural_tables,
-                extended_headings=extended_headings,
-            )
-        )
+        offset = 0
+        inline_parts = []
+        for segment, is_protected in split_markdown_inline_segments(
+            block_masked,
+            protect_bare_urls=protect_bare_urls,
+            structural_tables=structural_tables,
+            extended_headings=extended_headings,
+        ):
+            inline_parts.append(mask(segment, offset) if is_protected else segment)
+            offset += len(segment)
+        inline_masked = "".join(inline_parts)
+        if projection:
+            projection.finish(inline_masked)
         check_cancelled()
         context_token = _ACTIVE_PROTECTED_TOKENS.set(frozenset(active_tokens))
         source_token = _ACTIVE_REFERENCE_IMAGE_SOURCE.set(
@@ -731,6 +754,33 @@ def _map_visible_markdown(
     finally:
         _ACTIVE_REFERENCE_DEFINITIONS.reset(definitions_token)
         _ACTIVE_REFERENCE_LABELS.reset(reference_token)
+    if projection:
+        projection.finish(result)
+        # Tokens are request-private. Unwrap each of the three nested mask
+        # layers in one scan, recovering the exact slices captured on entry.
+        if not captured:
+            return result
+        pattern = re.compile(r"[<\ue000]DOCWEN-VISIBLE-" + nonce + r"-[0-9]+[>\ue001]")
+        for _ in range(3):
+            cursor = 0
+            output = []
+            for marker in pattern.finditer(result):
+                check_cancelled()
+                entry = captured.get(marker.group())
+                if entry is None:
+                    continue
+                placeholder, original, lead, runs = entry
+                start = marker.start() - lead
+                if start < cursor or not result.startswith(placeholder, start):
+                    continue
+                output.extend((result[cursor:start], original))
+                cursor = start + len(placeholder)
+                projection.edit(start, cursor, original, runs=runs)
+            if not output:
+                break
+            output.append(result[cursor:])
+            result = projection.finish("".join(output))
+        return result
     for placeholder, original in reversed(protected.items()):
         check_cancelled()
         result = result.replace(placeholder, original)
@@ -742,7 +792,9 @@ def _replace_markdown_links(
     segment: str,
     replacer: Callable[[str, str, str], str | None],
     *,
+    projection: MarkdownProjection | None = None,
     resource_references: bool = False,
+    image_prefix: str | None = None,
     table_safe: bool = False,
     cancellation_check: Callable[[], None] | None = None,
 ) -> str:
@@ -766,11 +818,13 @@ def _replace_markdown_links(
 
         construct = parse_inline_link(segment, index, image=False)
         if construct is None and resource_references:
-            construct = parse_resource_label_reference(segment, index)
+            construct = parse_resource_label_reference(segment, index, image_prefix=image_prefix)
         if construct is None:
             index += 1
             continue
         original = segment[index : construct.end]
+        if projection:
+            projection.current_link = projection.origin(index, construct.end, construct.reference_label)
         replacement = replacer(construct.label, construct.target, original)
         in_table = table_safe and _is_table_context(segment, index)
         if replacement is None and in_table:
@@ -780,6 +834,8 @@ def _replace_markdown_links(
                 replacement = escape_unescaped_pipes(replacement)
             parts.append(segment[cursor:index])
             parts.append(replacement)
+            if projection:
+                projection.project_link(index, construct.end, replacement, index + 1, construct.label)
             cursor = construct.end
         index = construct.end
 
@@ -915,9 +971,11 @@ def _process_non_embed_links(
     markdown_hyperlink_fallback: str = "extract_text",
     hyperlink_renderer: Callable[[str, str], str] | None = None,
     hyperlink_projection: Callable[[str, str, str, str], str] | None = None,
+    projection: MarkdownProjection | None = None,
     authored_markdown_link: Callable[[str], str] | None = None,
     declared_wiki_link: Callable[[str, str], str | None] | None = None,
     resource_references: bool = False,
+    image_prefix: str | None = None,
     protect_source_comments: bool = False,
     structural_tables: bool = False,
     extended_headings: bool = False,
@@ -1153,11 +1211,19 @@ def _process_non_embed_links(
                 index = match.end()
                 continue
             parts.append(segment[cursor:index])
+            if projection:
+                projection.current_link = projection.origin(index, match.end())
             replacement = _replace_wiki(match)
             if literal_projection is not None and replacement not in issued_links:
                 replacement = literal_projection(replacement)
             if table_safe and _is_table_context(segment, index):
                 replacement = escape_unescaped_pipes(replacement)
+            if projection:
+                group = 2 if match.group(2) else 1
+                raw = match.group(group)
+                projection.project_link(
+                    index, match.end(), replacement, match.start(group) + len(raw) - len(raw.lstrip()), raw.strip()
+                )
             parts.append(replacement)
             index = match.end()
             cursor = index
@@ -1187,10 +1253,14 @@ def _process_non_embed_links(
             result = _replace_markdown_links(
                 result,
                 lambda display, target, original: project_markdown(display, target, original),
+                projection=projection,
                 resource_references=resource_references,
+                image_prefix=image_prefix,
                 table_safe=table_safe,
                 cancellation_check=cancellation_check,
             )
+        if projection:
+            projection.finish(result)
         if wiki_mode in ("keep", "extract_text", "extract_address", "remove", "resolve", "hyperlink"):
             result = _replace_wiki_links(result)
         return result
@@ -1198,6 +1268,7 @@ def _process_non_embed_links(
     result = _map_visible_markdown(
         text,
         _process_visible,
+        projection=projection,
         protect_source_comments=protect_source_comments,
         structural_tables=structural_tables,
         extended_headings=extended_headings,

@@ -143,3 +143,33 @@ def test_anchor_handle_is_word_only():
     (link,) = [node for node in content.index.nodes if isinstance(node, SemanticLink)]
     assert (link.kind, link.target) == ("anchor", "#title")
     assert content.word_blocks()[0]["children"][0]["attrs"]["url"] == "docwen-navigation:unique"
+
+
+def test_link_origins_survive_masks_repeated_urls_and_declared_aliases(tmp_path, monkeypatch):
+    from docwen_plugin_markdown.renderer import MdToDocxRenderer
+
+    original = MdToDocxRenderer.render_content
+    captured = []
+
+    def record(self, content):
+        captured.extend(node.source for node in content.index.nodes if isinstance(node, SemanticLink))
+        return original(self, content)
+
+    monkeypatch.setattr(MdToDocxRenderer, "render_content", record)
+    outer = "[![x](a.png)][r]"
+    wiki = "[[Other|名]]"
+    normal = "[x](https://example.org)"
+    parts = [
+        "😀 `" + normal + "` " + outer + " " + wiki + " " + normal + "\r\n\r\n[r]: https://example.org",
+        "> - " + normal,
+    ]
+    source = "\n\n".join(parts)
+    Image.new("RGB", (3, 3), "red").save(tmp_path / "a.png")
+    result = _convert(tmp_path, _template(), parts, [{"input_id": "a.png"}, {"href": "https://example.org"}])
+    assert result.success, result.error
+    assert all(
+        isinstance(s, SemanticMarkdownSource) and s.sha256 == sha256(source.encode()).hexdigest() for s in captured
+    ), repr(captured)
+    assert [source[s.start : s.end] for s in captured] == [outer, wiki, normal, normal]
+    assert source[captured[0].definition_start : captured[0].definition_end] == "[r]: https://example.org"
+    assert captured[-1].start == len(source) - len(normal)

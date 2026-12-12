@@ -34,6 +34,7 @@ from docwen_core.links._non_embed import (
 )
 from docwen_core.links._patterns import RESOURCELESS_IMAGE_CARRIER
 from docwen_core.links._wiki import match_wiki_embed, match_wiki_link, wiki_embed_is_image
+from docwen_core.markdown_projection import MarkdownProjection
 from docwen_core.yaml_tools import yaml_front_matter_end
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,7 @@ def _replace_markdown_images(
     on_missing_embed: Callable[[], None] | None = None,
     cancellation_check: Callable[[], None] | None = None,
     image_projection: Callable[[str, str], str] | None = None,
+    projection: MarkdownProjection | None = None,
     heading_labels_only: bool = False,
 ) -> str:
     """Apply the image policy to inline and defined reference occurrences."""
@@ -161,6 +163,8 @@ def _replace_markdown_images(
             replacement = escape_unescaped_pipes(replacement)
         parts.append(segment[cursor:index])
         parts.append(replacement)
+        if projection:
+            projection.edit(index, construct.end, replacement)
         cursor = construct.end
 
     parts.append(segment[cursor:])
@@ -196,7 +200,9 @@ def _wiki_construct_end(text: str, start: int) -> int | None:
     return None if close == -1 else close + 2
 
 
-def _auto_link_bare_urls_in_segment(segment: str, cancellation_check: Callable[[], None] | None = None) -> str:
+def _auto_link_bare_urls_in_segment(
+    segment: str, cancellation_check: Callable[[], None] | None = None, projection: MarkdownProjection | None = None
+) -> str:
     """Turn safe bare HTTP(S) URLs into explicit Markdown links."""
     parts: list[str] = []
     cursor = 0
@@ -231,6 +237,9 @@ def _auto_link_bare_urls_in_segment(segment: str, cancellation_check: Callable[[
         trailing = segment[url_end:end]
         parts.append(segment[cursor:index])
         parts.append(f"<{url}>{trailing}")
+        if projection:
+            projection.edit(index, index, "<")
+            projection.edit(url_end, url_end, ">")
         cursor = end
         index = end
 
@@ -352,6 +361,7 @@ def process_markdown_links(
     image_scope: str | None = None,
     image_sources: dict[str, tuple[str, str]] | None = None,
     image_originals: Mapping[str, str] | None = None,
+    projection: MarkdownProjection | None = None,
     heading_labels_only: bool = False,
     include_front_matter: bool = True,
     _visited_files: set[str] | None = None,
@@ -493,7 +503,7 @@ def process_markdown_links(
             expanded = _make_table_safe(expanded)
         return _protect_expansion(expanded)
 
-    def _resolve_embeds(segment: str) -> str:
+    def _resolve_embeds(segment: str, base: int = 0) -> str:
         if "![[" not in segment:
             return segment
         parts: list[str] = []
@@ -516,7 +526,7 @@ def process_markdown_links(
                 # The label is visible, the URL and title are metadata.
                 label_start = index + 1
                 label_end = label_start + len(construct.label)
-                parts.extend((segment[cursor:label_start], _resolve_embeds(construct.label)))
+                parts.extend((segment[cursor:label_start], _resolve_embeds(construct.label, base + label_start)))
                 cursor = label_end
                 index = construct.end
                 continue
@@ -571,6 +581,8 @@ def process_markdown_links(
                 replacement = project_image(original, replacement)
             if in_table:
                 replacement = escape_unescaped_pipes(replacement)
+            if projection:
+                projection.edit(base + index, base + match.end(), replacement)
             parts.append(replacement)
             index = match.end()
             cursor = index
@@ -581,7 +593,8 @@ def process_markdown_links(
     if resolved_auto_link and normalized_target == "docx":
         initial_text = _map_visible_markdown(
             initial_text,
-            lambda segment: _auto_link_bare_urls_in_segment(segment, cancellation_check),
+            lambda segment: _auto_link_bare_urls_in_segment(segment, cancellation_check, projection),
+            projection=projection,
             protect_bare_urls=False,
             structural_tables=structural_tables,
             extended_headings=extended_headings,
@@ -593,6 +606,7 @@ def process_markdown_links(
     result = _map_visible_markdown(
         initial_text,
         _resolve_embeds,
+        projection=projection,
         structural_tables=structural_tables,
         extended_headings=extended_headings,
         include_front_matter=False,
@@ -603,6 +617,7 @@ def process_markdown_links(
         result,
         lambda segment: _replace_markdown_images(
             segment,
+            projection=projection,
             mode=str(resolved_markdown_image_mode),
             declared_image=declared_image,
             target_format=normalized_target,
@@ -617,6 +632,7 @@ def process_markdown_links(
             image_projection=project_image if retain_image_source else None,
             heading_labels_only=heading_labels_only,
         ),
+        projection=projection,
         include_front_matter=False,
         protect_source_comments=protect_source_comments,
         structural_tables=structural_tables,
@@ -625,6 +641,7 @@ def process_markdown_links(
     )
     result = _process_non_embed_links(
         result,
+        projection=projection,
         source_file_path=resolved_source,
         local_lookup_allowed=local_lookup_allowed,
         literal_projection=literal_projection,
@@ -632,6 +649,7 @@ def process_markdown_links(
         hyperlink_projection=hyperlink_projection,
         authored_markdown_link=authored_link if image_aliases else None,
         resource_references=image_originals is not None,
+        image_prefix=image_alias_prefix if image_aliases else None,
         wiki_mode=resolved_wiki_mode,
         wiki_hyperlink_fallback=link_config.wiki_hyperlink_fallback,
         markdown_hyperlink_fallback=link_config.markdown_hyperlink_fallback,
