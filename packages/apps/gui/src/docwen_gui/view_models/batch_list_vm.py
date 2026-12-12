@@ -240,6 +240,7 @@ class BatchListViewModel(QObject):
         self._sort_key: str = "custom"
         self._sort_ascending: bool = True
         self._custom_order_by_category: dict[str, list[str]] = {cat: [] for cat in CATEGORY_ORDER}
+        self._mtime_order_by_category: dict[str, tuple[str, ...]] = {}
         self._suspended: bool = False
 
     # ── Properties ─────────────────────────────────────────────────────
@@ -361,6 +362,7 @@ class BatchListViewModel(QObject):
                 source_location_available=bool(info.get("source_location_available", True)),
             )
             self._entries[key] = (display_category, entry)
+            self._mtime_order_by_category.pop(display_category, None)
             added.append(normalized)
 
         added_keys = [path_key(path) for path in added]
@@ -397,6 +399,8 @@ class BatchListViewModel(QObject):
         entry.metadata = dict(ref.metadata)
         entry.size_bytes = ref.size_bytes
         self._entries[normalized] = (category, entry)
+        self._mtime_order_by_category.pop(old_category, None)
+        self._mtime_order_by_category.pop(category, None)
         if old_category != category:
             old_order = self._custom_order_by_category[old_category]
             if normalized in old_order:
@@ -467,7 +471,8 @@ class BatchListViewModel(QObject):
         for path in file_paths:
             key = path_key(path)
             if key in self._entries and self.can_remove_file(path):
-                _, entry = self._entries.pop(key)
+                category, entry = self._entries.pop(key)
+                self._mtime_order_by_category.pop(category, None)
                 keys.add(key)
                 removed.append(entry.file_path)
         if not removed:
@@ -485,6 +490,7 @@ class BatchListViewModel(QObject):
         if any(not self.can_remove_file(entry.file_path) for _, entry in self._entries.values()):
             return
         self._entries.clear()
+        self._mtime_order_by_category.clear()
         self._custom_order_by_category = {cat: [] for cat in CATEGORY_ORDER}
         self._sort_key = "custom"
         self._sort_ascending = True
@@ -508,6 +514,8 @@ class BatchListViewModel(QObject):
 
     def project_category(self, category: str) -> tuple[list[BatchFileEntry], int]:
         """Read a filtered view in execution order without exposing mutable order storage."""
+        # External timestamp changes take effect only when the view is rebuilt.
+        self._mtime_order_by_category.pop(category, None)
         ordered = self._get_ordered_keys_for_category(category)
         entries = (self._entries[key][1] for key in ordered)
         return [entry for entry in entries if self.entry_matches_filter(entry)], len(ordered)
@@ -695,6 +703,7 @@ class BatchListViewModel(QObject):
                 self._custom_order_by_category[cat] = self._get_ordered_keys_for_category(cat)
         self._sort_key = sort_key
         self._sort_ascending = ascending
+        self._mtime_order_by_category.clear()
         self.sort_changed.emit(sort_key, ascending)
 
     def get_sort_state(self) -> tuple[str, bool]:
@@ -703,6 +712,8 @@ class BatchListViewModel(QObject):
 
     def _get_ordered_keys_for_category(self, category: str) -> list[str]:
         """Get internal path keys for a category, ordered by current sort state."""
+        if self._sort_key == "mtime" and category in self._mtime_order_by_category:
+            return list(self._mtime_order_by_category[category])
         # Gather entries for this category
         entries_in_cat: list[tuple[str, BatchFileEntry]] = [
             (path, entry) for path, (cat, entry) in self._entries.items() if cat == category
@@ -726,7 +737,11 @@ class BatchListViewModel(QObject):
             key=lambda pair: _sort_value(pair[1], self._sort_key),
             reverse=not self._sort_ascending,
         )
-        return [path for path, _entry in entries_in_cat]
+        ordered = [path for path, _entry in entries_in_cat]
+        if self._sort_key == "mtime":
+            # Keep all rows, including those hidden by the current status filter.
+            self._mtime_order_by_category[category] = tuple(ordered)
+        return ordered
 
     def reorder_manual(self, category: str, ordered_paths: list[str]) -> None:
         """Record a manual reorder (from drag or Ctrl+Up/Down)."""
