@@ -89,6 +89,19 @@ jobs:
             --metadata-output "$env:RUNNER_TEMP/msix-output/DocWen-windows-x64.msix.json" `
             --packaging-commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve failed msix publication for diagnosis
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: failed-msix-publication-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/msix-output/.docwen-msix-publish-*/publication.json
+            ${{ runner.temp }}/msix-output/.docwen-msix-publish-*/*.msix
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: warn
+          overwrite: false
+          retention-days: 7
       - name: Upload the independently identified Store candidate
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

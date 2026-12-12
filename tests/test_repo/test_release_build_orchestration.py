@@ -387,6 +387,27 @@ def test_release_workflow_connects_tag_build_publication_and_independent_readbac
                 assert len(action.rsplit("@", 1)[1]) == 40
 
 
+@pytest.mark.parametrize(
+    ("file", "platform", "root", "suffix"),
+    [("msix", "msix", "${{ runner.temp }}/msix-output", "msix"), ("release", "macos", "build", "tar.gz")],
+)
+def test_failed_publications_preserve_only_diagnostic_inputs(file: str, platform: str, root: str, suffix: str) -> None:
+    workflow = yaml.load(Path(f".github/workflows/{file}.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    [step] = [
+        step
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("with", {}).get("name", "").startswith(f"failed-{platform}-publication-")
+    ]
+    assert step["if"] == "failure()"
+    assert step["uses"].startswith("actions/upload-artifact@")
+    options = step["with"]
+    assert options["include-hidden-files"] == "true"
+    assert options["overwrite"] == "false"
+    folder = f"{root}/.docwen-{platform}-publish-*/"
+    assert options["path"].splitlines() == [folder + "publication.json", folder + "*." + suffix]
+
+
 def test_release_workflow_publishes_supported_windows_and_ubuntu_assets() -> None:
     workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
     packaging = Path("docs/packaging.md").read_text(encoding="utf-8")

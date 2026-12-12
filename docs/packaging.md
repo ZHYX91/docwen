@@ -54,6 +54,10 @@ Windows 工作流先按生产回执核对 `DocWen-windows-x64.zip`，再解压�
 
 ## Release gates / 发布门禁
 
+Before the offline Windows production build, run `uv sync --frozen --extra dev` and `uv run --frozen --no-sync python scripts/build/build.py --prime-models <new-directory>` with network access. Set `DOCWEN_TABLE_LAYOUT_MODEL` and `DOCWEN_RAPIDTABLE_MODEL` to the absolute paths of `rapidtable/layout_table.onnx` and `rapidtable/slanet-plus.onnx` under that directory. The offline build checks both digests again and stops if either model is missing or changed. Repackaging an accepted portable ZIP as MSIX requires no model download.
+
+Windows 离线生产构建前，先联网执行上述两条命令，使用新目录准备模型，并将两个环境变量分别指向该目录下对应模型的绝对路径。离线构建再次核对两份摘要，缺失或不符时停止。用已验收的便携 ZIP 制作 MSIX 无需重新下载模型。
+
 The Linux production build runs once in the digest-pinned Ubuntu 24.04 container declared in the release workflow and produces both archives. `scripts/release/install_linux_build_dependencies.sh` installs system dependencies from one dated Ubuntu archive snapshot and ignores other package repositories. Update the container digest and archive snapshot deliberately, then repeat the build and both extracted-package checks. The host runner's preinstalled libraries are not production build inputs.
 
 Linux 生产构建在发布工作流声明的固定摘要 Ubuntu 24.04 容器内执行一次，生成两个压缩包。`scripts/release/install_linux_build_dependencies.sh` 从固定日期的 Ubuntu 仓库快照安装系统依赖，并忽略其他软件源。更新容器摘要或仓库快照后，必须重新执行构建及两个压缩包的解压后验证；宿主 runner 预装的库不作为生产构建输入。
@@ -346,13 +350,17 @@ Each records the verified document digest. The receipt also identifies the softw
 
 ### Final package publication recovery / 最终包提交恢复
 
-MSIX package bytes are copied into an owned staging directory on the destination filesystem and checked against the already built package before exclusive publication. Requested metadata, including the packaging commit, is part of the same completion boundary. The build lease cannot complete or remove its work before that receipt is committed. macOS similarly verifies both copied archives before exposing them and records the candidate as completed only after both archives and the requested report exist with their expected identities. These steps reuse existing builds; publication faults do not request a rebuild.
+MSIX package bytes are copied into an owned staging directory on the destination filesystem and checked against the already built package before exclusive publication. Requested metadata, including the packaging commit, is part of the same completion boundary. The build lease cannot complete or remove its work before that receipt is committed. macOS similarly verifies both copied archives before exposing them and records the candidate as completed only after both archives and the requested report exist with their expected identities. Local recovery can reuse verified bytes while the original owned workspace and its records are intact.
 
-MSIX 在目标文件系统的带租约暂存目录中复制已构建包，核对字节数与摘要后排他提交。所请求的元数据及 packaging commit 属于同一完成边界；回执尚未提交时，构建租约不得先记成功或清理工作目录。macOS 同样先核对两份复制归档，再公开文件，并在两份归档与报告均具备预期身份后才记候选完成。提交故障复用现有构建，不要求重建。
+MSIX 在目标文件系统的带租约暂存目录中复制已构建包，核对字节数与摘要后排他提交。所请求的元数据及 packaging commit 属于同一完成边界；回执尚未提交时，构建租约不得先记成功或清理工作目录。macOS 同样先核对两份复制归档，再公开文件，并在两份归档与报告均具备预期身份后才记候选完成。本地提交故障时，若原工作目录、所有权及记录均完整，可复用核验过的构建。
 
 Partial copies remain owned staging files and never occupy a final package name. A later receipt/report failure can leave complete final artifacts; the retained publication record identifies those exact destination paths, byte counts, hashes and intended receipt content. Failure remains a failed gate. Existing unknown outputs are not overwritten; recovery must reconcile the retained identities rather than blindly retry into occupied names. Source-level filesystem fault injection does not establish Windows SDK, native macOS signing, Store or Gatekeeper acceptance.
 
 部分复制仅留在有主暂存区，不占最终包名。后续回执／报告失败可能留下完整最终文件；保留的提交记录给出精确目标、字节数、摘要和预期回执内容，门禁仍为失败。未知已有输出不覆盖；恢复必须核对留存身份，不能盲目向已占名称重试。源码级文件系统故障注入不代表 Windows SDK、macOS 原生签名、Store 或 Gatekeeper 已验收。
+
+On a hosted runner, a failed publication step attempts to save the staging record and package copies for seven days under `failed-msix-publication-<run>-<attempt>` or `failed-macos-publication-<run>-<attempt>`. For diagnosis, verify the run, commit and artifact digest, then compare each file's name, length and SHA-256 with `publication.json`. A copy may be partial. Never promote this evidence or recreate a success receipt from it. If the runner is lost or the original workspace cannot be reconciled, start a new packaging attempt and repeat acceptance for the new candidate. MSIX can still consume the same verified portable ZIP.
+
+托管作业在提交失败后尝试将暂存记录与包副本单独保留七天。排查时先核对作业、提交和制品摘要，再按 `publication.json` 逐份核对文件名、长度和 SHA-256。副本可能不完整，仅用于排查，禁止直接发布或据此补写成功回执。运行器丢失或原工作目录无法核实时，需要重新打包并验收新候选。MSIX 仍可使用同一份已核验的便携 ZIP。
 
 The optional successful-warning smoke selects the activity record by the conversion's operation ID and source path. It checks the exact raw warning among that record's warnings, and compares the displayed full details with the record's input, output, request summary and local details projection. An identical warning in another operation cannot satisfy this gate. This check is enabled only by the explicit successful-warning smoke or a nonempty expected-warning setting; it is not a default product rejection.
 
