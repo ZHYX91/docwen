@@ -515,3 +515,25 @@ def test_run_alias_cannot_select_another_terminal_lease(tmp_path, monkeypatch, a
         _close_fixture(workspace, requested)
     assert (other / "summary.log").read_bytes() == b"passed\n"
     assert not list((workspace / "acceptance").glob("*.json"))
+
+
+def test_drive_root_relative_evidence_cannot_name_a_sibling_run(tmp_path, monkeypatch):
+    workspace = _workspace(tmp_path)
+    run = _leased_run(workspace, state="completed-success")
+    sibling = _leased_run(workspace, state="completed-success", name="another-run")
+    log = sibling / "summary.log"
+    rooted = "\\" + "\\".join(log.parts[1:])
+    monkeypatch.setattr(workspace_cleanup, "create_plan", lambda **kw: pytest.fail("unexpected cleanup"))
+    with pytest.raises(acceptance_closeout.AcceptanceCloseoutError, match="evidence_path_outside_run"):
+        acceptance_closeout.close_run(
+            workspace_root=workspace,
+            run_root=run,
+            candidate_id="sibling",
+            gate="test",
+            subject_name="candidate.zip",
+            subject_sha256="0" * 64,
+            subject_bytes=0,
+            evidence_files=(rooted,),
+        )
+    assert run.exists() and log.is_file()
+    assert not list((workspace / "acceptance").iterdir())

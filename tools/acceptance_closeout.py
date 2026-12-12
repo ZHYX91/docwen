@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 if __package__ in {None, ""}:
@@ -174,7 +174,7 @@ def _bind_run(
     if not os.path.samestat(root, run.lstat()):
         raise AcceptanceCloseoutError("closeout_root_changed")
     for path, expected in inputs.items():
-        if _read_input(path, boundary=boundary, evidence=path != marker)[1] != expected:
+        if _read_input(path, boundary=boundary if path == marker else run, evidence=path != marker)[1] != expected:
             raise AcceptanceCloseoutError(f"closeout_input_changed:{path}")
     return identity
 
@@ -237,11 +237,16 @@ def close_run(
     inputs = {marker: marker_identity}
     for relative in evidence_files:
         path = run / relative
-        if Path(relative).is_absolute() or Path(relative).drive or ".." in Path(relative).parts or ":" in relative:
+        if (
+            PureWindowsPath(relative).anchor
+            or ".." in PureWindowsPath(relative).parts
+            or ":" in relative
+            or run not in path.parents
+        ):
             raise AcceptanceCloseoutError("evidence_path_outside_run")
         if any(part.casefold().startswith(".env") for part in Path(relative).parts):
             raise AcceptanceCloseoutError("credential_evidence_forbidden")
-        content, observed = _read_input(path, boundary=boundary, evidence=True)
+        content, observed = _read_input(path, boundary=run, evidence=True)
         if inputs.setdefault(path, observed) != observed:
             raise AcceptanceCloseoutError("closeout_input_changed")
         evidence.append({"path": relative, "bytes": len(content), "text": content.decode("utf-8")})
