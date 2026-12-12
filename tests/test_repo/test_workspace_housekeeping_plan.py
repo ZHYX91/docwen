@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from tools import process_identity, qa, workspace_cleanup, workspace_root
+from tools import process_identity, workspace_cleanup, workspace_root
 
 pytestmark = pytest.mark.unit
 
@@ -301,7 +301,7 @@ def test_leased_runtime_treats_nested_lease_named_fixtures_as_payload(tmp_path: 
     assert [lease["path"] for lease in plan["entries"][0]["identity"]["leases"]] == [workspace_cleanup.LEASE_NAME]
 
 
-def test_qa_uses_shared_retention_policy_and_removes_its_saved_plan(tmp_path: Path) -> None:
+def test_explicit_plan_applies_retention_only_to_eligible_runs(tmp_path: Path) -> None:
     _, workspace = _workspace(tmp_path)
     now = datetime.now(UTC)
     success = workspace / "temp" / "success"
@@ -317,14 +317,17 @@ def test_qa_uses_shared_retention_policy_and_removes_its_saved_plan(tmp_path: Pa
             kind="qa-failure",
         )
 
-    qa._cleanup_expired_workspace_temps(workspace)
+    plan = workspace_cleanup.create_plan(workspace_root=workspace)
+    assert {Path(entry["path"]) for entry in plan["entries"]} == {success, failures[2]}
+    saved = workspace_cleanup.save_plan(plan, workspace / "diagnostics" / "retention.json")
+    workspace_cleanup.apply_saved_plan(saved, workspace_root=workspace)
 
     assert not success.exists()
     assert manual.is_dir()
     assert failures[0].is_dir()
     assert failures[1].is_dir()
     assert not failures[2].exists()
-    records = list((workspace / "diagnostics").glob("qa-housekeeping-*.json"))
+    records = list((workspace / "diagnostics").glob("*.progress.json"))
     assert len(records) == 1 and records[0].name.endswith(".progress.json")
     progress = json.loads(records[0].read_text(encoding="utf-8"))
     assert progress["pending"] is None

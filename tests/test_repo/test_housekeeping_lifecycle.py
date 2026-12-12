@@ -7,21 +7,20 @@ from pathlib import Path
 
 import pytest
 from scripts.release.publication_contract import CHECKSUM_NAME, package_names
-from tools import qa, recycle, run_lease, workspace_cleanup
+from tools import recycle, run_lease, workspace_cleanup
 from tools.workspace_root import initialize_workspace
 
 pytestmark = pytest.mark.unit
 
 
-def test_unknown_leases_are_reported_even_without_cleanup_entries(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_unknown_leases_are_reported_even_without_cleanup_entries(tmp_path: Path) -> None:
     workspace = tmp_path / ".workspace"
     root = workspace / "temp" / "legacy"
     root.mkdir(parents=True)
     (root / workspace_cleanup.LEASE_NAME).write_text(json.dumps({"schemaVersion": 1, "owner": "codex"}))
-    qa._cleanup_expired_workspace_temps(workspace)
-    assert "foreign_owner" in capsys.readouterr().err
+    plan = workspace_cleanup.create_plan(workspace_root=workspace)
+    assert not plan["entries"]
+    assert any("foreign_owner" in item["reason"] for item in plan["observations"]["skipped"])
     assert root.exists()
 
 

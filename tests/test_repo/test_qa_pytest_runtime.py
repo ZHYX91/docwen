@@ -7,7 +7,7 @@ import stat
 from pathlib import Path
 
 import pytest
-from tools import qa, workspace_root
+from tools import qa, workspace_cleanup, workspace_root
 
 pytestmark = pytest.mark.unit
 
@@ -408,7 +408,7 @@ def test_qa_marks_an_interrupted_owned_runtime_and_keeps_it_inside_workspace(
     assert lease["state"] == "retained-interrupted"
 
 
-def test_qa_start_removes_an_expired_dead_owner_workspace_runtime(
+def test_qa_start_does_not_scan_or_remove_other_runs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -429,13 +429,18 @@ def test_qa_start_removes_an_expired_dead_owner_workspace_runtime(
         ),
         encoding="utf-8",
     )
+    marker = expired / qa.PYTEST_RUNTIME_LEASE
+    before = marker.read_bytes()
+    plan = workspace_cleanup.create_plan(workspace_root=workspace)
+    assert [Path(entry["path"]) for entry in plan["entries"]] == [expired]
+    monkeypatch.setattr(workspace_cleanup, "create_plan", lambda **_: pytest.fail("unrelated run scan"))
     monkeypatch.setenv(qa.WORKSPACE_ROOT_ENV, str(workspace))
     monkeypatch.delenv(qa.PYTEST_RUNTIME_ROOT_ENV, raising=False)
     monkeypatch.setattr(qa, "_scan_private_symbol_usage", lambda _repo: 0)
     monkeypatch.setattr(qa, "_run", lambda _command, *, env=None: 0)
 
     assert qa.main(["--skip-ruff", "--skip-pyright"]) == 0
-    assert not expired.exists()
+    assert marker.read_bytes() == before
 
 
 def test_qa_refuses_to_own_a_preexisting_explicit_root(tmp_path: Path) -> None:
