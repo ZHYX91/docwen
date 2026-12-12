@@ -630,12 +630,7 @@ class BatchEntryItemWidget(QWidget):
             self.reset_button.hide()
             self._secondary_action_visibility["reset"] = False
 
-        # Remove button - always present but conditionally visible
-        self._set_button(
-            self.remove_button,
-            _t("components.file_drop.batch_list.action_remove"),
-            True,
-        )
+        self.remove_button.setText(_t("components.file_drop.batch_list.action_remove"))
         self._secondary_action_visibility["remove"] = True
 
     @staticmethod
@@ -1055,6 +1050,7 @@ class BatchList(QWidget):
         vm.files_removed.connect(self._on_files_removed)
         vm.files_cleared.connect(self._on_files_cleared)
         vm.status_changed.connect(self._on_status_changed)
+        vm.input_reservations_changed.connect(self._refresh_remove_button)
         vm.filter_changed.connect(self._on_filter_changed)
         vm.sort_changed.connect(self._on_sort_changed)
         vm.category_order_changed.connect(self._apply_sort_for_category)
@@ -1290,8 +1286,14 @@ class BatchList(QWidget):
                     self._details._status_badge_pulse.stop()
                     self._details._finish_pulse()
             self._details._apply_entry(entry)
+        self._refresh_remove_button()
         self._details.set_sequence_number(row + 1)
         self._details.set_interaction_state(selected=True, current=True)
+
+    def _refresh_remove_button(self) -> None:
+        # A terminal row can still be owned until its worker has drained.
+        if self._details is not None:
+            self._details.remove_button.setEnabled(self._vm.can_remove_file(self._details._entry.file_path))
 
     def _activate_entry(self, index: QModelIndex) -> None:
         if index != self._tabs[self._vm.current_category].currentIndex() or not self._details:

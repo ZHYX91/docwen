@@ -189,6 +189,8 @@ class BatchListViewModel(QObject):
     files_removed = Signal(list)
     """Emitted after all removed paths are absent from the projection."""
 
+    input_reservations_changed = Signal()
+
     files_cleared = Signal()
     """Emitted when all files are cleared."""
 
@@ -228,6 +230,8 @@ class BatchListViewModel(QObject):
     ) -> None:
         super().__init__(parent)
         self._main_vm = main_vm
+        if main_vm is not None:
+            main_vm.input_reservations_changed.connect(self.input_reservations_changed)
         self._pending_status: dict[str, bool] | None = None
         self._entries: dict[str, tuple[str, BatchFileEntry]] = {}
         """Map file_path -> (category, BatchFileEntry)."""

@@ -122,6 +122,42 @@ def test_inspector_rebinds_keyboard_actions_and_rejects_detached_buttons(batch, 
     assert len(widget.findChildren(BatchEntryItemWidget)) == 1
 
 
+def test_inspector_tracks_input_ownership_across_selection_and_worker_drain(qtbot):
+    main = MainWindowViewModel()
+    main.set_mode("batch")
+    vm = BatchListViewModel(main_vm=main)
+    widget = BatchList(view_model=vm)
+    qtbot.addWidget(widget)
+    paths = ["/projection/a.md", "/projection/b.md"]
+    _add_synthetic(vm, paths)
+    listing = widget._tabs["text"]
+    listing.setCurrentIndex(listing.model().index(0, 0))
+    button = widget._details.remove_button
+    assert button.isEnabled()
+
+    main.reserve_execution_inputs("first", (paths[0],))
+    assert not button.isEnabled()
+    vm.set_file_status(paths[0], "processing")
+    button.click()
+    qtbot.keyClick(listing, Qt.Key.Key_Delete)
+    assert vm.entry_count == 2
+    listing.setCurrentIndex(listing.model().index(1, 0))
+    assert button.isEnabled()
+    listing.setCurrentIndex(listing.model().index(0, 0))
+    assert not button.isEnabled()
+
+    vm.set_file_status(paths[0], "failed", error_message="failed")
+    assert widget._details.primary_action_button.isEnabled()
+    assert not button.isEnabled()
+    main.reserve_execution_inputs("second", (paths[0],))
+    main.release_execution_inputs("first")
+    assert not button.isEnabled()
+    main.release_execution_inputs("second")
+    assert button.isEnabled()
+    button.click()
+    assert vm.get_files() == [paths[1]]
+
+
 def test_reserved_inputs_block_group_removal_and_one_commit_updates_both_models(qtbot, tmp_path):
     from docwen_core.detection import inspect_file
 

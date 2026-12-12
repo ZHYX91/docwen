@@ -109,6 +109,9 @@ class MainWindowViewModel(QObject):
     files_changed = Signal(list)
     """Emitted when the file list changes (payload: list[FileRef])."""
 
+    input_reservations_changed = Signal()
+    """An execution gained or released ownership of its inputs."""
+
     files_cleared = Signal()
     """Emitted when all files are removed."""
 
@@ -501,9 +504,11 @@ class MainWindowViewModel(QObject):
         """Keep admitted inputs until the owning worker has fully finished."""
         self.cancel_inspection()
         self._reserved_inputs[operation_id] = frozenset(path_key(path) for path in paths)
+        self.input_reservations_changed.emit()
 
     def release_execution_inputs(self, operation_id: str) -> None:
-        self._reserved_inputs.pop(operation_id, None)
+        if self._reserved_inputs.pop(operation_id, None) is not None:
+            self.input_reservations_changed.emit()
 
     def can_remove_file(self, file_path: str) -> bool:
         return all(path_key(file_path) not in paths for paths in self._reserved_inputs.values())
