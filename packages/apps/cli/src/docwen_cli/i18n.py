@@ -160,25 +160,9 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
     # Config reset messages are duplicated here intentionally.  Locale TOML
     # files provide the full 12-locale catalogue; this table is the documented
     # zh/en fallback when the runtime package or locale directory is missing.
-    "cli.messages.cancelled": {
-        "zh_CN": "操作已取消",
-        "en_US": "Operation cancelled",
-    },
     "cli.messages.invalid_tab": {
         "zh_CN": "未知设置选项卡：{tab}",
         "en_US": "Unknown settings tab: {tab}",
-    },
-    "cli.messages.confirm_required": {
-        "zh_CN": "JSON 模式下重置设置需要 --yes",
-        "en_US": "JSON mode requires --yes to reset settings",
-    },
-    "settings.reset.tab_confirm_message": {
-        "zh_CN": "确定要将「{tab_name}」选项卡的设置还原为默认值吗？此操作不可撤销。",
-        "en_US": 'Reset all settings in "{tab_name}" tab to defaults? This cannot be undone.',
-    },
-    "settings.reset.all_confirm_message": {
-        "zh_CN": "确定要将所有设置还原为默认值吗？（词库数据不受影响）此操作不可撤销。",
-        "en_US": "Reset all settings to defaults? (Dictionary data is not affected.) This cannot be undone.",
     },
     "settings.reset.success": {
         "zh_CN": "所有设置已还原为默认值",
@@ -567,6 +551,62 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
     "cli.help.doctor_output_dir": {
         "zh_CN": "检查所选输出目录能否安全保存文件",
         "en_US": "Check whether the selected output folder supports safe saving",
+    },
+    "cli.messages.single_dry_run": {
+        "zh_CN": "--dry-run 当前仅支持单文件请求。",
+        "en_US": "--dry-run requires one input file.",
+    },
+    "cli.messages.need_input": {
+        "zh_CN": "合并前必须通过所有输入文件的检查。",
+        "en_US": "All inputs must pass validation before merging.",
+    },
+    "cli.messages.merge_route": {
+        "zh_CN": "输入文件无法使用同一合并方式。",
+        "en_US": "The inputs have no common merge route.",
+    },
+    "cli.messages.scheme_requires_add": {
+        "zh_CN": "--scheme 仅适用于 --operation add。",
+        "en_US": "--scheme is only valid with --operation add.",
+    },
+    "cli.messages.md_dir": {
+        "zh_CN": "Markdown 转换请使用 --output-dir。",
+        "en_US": "Use --output-dir for Markdown conversions.",
+    },
+    "cli.messages.missing_parent": {
+        "zh_CN": "输出父目录不存在",
+        "en_US": "Output parent directory does not exist",
+    },
+    "cli.messages.multiple_inputs": {
+        "zh_CN": "多个输入文件请指定输出目录。",
+        "en_US": "Use an output directory for multiple inputs.",
+    },
+    "cli.messages.in_place": {
+        "zh_CN": "原地修改编号须明确指定一个 Markdown 文件。",
+        "en_US": "In-place numbering requires one explicit Markdown file.",
+    },
+    "cli.messages.replace_input": {
+        "zh_CN": "输出文件不能覆盖输入文件。",
+        "en_US": "Output must not replace an input file.",
+    },
+    "cli.messages.exists": {
+        "zh_CN": "输出目标已存在",
+        "en_US": "Output target already exists",
+    },
+    "cli.messages.not_writable": {
+        "zh_CN": "目录不可写",
+        "en_US": "Cannot write to directory",
+    },
+    "cli.messages.directory_file": {
+        "zh_CN": "输出目录指向了文件",
+        "en_US": "Output directory is a file",
+    },
+    "cli.messages.collision": {
+        "zh_CN": "多个输入文件将写入同一目标。",
+        "en_US": "Multiple inputs share one output target.",
+    },
+    "cli.messages.batch_exists": {
+        "zh_CN": "部分批处理输出目标已存在。",
+        "en_US": "One or more batch output targets already exist.",
     },
     "common.error": {
         "zh_CN": "错误",

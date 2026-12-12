@@ -200,7 +200,9 @@ def execute_convert(
         return _print_invalid_input(
             action,
             args,
-            "Aggregate operations require every requested input to be admitted.",
+            "Aggregate operations require every requested input to be admitted."
+            if getattr(args, "json", False)
+            else cli_t("cli.messages.need_input"),
             details={"invalid_inputs": [{"path": file_path, "reason": reason} for file_path, reason in invalid_files]},
         )
 
@@ -307,7 +309,9 @@ def execute_convert(
             return _print_invalid_input(
                 action,
                 args,
-                "--dry-run 当前仅支持单文件请求",
+                "--dry-run 当前仅支持单文件请求"
+                if getattr(args, "json", False)
+                else cli_t("cli.messages.single_dry_run"),
                 input_file=valid_files[0] if valid_files else "",
             )
         try:
@@ -801,7 +805,9 @@ def _execute_aggregate(
         return _print_invalid_input(
             action,
             args,
-            "Aggregate inputs do not resolve to one canonical runtime route.",
+            "Aggregate inputs do not resolve to one canonical runtime route."
+            if getattr(args, "json", False)
+            else cli_t("cli.messages.merge_route"),
         )
     request_action, request_target = route.action_name, route.target
 

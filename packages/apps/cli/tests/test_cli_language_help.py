@@ -168,3 +168,18 @@ def test_localized_gui_failure_keeps_json_protocol(capsys):
     output = capsys.readouterr()
     assert not output.err
     assert json.loads(output.out)["error"]["code"] == "capability_unavailable"
+
+
+def test_destination_preflight_translates_only_human_output(tmp_path, capsys):
+    import json
+
+    output = tmp_path / "existing.docx"
+    output.write_bytes(b"original")
+    argv = ["convert", str(tmp_path / "example.md"), "--to", "docx", "--output", str(output), "--lang", "fr_FR"]
+    assert main(argv) != 0
+    assert "La destination existe déjà" in capsys.readouterr().err
+    assert main([*argv, "--json"]) != 0
+    failure = json.loads(capsys.readouterr().out)["error"]
+    assert failure["code"] == "output_exists"
+    assert "Output target already exists" in failure["message"]
+    assert output.read_bytes() == b"original"
