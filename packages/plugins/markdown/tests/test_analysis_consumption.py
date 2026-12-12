@@ -296,3 +296,30 @@ def test_combined_references_never_cross_segments(tmp_path):
         assert {archive.read(n) for n in archive.namelist() if n.startswith("word/media/")} == {
             (tmp_path / k).read_bytes() for k in ("red.png", "blue.png")
         }
+
+
+@pytest.mark.parametrize("title", ["", 'title: ""\n', 'title: "Named"\n'])
+def test_bound_alias_title_uses_authored_text_not_resource_handles(tmp_path, title):
+    from zipfile import ZipFile
+
+    from docx.oxml.ns import qn
+
+    slots = "{{title}} and {{aliases}}"
+    source = "---\n" + title + 'aliases: ["[[Go]]"]\n---\nHello'
+    template = _template(slots, slots)
+    assert [item.target for item in _analyze(template, source).requests] == ["Go"]
+    target = "https://example.org/r1"
+    result = _convert(tmp_path, template, [source], [{"href": target}])
+    assert result.success, result.error
+    path = result.artifacts[0].staging_path
+    doc = Document(path)
+    expected = "Named" if "Named" in title else "[[Go]]"
+    for paragraph in (doc.paragraphs[0], doc.sections[0].header.paragraphs[0]):
+        assert paragraph.text == expected + " and Go"
+        (link,) = paragraph._p.iter(qn("w:hyperlink"))
+        assert paragraph.part.rels[str(link.attrib[qn("r:id")])].target_ref == target
+    assert doc.core_properties.title == expected
+    with ZipFile(path) as archive:
+        for name in archive.namelist():
+            if name.endswith((".xml", ".rels")):
+                assert not re.search(rb"DW[0-9a-f]{40}R[0-9]+Z", archive.read(name)), name

@@ -30,7 +30,7 @@ from docwen_core.markdown_analysis import (
 from docwen_core.models.file_ref import FileRef
 from docwen_core.models.result import DiagnosticRange
 from docwen_core.models.semantic_document import SemanticMarkdownSource
-from docwen_core.yaml_tools import yaml_front_matter_end
+from docwen_core.yaml_tools import read_front_matter
 
 if TYPE_CHECKING:
     from docwen_plugin_markdown.runtime_semantics_v3 import RuntimeSemanticsV3Plan
@@ -108,6 +108,7 @@ class BoundMarkdown:
             inline_budget=InlineImageBudget(),
         )
         self.prefix = "DW" + secrets.token_hex(20) + "R"
+        self.authored_fields: dict[str, object] = {}
         self.fields: dict[str, tuple[str, str]] = {}
         self.images: dict[str, str] = {}
         self.links: dict[str, str] = {}
@@ -122,7 +123,10 @@ class BoundMarkdown:
 
         source = self.source.text[segment.range.start : segment.range.end]
         text = plan.shielded_source if plan else source
-        front_end = yaml_front_matter_end(source)
+        front = read_front_matter(source)
+        front_end = front.end if front else 0
+        if front and segment == self.source.segments[0]:
+            self.authored_fields = front.properties()
 
         edits = iter(segment_edits(text, self.analysis.extensions, links, self.check) if plan else ())
         edit = next(edits, None)

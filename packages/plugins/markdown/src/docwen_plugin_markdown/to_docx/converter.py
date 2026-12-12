@@ -1272,7 +1272,10 @@ class MdToDocxConverter:
                 )
             except BibliographyConversionError as exc:
                 return _bibliography_failure(task_id, t_start, exc)
-            template_yaml = fill_title(yaml_dict, placeholder_map, context.request.source_stem)
+            # Generated fields and metadata must never inherit a binding handle
+            # from a selected alias. Use the same original values as analysis.
+            authored = bound.authored_fields if bound else yaml_dict
+            template_yaml = fill_title(authored, placeholder_map, context.request.source_stem)
             if bound:
                 navigation_links.begin_segment(bound.source.segments[0].id)
             yaml_links = YamlLinkProjection(
@@ -1283,14 +1286,13 @@ class MdToDocxConverter:
                 bound_links=bound.field_links if bound else None,
             )
             for key in placeholder_map:
-                if key in template_yaml and (
-                    not bound
-                    or (
-                        key in yaml_dict
-                        and yaml_dict[key] == template_yaml[key]
-                        and key not in BODY_PLACEHOLDER_ALIASES
-                    )
-                ):
+                if key not in template_yaml:
+                    continue
+                if bound:
+                    if key in BODY_PLACEHOLDER_ALIASES or key not in authored or authored[key] != template_yaml[key]:
+                        continue
+                    template_yaml[key] = yaml_links.project(yaml_dict[key])
+                else:
                     template_yaml[key] = yaml_links.project(template_yaml[key])
             if bound:
                 bound.verify()
