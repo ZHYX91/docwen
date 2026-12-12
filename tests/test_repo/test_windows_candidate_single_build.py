@@ -15,9 +15,18 @@ pytestmark = pytest.mark.contract
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("gui_bytes", [b"first source version", b"changed source version"])
+@pytest.mark.parametrize(
+    "gui_bytes,cleanup_failure",
+    [
+        (b"first source version", None),
+        (b"changed source version", None),
+        (b"completed payload", "marker-removed"),
+        (b"completed payload", "marker-replaced"),
+        (b"completed payload", "marker-intact"),
+    ],
+)
 def test_candidate_records_one_build_without_precomputed_output_hashes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gui_bytes: bytes
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gui_bytes: bytes, cleanup_failure: str | None
 ) -> None:
     repo = tmp_path / "repo"
     manifest_path = repo / "release" / "windows-production-manifest.v1.json"
@@ -95,7 +104,47 @@ def test_candidate_records_one_build_without_precomputed_output_hashes(
         ]
     )
 
-    result = production.build(args)
+    if cleanup_failure is None:
+        result = production.build(args)
+        assert not work.exists()
+        assert not (output / production.PRODUCTION_OUTPUT_LEASE).exists()
+    else:
+        marker = work / production.PRODUCTION_WORK_LEASE
+        recovery = work.with_name("work.recovery.json")
+        snapshots = {}
+
+        def fail_cleanup(root):
+            assert root == work.resolve()
+            for path in output.rglob("*"):
+                if path.is_file() and path.name != production.PRODUCTION_OUTPUT_LEASE:
+                    snapshots[path] = path.read_bytes()
+            if cleanup_failure != "marker-intact":
+                marker.unlink()
+            if cleanup_failure == "marker-replaced":
+                marker.write_bytes(b"other owner")
+            raise PermissionError("work file locked")
+
+        monkeypatch.setattr(production.shutil, "rmtree", fail_cleanup)
+        with pytest.raises(PermissionError, match="work file locked"):
+            production.build(args)
+        assert snapshots and all(path.read_bytes() == content for path, content in snapshots.items())
+        retained = json.loads((output / production.PRODUCTION_OUTPUT_LEASE).read_bytes())
+        assert retained["state"] == "retained-cleanup-failure"
+        assert retained["outcome"] == "completed-success"
+        assert "work file locked" in retained["error"]
+        if cleanup_failure == "marker-intact":
+            assert json.loads(marker.read_bytes())["state"] == "retained-cleanup-failure"
+        else:
+            evidence = json.loads(recovery.read_bytes())
+            assert evidence["knownOutcome"] == "completed-success"
+            assert evidence["rootIdentity"] == {"device": work.stat().st_dev, "inode": work.stat().st_ino}
+            assert evidence["root"] == str(work.resolve())
+            assert evidence["error"] == "work file locked"
+            if cleanup_failure == "marker-replaced":
+                assert marker.read_bytes() == b"other owner"
+            else:
+                assert not marker.exists()
+        result = json.loads((output / "evidence" / "resolved-build-inputs.json").read_bytes())
 
     assert len(build_calls) == 1
     assert result["sourceContracts"]["uv.lock"] == lock_sha256
@@ -116,5 +165,3 @@ def test_candidate_records_one_build_without_precomputed_output_hashes(
         assert packaged.read("README.ja-JP.md").decode("utf-8") == "[English](README.md)\n"
         assert packaged.read("DocWen.exe") == gui_bytes
         assert packaged.read("SOURCE_CODE.txt").decode("utf-8") == source_notice
-    assert not work.exists()
-    assert not (output / production.PRODUCTION_OUTPUT_LEASE).exists()

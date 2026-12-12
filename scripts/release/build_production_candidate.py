@@ -216,6 +216,7 @@ class _BuildLease(OwnedRunLease):
 class _BuildRoots:
     work: _BuildLease | None = None
     output: _BuildLease | None = None
+    payload_complete: bool = False
 
 
 def run(command: Sequence[str], *, cwd: Path, env: dict[str, str] | None = None) -> str:
@@ -676,6 +677,9 @@ def _build(args: argparse.Namespace, roots: _BuildRoots) -> dict[str, Any]:
     atomic_write(evidence / "resolved-build-inputs.json", resolved_bytes)
     require(git(repo, "status", "--porcelain=v2") == "", "source_changed_during_build")
     roots.output.verify()
+    # Cleanup still gates publication, but can no longer discard the verified
+    # archive and evidence if closing the work lease fails.
+    roots.payload_complete = True
     roots.work.verify()
     roots.work.save("completed-success")
     if getattr(args, "keep_work_root", False):
@@ -695,18 +699,34 @@ def _close_failed_build(roots: _BuildRoots, error: BaseException) -> None:
         try:
             roots.work.verify()
             state = "retained-interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit)) else "retained-failure"
-            if roots.work.lease.get("outcome") == "completed-success":
+            if roots.payload_complete:
                 state = "retained-cleanup-failure"
+                roots.work.lease["outcome"] = "completed-success"
             roots.work.lease["error"] = f"{type(error).__name__}:{error}"
             roots.work.save(state)
         except (OSError, ValueError, ProductionBuildError) as cleanup_error:
             error.add_note(f"production work lease finalization failed: {cleanup_error}")
+            if roots.payload_complete:
+                # Recursive deletion may already have removed the marker.
+                # Outside the pin, never recreate it in a possibly new root.
+                roots.work.record_recovery(
+                    error, "cleanup-recording", outcome="completed-success", recording_error=cleanup_error
+                )
 
     if roots.output is not None:
         try:
-            roots.output.remove()
+            if roots.payload_complete:
+                roots.output.verify()
+                roots.output.lease.update(outcome="completed-success", error=f"{type(error).__name__}:{error}")
+                roots.output.save("retained-cleanup-failure")
+            else:
+                roots.output.remove()
         except (OSError, ValueError, ProductionBuildError) as cleanup_error:
-            error.add_note(f"partial production output cleanup failed: {cleanup_error}")
+            error.add_note(f"production output finalization failed: {cleanup_error}")
+            if roots.payload_complete:
+                roots.output.record_recovery(
+                    error, "cleanup-recording", outcome="completed-success", recording_error=cleanup_error
+                )
 
 
 def build(args: argparse.Namespace) -> dict[str, Any]:
