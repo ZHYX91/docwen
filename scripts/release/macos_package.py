@@ -24,6 +24,7 @@ from scripts.release.macos_archive import archive_payload, inventory, verify_ext
 from scripts.release.macos_functional import run_cases, run_machine_case
 from scripts.release.macos_functional_cases import MARKDOWN, TOKEN
 from scripts.release.publication_contract import PublicationError, canonical_json, file_identity, require
+from scripts.release.publication_destination import NewDestination
 from scripts.release.publication_download import atomic_record
 from tools.run_lease import OwnedRunLease, lease_payload, managed_run
 
@@ -250,7 +251,8 @@ def package(dist: Path, output: Path, report: Path) -> None:
     require(platform.system() == "Darwin" and platform.machine() == "arm64", "native Apple Silicon required")
     contract = read_contract(REPO / "release/macos-production-manifest.v1.json")
     version = contract["product"]["version"]
-    require(not output.exists() and not report.exists(), "package outputs must be new")
+    destination = NewDestination(output, "package outputs must be new")
+    receipt = NewDestination(report, "package report must be new")
     (REPO / "build").mkdir(exist_ok=True)
     with managed_run(
         REPO / "build", prefix="macos-release-", owner="docwen.release.macos", kind="macos-package"
@@ -451,16 +453,20 @@ def package(dist: Path, output: Path, report: Path) -> None:
                 file_identity(archive) == {"bytes": checked["bytes"], "sha256": checked["sha256"]},
                 "candidate archive changed during tests",
             )
-        _publish_archives(archives, output=output, report=report, results=results)
+        _publish_archives(archives, output=destination, report=receipt, results=results)
 
 
-def _publish_archives(archives: list[Path], *, output: Path, report: Path, results: dict[str, Any]) -> None:
+def _publish_archives(
+    archives: list[Path], *, output: Path | NewDestination, report: Path | NewDestination, results: dict[str, Any]
+) -> None:
     """Publish one already verified build without leaving anonymous partial archives."""
-    require(not output.exists() and not output.is_symlink(), "package outputs must be new")
-    require(not report.exists() and not report.is_symlink(), "package report must be new")
+    destination = NewDestination.bind(output, "package outputs must be new")
+    receipt = NewDestination.bind(report, "package report must be new")
+    output, report = destination.path, receipt.path
+    require(not output.is_relative_to(report), "package report conflicts with output")
     require(len({archive.name for archive in archives}) == len(archives), "archive names must be unique")
     require(report not in {output / archive.name for archive in archives}, "package report conflicts with archive")
-    output.parent.mkdir(parents=True, exist_ok=True)
+    destination.check(create_parents=True)
     identities = {archive.name: file_identity(archive) for archive in archives}
     with managed_run(
         output.parent, prefix=".docwen-macos-publish-", owner="docwen.release.macos", kind="macos-publication"
@@ -479,7 +485,8 @@ def _publish_archives(archives: list[Path], *, output: Path, report: Path, resul
             staged = publication.root / archive.name
             shutil.copyfile(archive, staged)
             require(file_identity(staged) == identities[archive.name], "candidate archive copy mismatch")
-        output.mkdir()
+        receipt.check()
+        destination.check().mkdir()
         root_identity = output.lstat()
         try:
             atomic_record(
@@ -524,9 +531,10 @@ def _publish_archives(archives: list[Path], *, output: Path, report: Path, resul
 
         try:
             for archive in archives:
+                candidate.check_root()
                 os.link(publication.root / archive.name, output / archive.name)
-            report.parent.mkdir(parents=True, exist_ok=True)
-            atomic_record(report, canonical_json(results))
+            candidate.check_root()
+            atomic_record(receipt.check(create_parents=True), canonical_json(results))
             for archive in archives:
                 require(file_identity(output / archive.name) == identities[archive.name], "published archive changed")
         except BaseException as error:
@@ -563,7 +571,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
-    package(args.dist.resolve(), args.output.resolve(), args.report.resolve())
+    package(args.dist.resolve(), args.output, args.report)
 
 
 if __name__ == "__main__":

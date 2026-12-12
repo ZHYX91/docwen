@@ -17,7 +17,7 @@ from scripts.release.publication_contract import PublicationError
 pytestmark = pytest.mark.contract
 
 
-@pytest.mark.parametrize("fault", ["none", "protocol", "timeout", "missing", "payload", "archive"])
+@pytest.mark.parametrize("fault", ["none", "protocol", "timeout", "missing", "payload", "archive", "replaced-parent"])
 def test_mac_machine_checks_both_extracted_archives_before_publication(tmp_path: Path, monkeypatch, fault: str):
     repo = macos_package.REPO
     manifest = Path("release/macos-production-manifest.v1.json")
@@ -81,6 +81,9 @@ def test_mac_machine_checks_both_extracted_archives_before_publication(tmp_path:
         if fault == "protocol":
             raise RuntimeError("invalid machine terminal")
         if kind == "cli-only":
+            if fault == "replaced-parent":
+                report.parent.rename(tmp_path / "original")
+                report.parent.mkdir()
             if fault == "timeout":
                 timer.signal.call_args.args[1](14, None)
             if fault == "payload":
@@ -94,8 +97,10 @@ def test_mac_machine_checks_both_extracted_archives_before_publication(tmp_path:
 
     monkeypatch.setattr(verify_packaged_cli, "_run_machine_protocol_smoke", smoke)
     output = tmp_path / "published"
-    report = tmp_path / "checks.json"
+    report = tmp_path / "receipts" / "checks.json"
+    report.parent.mkdir()
     failures = {
+        "replaced-parent": (PublicationError, "package report must be new"),
         "protocol": (RuntimeError, "invalid machine terminal"),
         "timeout": (TimeoutError, "session exceeded"),
         "missing": (ValueError, "missing local Machine output"),
@@ -118,3 +123,33 @@ def test_mac_machine_checks_both_extracted_archives_before_publication(tmp_path:
             assert record["sha256"] == hashlib.sha256((output / record["asset"]).read_bytes()).hexdigest()
     timer.alarm.assert_called_with(0)
     timer.signal.assert_called_with(14, timer.signal.return_value)
+
+
+@pytest.mark.parametrize("target", ["output", "report", "parent"])
+def test_macos_cli_never_resolves_an_output_link_into_a_new_destination(tmp_path, monkeypatch, target):
+    parent = tmp_path / "release"
+    output = parent / "candidate"
+    report = parent / "receipt.json"
+    foreign = tmp_path / "other"
+    if target == "parent":
+        foreign.mkdir()
+    else:
+        parent.mkdir()
+    link = {"output": output, "report": report, "parent": parent}[target]
+    try:
+        link.symlink_to(foreign, target_is_directory=target != "report")
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            pytest.skip("Windows symlink privilege unavailable")
+        raise
+    monkeypatch.setattr(macos_package, "platform", SimpleNamespace(system=lambda: "Darwin", machine=lambda: "arm64"))
+    monkeypatch.setattr(macos_package, "REPO", tmp_path)
+    monkeypatch.setattr(macos_package, "read_contract", lambda _: {"product": {"version": "1.0.0"}})
+    monkeypatch.setattr(
+        macos_package.sys, "argv", ["macos_package.py", "--output", str(output), "--report", str(report)]
+    )
+    with pytest.raises(PublicationError, match="must be new"):
+        macos_package.main()
+    assert link.is_symlink()
+    assert not (tmp_path / "build").exists()
+    assert not list(foreign.iterdir()) if target == "parent" else not foreign.exists()

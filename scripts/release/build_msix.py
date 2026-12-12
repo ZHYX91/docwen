@@ -20,7 +20,7 @@ import subprocess
 import sys
 import zipfile
 from collections.abc import Mapping, Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, cast
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape, quoteattr
@@ -34,6 +34,7 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts.icon_pixels import unpremultiply_rgba  # noqa: E402 - standalone script bootstrap
 from scripts.release.msix_candidate import extract_candidate  # noqa: E402
 from scripts.release.publication_contract import PublicationError, canonical_json, file_identity  # noqa: E402
+from scripts.release.publication_destination import NewDestination  # noqa: E402
 from scripts.release.publication_download import atomic_record  # noqa: E402
 from tools.run_lease import OwnedRunLease, lease_payload, managed_run  # noqa: E402
 from tools.workspace_root import WorkspaceRootError, resolve_workspace_root  # noqa: E402
@@ -168,7 +169,11 @@ def read_config(path: Path) -> dict[str, Any]:
         excluded == ["_internal/docx/templates/default-docx-template"],
         "msix_config_excluded_payload_paths",
     )
-    _require(_as_text(config["assetName"], "asset_name").endswith(".msix"), "msix_config_asset_name")
+    asset = _as_text(config["assetName"], "asset_name")
+    _require(
+        asset.endswith(".msix") and PureWindowsPath(asset).name == asset and ":" not in asset,
+        "msix_config_asset_name",
+    )
     epoch = config["reproducibilityEpoch"]
     _require(isinstance(epoch, int) and epoch > 0, "msix_config_reproducibility_epoch")
     return config
@@ -636,6 +641,14 @@ def package_content_identity(path: Path) -> tuple[int, str]:
     return len(entries), package_digest.hexdigest()
 
 
+def _package_destination(path: Path | NewDestination) -> NewDestination:
+    return NewDestination.bind(path, "msix_output_must_be_new_outside_work", MsixBuildError)
+
+
+def _metadata_destination(path: Path | NewDestination | None) -> NewDestination | None:
+    return NewDestination.bind(path, "msix_metadata_output_must_be_new", MsixBuildError) if path is not None else None
+
+
 def build_msix(
     *,
     payload_root: Path | None,
@@ -650,16 +663,21 @@ def build_msix(
 ) -> dict[str, object]:
     _require((payload_root is not None) != (portable_zip is not None), "msix_requires_one_payload_source")
     _require((portable_zip is None) == (candidate_receipt is None), "msix_candidate_receipt_required_with_archive")
-    if metadata_output is not None:
+    receipt = _metadata_destination(metadata_output)
+    if receipt is not None:
         _require(
-            not metadata_output.resolve().is_relative_to(work_root.resolve()),
+            not receipt.path.is_relative_to(work_root.absolute()),
             "msix_metadata_must_be_outside_work",
         )
     work = _create_work_root(work_root)
     try:
+        destination = _package_destination(output)
+        _require(not destination.under(work.root_identity), "msix_output_must_be_new_outside_work")
+        if receipt is not None:
+            _require(not receipt.under(work.root_identity), "msix_metadata_must_be_outside_work")
         result = _build_msix(
             payload_root=payload_root,
-            output=output,
+            output=destination.path,
             work=work,
             config=config,
             makeappx=makeappx,
@@ -672,9 +690,9 @@ def build_msix(
         _verify_work(work)
         _publish_msix(
             built=work.root / "built.msix",
-            output=output.resolve(),
+            output=destination,
             metadata=result,
-            metadata_output=metadata_output.resolve() if metadata_output is not None else None,
+            metadata_output=receipt,
         )
     except BaseException as error:
         try:
@@ -711,11 +729,8 @@ def _build_msix(
     staging_root = work.root / "staging"
     sanitized_pe_certificates = prepare_layout(payload_root.resolve(), staging_root, config)
 
-    output = output.resolve()
-    _require(not output.exists() and not output.is_relative_to(work.root), "msix_output_must_be_new_outside_work")
     write_resource_index(staging_root, work, makeappx.with_name("makepri.exe"))
     _normalize_timestamps(staging_root, int(config["reproducibilityEpoch"]))
-    output.parent.mkdir(parents=True, exist_ok=True)
     _verify_work(work)
     built = work.root / "built.msix"
     completed = subprocess.run(
@@ -756,20 +771,24 @@ def _build_msix(
 def _publish_msix(
     *,
     built: Path,
-    output: Path,
+    output: Path | NewDestination,
     metadata: Mapping[str, object],
-    metadata_output: Path | None,
+    metadata_output: Path | NewDestination | None,
 ) -> None:
     """Publish verified bytes and requested metadata under one owned lease.
 
     The same-filesystem staging copy is never a final package. A failed optional
     receipt keeps the complete package together with exact recovery identities.
     """
-    _require(not output.exists() and not output.is_symlink(), "msix_output_must_be_new_outside_work")
-    if metadata_output is not None:
-        _require(metadata_output != output, "msix_metadata_output_conflicts_with_package")
-        _require(not metadata_output.exists() and not metadata_output.is_symlink(), "msix_metadata_output_must_be_new")
-    output.parent.mkdir(parents=True, exist_ok=True)
+    destination = _package_destination(output)
+    receipt = _metadata_destination(metadata_output)
+    if receipt is not None:
+        _require(
+            not receipt.path.is_relative_to(destination.path) and not destination.path.is_relative_to(receipt.path),
+            "msix_metadata_output_conflicts_with_package",
+        )
+        metadata_output = receipt.path
+    output = destination.check(create_parents=True)
     identity = file_identity(built)
     _require(identity == {"bytes": metadata["bytes"], "sha256": metadata["sha256"]}, "msix_built_identity_changed")
     with managed_run(
@@ -789,14 +808,15 @@ def _publish_msix(
         _require(file_identity(staged) == identity, "msix_output_copy_mismatch")
         # Exclusive linking exposes all verified bytes at once and cannot
         # overwrite a destination created after the initial admission check.
-        os.link(staged, output)
-        if metadata_output is not None:
-            _write_metadata(metadata_output, metadata)
+        if receipt is not None:
+            receipt.check(create_parents=True)
+        os.link(staged, destination.check())
+        if receipt is not None:
+            _write_metadata(receipt.check(), metadata)
         _require(file_identity(output) == identity, "msix_published_identity_changed")
 
 
 def _write_metadata(path: Path, metadata: Mapping[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     atomic_record(path, canonical_json(metadata))
 
 

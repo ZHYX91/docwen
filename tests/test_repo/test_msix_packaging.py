@@ -757,3 +757,89 @@ def test_msix_resource_index_does_not_unlink_another_runs_list(tmp_path, monkeyp
     with pytest.raises(ValueError, match="identity_changed"):
         build_msix.write_resource_index(staging, lease, makepri)
     assert resource_list.read_bytes() == b"another run"
+
+
+@pytest.mark.parametrize("asset", ["../escape.msix", r"..\escape.msix", "nested/package.msix", "C:package.msix"])
+def test_msix_output_root_requires_a_single_asset_name(tmp_path, asset):
+    config = json.loads(_CONFIG_PATH.read_bytes())
+    config["assetName"] = asset
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    with pytest.raises(build_msix.MsixBuildError, match="msix_config_asset_name"):
+        build_msix.read_config(path)
+
+
+@pytest.mark.parametrize("target", ["package", "receipt", "parent"])
+def test_msix_build_rejects_redirected_destinations_before_packaging(tmp_path, monkeypatch, target):
+    parent = tmp_path / "output"
+    output = parent / "candidate.msix"
+    receipt = parent / "metadata.json"
+    foreign = tmp_path / "other"
+    if target != "parent":
+        parent.mkdir()
+    else:
+        foreign.mkdir()
+    link = {"package": output, "receipt": receipt, "parent": parent}[target]
+    try:
+        link.symlink_to(foreign, target_is_directory=target == "parent")
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            pytest.skip("Windows symlink privilege unavailable")
+        raise
+
+    def unexpected(**kwargs):
+        pytest.fail("redirected destination admitted")
+
+    monkeypatch.setattr(build_msix, "_build_msix", unexpected)
+    with pytest.raises(build_msix.MsixBuildError, match="must_be_new"):
+        build_msix.build_msix(
+            payload_root=tmp_path / "payload",
+            output=output,
+            work_root=tmp_path / "work",
+            config={},
+            makeappx=tmp_path / "unused.exe",
+            metadata_output=receipt,
+        )
+    assert link.is_symlink()
+    assert not list(foreign.iterdir()) if target == "parent" else not foreign.exists()
+
+
+@pytest.mark.parametrize("target", ["package", "receipt"])
+@pytest.mark.parametrize("phase", ["build", "publication"])
+def test_msix_build_rechecks_output_parents_before_publication(tmp_path, monkeypatch, target, phase):
+    output = tmp_path / "packages" / "candidate.msix"
+    receipt = tmp_path / "records" / "metadata.json"
+    parent = output.parent if target == "package" else receipt.parent
+    parent.mkdir()
+
+    def build(**kwargs):
+        built = kwargs["work"].root / "built.msix"
+        built.write_bytes(b"verified")
+        if phase == "build":
+            replace_parent()
+        return file_identity(built)
+
+    def replace_parent():
+        parent.rename(tmp_path / "original")
+        parent.mkdir()
+
+    publish = build_msix._publish_msix
+
+    def publish_after_swap(**kwargs):
+        if phase == "publication":
+            replace_parent()
+        publish(**kwargs)
+
+    monkeypatch.setattr(build_msix, "_publish_msix", publish_after_swap)
+    monkeypatch.setattr(build_msix, "_build_msix", build)
+    with pytest.raises(build_msix.MsixBuildError, match="must_be_new"):
+        build_msix.build_msix(
+            payload_root=tmp_path / "payload",
+            output=output,
+            work_root=tmp_path / "work",
+            config={},
+            makeappx=tmp_path / "unused.exe",
+            metadata_output=receipt,
+        )
+    assert not output.exists() and not receipt.exists()
+    assert not list(parent.iterdir())
